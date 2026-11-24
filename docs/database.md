@@ -33,7 +33,7 @@ CREATE TABLE users (
     user_id TEXT PRIMARY KEY,
     user_name TEXT,
     preferred_name TEXT,
-    relationship_type TEXT DEFAULT 'friend',
+    relationship_type TEXT DEFAULT 'auto',
     sentiment REAL DEFAULT 0.0,
     appearance_description TEXT
 );
@@ -226,21 +226,24 @@ CREATE TABLE action_journal (
 
 ### user_attitude_history
 
-Создаётся лениво при первом обращении к истории отношения или первом изменении:
+Создаётся при инициализации основной базы.
 
 ```sql
 CREATE TABLE user_attitude_history (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id TEXT NOT NULL,
     sentiment REAL DEFAULT 0.0,
-    relationship_type TEXT DEFAULT 'friend',
+    relationship_type TEXT,
     changed_by TEXT DEFAULT 'manual',
     created_at TEXT DEFAULT (datetime('now'))
 );
 ```
 
-Пишется, когда `PUT /api/users/{id}` меняет `sentiment` или
-`relationship_type`; используется графиком отношения.
+История графика хранит источник изменения в `changed_by`. Значения `manual`, `sleep` и `decay` соответствуют ручной правке, оценке нового диалога и затуханию. Профиль и точка истории записываются вместе.
+
+### Очередь оценки отношений
+
+`relationship_pending(id, chat_id, chunk_id)` содержит ссылки на новые реплики. Триггер начинает наполнять очередь после обновления. В `relationship_progress(user_id, assessed_day, decay_through)` хранятся последняя обработанная ночь и конец учтённого периода затухания. Обе таблицы обновляются при коммите сна.
 
 ### mila_memory_chunks (автобиографическая память)
 

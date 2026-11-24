@@ -29,7 +29,7 @@
 | `diary/manager.py` | Дневник (`diary_entries` + `data/daily reports/ДД.ММ.ГГГГ.md`) |
 | `needs/tracker.py` | `NeedsTracker` — потребности + MLP/rule-based инференс |
 | `sleep/manager.py` | Оркестратор ночного цикла (start/wake/commit/rollback/recover/scheduler) |
-| `sleep/processes.py` | Три параллельных процесса ночи |
+| `sleep/processes.py` | Четыре параллельных процесса ночи |
 | `sleep/state.py` | Машина состояний сна + SQLite (одна строка `sleep_state id=1`) |
 | `sleep/tools.py` | Тулзы для LLM во сне |
 | `db.py` | Основная БД `mila.db` (TEXT UUID-идентификаторы) |

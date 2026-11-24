@@ -173,7 +173,7 @@ Observatory ◄──► runtime_config.json ◄──► бот
 | [Контекстный буфер](context-buffer.md) | Per-chat SQLite-буфер, аварийное сжатие по токенам, повторное подключение медиа |
 | [Журнал действий](action-journal.md) | Глобальная временная ось: состояния, сон, `send_message`; компактный блок промпта |
 | [Дневник](diary.md) | `diary_entries`, категории, daily-файлы, интеграция с промптом |
-| [Ночная рефлексия](sleep-system.md) | 3 процесса, staging, commit/rollback, recovery |
+| [Ночная рефлексия](sleep-system.md) | 4 процесса, staging, commit/rollback, recovery |
 | [State Agent](state-agent.md) | Потребности (MLP + rule-based), офсеты, проактивные решения |
 | [Проактивность](proactive.md) | От State Agent до инициативы; `runtime_config` как мост bot ↔ Observatory |
 | [Observatory](observatory.md) | FastAPI + React, API, Basic Auth, runtime config |

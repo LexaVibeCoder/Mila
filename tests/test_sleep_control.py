@@ -94,6 +94,7 @@ async def test_reflection_reports_parallel_phases_and_can_cancel(sleep_env, monk
             "diary_analysis": "verifying",
             "dialog_summarization": "completed",
             "user_fact_extraction": "running",
+            "relationships": "completed",
         }
         assert not (await manager.wake_up(session, "keep"))["success"]
         assert not (await manager.wake_up("previous-session", "rollback"))["success"]

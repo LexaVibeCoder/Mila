@@ -208,9 +208,9 @@ class UserItem(BaseModel):
     display_name: str = ""
     user_name: Optional[str] = None
     preferred_name: Optional[str] = None
-    relationship_type: str = "friend"
+    relationship_type: str = "auto"
     sentiment: float = 0.0
-    closeness: str = "neutral"
+    closeness: str = "stranger"
     closeness_label: str = ""
     appearance_description: Optional[str] = None
     memories_count: int = 0

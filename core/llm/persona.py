@@ -13,13 +13,15 @@ dialog JSON rules; dialog never sees rest transition rules beyond
 the foreign-notification case.
 """
 
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
 
 from core.action_journal import get_journal_context
 from core.local_time import now_local
-from core.db import get_user_info, get_recent_chunks, get_chat_alias
+from core.relationships import incoming_count, relationship_tier
+from core.db import get_conn, get_recent_chunks, get_chat_alias
 from core.diary.manager import get_today_diary_context
 from core.needs.tracker import get_tracker as get_needs_tracker
 
@@ -109,31 +111,21 @@ def _format_time_delta(delta: timedelta) -> str:
         return f"{minutes} minutes"
 
 
-def _get_profile_context(user_id: str, name_override: str | None = None) -> tuple[str, str, str]:
-    user = get_user_info(user_id)
-    if not user:
-        user_name = "user"
-        sentiment = 0.0
+def _get_profile_context(user_id: str, name_override: str | None = None,
+                         session_incoming_count: int | None = None) -> tuple[str, str, str]:
+    user = {}
+    if session_incoming_count is None:
+        with closing(get_conn()) as conn:
+            profile = conn.execute("SELECT preferred_name, user_name, sentiment, relationship_type "
+                                   "FROM users WHERE user_id=?", (user_id,)).fetchone()
+            count = incoming_count(conn, user_id)
+        user = dict(profile) if profile else {}
     else:
-        user_name = user.get("preferred_name") or user.get("user_name") or "user"
-        sentiment = user.get("sentiment", 0.0)
-    # Test sessions have no users row: their snapshot carries the real name.
-    if name_override:
-        user_name = name_override
+        count = session_incoming_count
+    user_name = name_override or user.get("preferred_name") or user.get("user_name") or "user"
     now = now_local().strftime("%Y-%m-%d %H:%M")
-    # sentiment maps to closeness tier: друг / знакомый / чужой.
-    # history length refines it in the prompt (just met -> чужой even if sentiment neutral).
-    if sentiment > 0.6:
-        template = "relationship/friend"
-    elif sentiment > 0.2:
-        template = "relationship/acq_warm"
-    elif sentiment < -0.6:
-        template = "relationship/stranger"
-    elif sentiment < -0.2:
-        template = "relationship/acq_cold"
-    else:
-        template = "relationship/neutral"
-    relationship = _load(template).replace("{user_name}", user_name)
+    tier = relationship_tier(user.get("sentiment") or 0, user.get("relationship_type"), count)
+    relationship = _load(f"relationship/{tier.template}").replace("{user_name}", user_name)
     return user_name, relationship, now
 
 
@@ -190,7 +182,8 @@ def build_main_llm_system_prompt(user_id: str, chat_id: str = None, my_user_id: 
                                  journal_context: str | None = None,
                                  notification_chat_id: str | None = None,
                                  notification_user_id: str | None = None,
-                                 diary_context_override: str | None = None) -> str:
+                                 diary_context_override: str | None = None,
+                                 session_incoming_count: int | None = None) -> str:
     """Assemble the system prompt for one turn.
 
     ``presence`` is the turn snapshot (see core.delivery.TurnContext). When
@@ -206,11 +199,7 @@ def build_main_llm_system_prompt(user_id: str, chat_id: str = None, my_user_id: 
     diary; an empty string suppresses the block.
     """
     presence_name = (presence or {}).get("user_name")
-    if presence_name:
-        user_name, relationship, now = _get_profile_context(
-            user_id, name_override=presence_name)
-    else:
-        user_name, relationship, now = _get_profile_context(user_id)
+    user_name, relationship, now = _get_profile_context(user_id, presence_name, session_incoming_count)
     static_prefix = _get_static_prompt_prefix()
 
     try:

@@ -317,7 +317,7 @@ async def test_sandbox_turn_skips_log_needs_and_global_presence(monkeypatch):
     result = await pipeline.process_message(
         user_message="hi",
         user_visible_history=[],
-        agent_internal_history=[],
+        agent_internal_history=[{"role": "user", "content": "alpha"}] * 15,
         request_user_id="test-user:алекс",
         request_chat_id="990000000001",
         turn=turn,
@@ -329,6 +329,7 @@ async def test_sandbox_turn_skips_log_needs_and_global_presence(monkeypatch):
     assert result["success"] is True
     assert result["reply_texts"] == ["hello"]
     assert captured.get("diary_context_override") == "[ID: 1] alpha"
+    assert captured["session_incoming_count"] == 15
     assert "sandbox_mode" not in captured
     assert log_calls == []
     assert needs_calls == []

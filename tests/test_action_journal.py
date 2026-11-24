@@ -251,7 +251,7 @@ def test_prompt_puts_journal_between_state_and_diary(database, monkeypatch):
     monkeypatch.setattr(persona, "_get_static_prompt_prefix", lambda: "STATIC")
     monkeypatch.setattr(
         persona, "_get_profile_context",
-        lambda user_id: ("Alpha", "REL", "2026-11-06 12:00"),
+        lambda *_: ("Alpha", "REL", "2026-11-06 12:00"),
     )
     monkeypatch.setattr(persona, "get_today_diary_context", lambda: "DIARY")
     monkeypatch.setattr(

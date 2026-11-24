@@ -30,61 +30,13 @@ from Mila_observatory.api.dashboard import add_event
 from core.db import (
     get_conn as get_mila_conn,
     ensure_user_exists,
+    record_attitude,
     get_bot_user_id,
 )
+from core.relationships import PINNED, incoming_count, relationship_tier
 from core.memory.indexer import get_indexer
 
 router = APIRouter(tags=["users"])
-
-
-def _ensure_history_table(conn) -> None:
-    """Create sentiment-history table on first use (safe on existing DBs)."""
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS user_attitude_history (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id TEXT NOT NULL,
-            sentiment REAL DEFAULT 0.0,
-            relationship_type TEXT DEFAULT 'friend',
-            changed_by TEXT DEFAULT 'manual',
-            created_at TEXT DEFAULT (datetime('now'))
-        )
-    """)
-    conn.commit()
-
-
-def _record_attitude(conn, user_id: str, sentiment: float, relationship_type: str,
-                     changed_by: str = "manual") -> None:
-    _ensure_history_table(conn)
-    from datetime import datetime, timezone
-    conn.execute(
-        "INSERT INTO user_attitude_history (user_id, sentiment, relationship_type, changed_by, created_at) "
-        "VALUES (?, ?, ?, ?, ?)",
-        (user_id, sentiment, relationship_type, changed_by,
-         datetime.now(timezone.utc).isoformat()),
-    )
-    conn.commit()
-
-RELATIONSHIP_CHOICES = {
-    "friend", "close_friend", "family", "partner",
-    "acquaintance", "colleague", "stranger", "blocked",
-}
-
-
-def closeness_of(sentiment: float) -> tuple[str, str]:
-    """Mirror core/llm/persona.py thresholds: key + human label."""
-    try:
-        s = float(sentiment)
-    except (TypeError, ValueError):
-        s = 0.0
-    if s > 0.6:
-        return "friend", "Друг"
-    if s > 0.2:
-        return "warm", "Тёплый знакомый"
-    if s < -0.6:
-        return "cold_stranger", "Холодный чужой"
-    if s < -0.2:
-        return "cold", "Холодный знакомый"
-    return "neutral", "Нейтрально"
 
 
 def _display_name(row: dict) -> str:
@@ -113,16 +65,16 @@ def _user_item(row: dict, stats: dict) -> UserItem:
         sentiment = float(sentiment) if sentiment is not None else 0.0
     except (TypeError, ValueError):
         sentiment = 0.0
-    key, label = closeness_of(sentiment)
+    tier = relationship_tier(sentiment, row.get("relationship_type"), stats["incoming_count"])
     return UserItem(
         user_id=str(row.get("user_id", "")),
         display_name=_display_name(row),
         user_name=row.get("user_name"),
         preferred_name=row.get("preferred_name"),
-        relationship_type=row.get("relationship_type") or "friend",
+        relationship_type=row.get("relationship_type") or "auto",
         sentiment=sentiment,
-        closeness=key,
-        closeness_label=label,
+        closeness=tier.key,
+        closeness_label=tier.label,
         appearance_description=row.get("appearance_description"),
         memories_count=stats.get("memories_count", 0),
         messages_count=stats.get("messages_count", 0),
@@ -163,6 +115,7 @@ def _stats_for(cur, user_id: str) -> dict:
         stats["messages_count"] = r["c"] if r else 0
     except Exception:
         pass
+    stats["incoming_count"] = incoming_count(cur, user_id)
     chat_ids: set[str] = set()
     try:
         for r in cur.execute("SELECT DISTINCT chat_id FROM chunks WHERE user_id = ?", (user_id,)):
@@ -226,7 +179,7 @@ async def list_users(
             profile = _get_profile(cur, uid)
             if profile is None:
                 profile = {"user_id": uid, "user_name": None, "preferred_name": None,
-                           "relationship_type": "friend", "sentiment": 0.0,
+                           "relationship_type": "auto", "sentiment": 0.0,
                            "appearance_description": None}
             stats = _stats_for(cur, uid)
             if _is_empty_profile(profile, stats):
@@ -266,7 +219,7 @@ def _user_detail(user_id: str) -> UserDetailResponse:
             if user_id not in ids:
                 raise HTTPException(status_code=404, detail="User not found")
             profile = {"user_id": user_id, "user_name": None, "preferred_name": None,
-                       "relationship_type": "friend", "sentiment": 0.0,
+                       "relationship_type": "auto", "sentiment": 0.0,
                        "appearance_description": None}
         stats = _stats_for(cur, user_id)
         item = _user_item(profile, stats)
@@ -379,7 +332,7 @@ async def update_user(user_id: str, req: UserUpdateRequest):
 
     if "relationship_type" in data:
         rt = str(data["relationship_type"]).strip()
-        if not rt or len(rt) > 50:
+        if rt != "auto" and rt not in PINNED:
             raise HTTPException(status_code=400, detail="Invalid relationship_type")
         data["relationship_type"] = rt
 
@@ -396,6 +349,7 @@ async def update_user(user_id: str, req: UserUpdateRequest):
 
     conn = get_mila_conn()
     try:
+        conn.execute("BEGIN IMMEDIATE")
         cur = conn.cursor()
         exists = cur.execute("SELECT user_id FROM users WHERE user_id = ?", (user_id,)).fetchone()
         if not exists:
@@ -405,7 +359,7 @@ async def update_user(user_id: str, req: UserUpdateRequest):
                 (user_id,
                  updates.get("user_name"),
                  updates.get("preferred_name"),
-                 updates.get("relationship_type", "friend"),
+                 updates.get("relationship_type", "auto"),
                  updates.get("sentiment", 0.0),
                  updates.get("appearance_description")),
             )
@@ -413,7 +367,6 @@ async def update_user(user_id: str, req: UserUpdateRequest):
             set_clause = ", ".join(f"{k} = ?" for k in updates)
             cur.execute(f"UPDATE users SET {set_clause} WHERE user_id = ?",
                         list(updates.values()) + [user_id])
-        conn.commit()
 
         # Record attitude history when sentiment/relationship changed
         if "sentiment" in updates or "relationship_type" in updates:
@@ -421,14 +374,14 @@ async def update_user(user_id: str, req: UserUpdateRequest):
                 "SELECT sentiment, relationship_type FROM users WHERE user_id = ?",
                 (user_id,)).fetchone()
             cur_s = float(row["sentiment"]) if row and row["sentiment"] is not None else 0.0
-            cur_r = (row["relationship_type"] or "friend") if row else "friend"
-            _ensure_history_table(conn)
+            cur_r = (row["relationship_type"] or "auto") if row else "auto"
             last = cur.execute(
                 "SELECT sentiment, relationship_type FROM user_attitude_history "
                 "WHERE user_id = ? ORDER BY id DESC LIMIT 1", (user_id,)).fetchone()
             if (not last or abs(float(last["sentiment"] or 0.0) - cur_s) > 1e-9
                     or (last["relationship_type"] or "") != cur_r):
-                _record_attitude(conn, user_id, cur_s, cur_r)
+                record_attitude(conn, user_id, cur_s, cur_r, "manual")
+        conn.commit()
     finally:
         conn.close()
 
@@ -556,18 +509,17 @@ async def get_attitude_history(user_id: str, limit: int = Query(100, ge=1, le=50
     """Sentiment/relationship change history for the attitude graph."""
     conn = get_mila_conn()
     try:
-        _ensure_history_table(conn)
         cur = conn.cursor()
         rows = cur.execute(
             "SELECT sentiment, relationship_type, changed_by, created_at "
-            "FROM user_attitude_history WHERE user_id = ? ORDER BY id ASC LIMIT ?",
+            "FROM user_attitude_history WHERE user_id = ? ORDER BY id DESC LIMIT ?",
             (user_id, limit)).fetchall()
         items = [AttitudePoint(
             sentiment=float(r["sentiment"] or 0.0),
-            relationship_type=r["relationship_type"] or "friend",
+            relationship_type=r["relationship_type"] or "auto",
             changed_by=r["changed_by"] or "manual",
             created_at=r["created_at"],
-        ) for r in rows]
+        ) for r in reversed(rows)]
     finally:
         conn.close()
     return AttitudeHistoryResponse(items=items, total=len(items))

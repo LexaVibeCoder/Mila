@@ -566,6 +566,8 @@ class ThinkPipeline:
             except Exception:
                 return "system"
 
+        if sandbox:
+            session_incoming_count = sum(m.get("role") == "user" for m in agent_internal_history)
         messages = list(agent_internal_history)
         if focus_chat and focus_chat != req_chat:
             messages = history_for(focus_chat)
@@ -629,8 +631,8 @@ class ThinkPipeline:
                 notification_chat_id=req_chat, notification_user_id=req_user,
             )
             if sandbox:
-                # Replace the real diary with the session's own diary and keep
-                # the builder signature untouched for normal turns/tests.
+                # Test sessions keep their own dialogue history and diary.
+                prompt_kwargs["session_incoming_count"] = session_incoming_count
                 prompt_kwargs["diary_context_override"] = (
                     sandbox_diary_context or "")
             main_system_prompt = build_main_llm_system_prompt(

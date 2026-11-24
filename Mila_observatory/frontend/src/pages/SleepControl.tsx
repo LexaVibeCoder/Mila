@@ -82,6 +82,7 @@ const PROCESS_LABELS: Record<string, string> = {
   diary_analysis: 'Анализ дневника',
   dialog_summarization: 'Суммаризация диалогов',
   user_fact_extraction: 'Извлечение фактов',
+  relationships: 'Оценка отношений',
 };
 
 const PROCESS_STATUS: Record<string, string> = {

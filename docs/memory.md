@@ -48,10 +48,17 @@ VectorMemory(index_path: str, dim: int)
 SQLite INSERT → embedding → VectorMemory.add_new() → UPDATE faiss_id
 ```
 
-- `await indexer.add_memory(...)` → `(mem_id, indexed)`; при ошибке эмбеддинга
-  строка всё равно создаётся с `faiss_id=NULL` (`indexed=False`);
-- `indexer.add_chunk(...)` (sync) вставляет чанк и ставит индексацию в
-  фоновую задачу; пустые/`kind='silence'` чанки не индексируются;
+- `await indexer.add_memory(...)` возвращает `(mem_id, indexed)`. Для одного
+  пользователя текст сравнивается через Unicode `casefold()` с заменой серий
+  пробельных символов одним пробелом и удалением пробелов по краям. Повтор
+  возвращает исходный факт с его текстом, типом, тегами, важностью и источником.
+  Проверка и вставка проходят в одной транзакции SQLite. Если в старой БД уже
+  несколько совпадений, возвращается первое по `rowid`. При сбое эмбеддинга
+  новый факт остаётся в очереди с `faiss_id=NULL`.
+- `indexer.add_chunk(...)` возвращает ID сохранённого чанка. Для пустого или
+  пробельного текста с `kind='text'` возвращает `None` и пропускает запись.
+  Явное молчание (`kind='silence'`) и медиа без подписи сохраняются в истории.
+  Фоновая индексация обрабатывает содержательные чанки, кроме `silence`.
 - `faiss_id IS NULL` — это **очередь переиндексации**; её разбирает
   `reindex_pending()`;
 - `ensure_index_ready()` при старте пересобирает отсутствующий/пустой индекс из
@@ -109,7 +116,7 @@ CREATE TABLE memories (
 
 | Функция | Описание |
 |---------|----------|
-| `add_memory(...)` | Низкоуровневая вставка строки, возвращает `mem_id`; для поиска используй `MemoryIndexer.add_memory()` |
+| `add_memory(...)` | Возвращает ID нового или существующего факта. Для индексации используй `MemoryIndexer.add_memory()` |
 | `search_memories_by_ids(mem_ids)` | Загрузка по `mem_id` |
 | `search_memories_by_faiss_ids(faiss_ids, user_id=None)` | Загрузка по FAISS ID; `user_id` обязателен для изоляции |
 | `update_memory_access(mem_ids)` | Обновление `last_accessed_at` |

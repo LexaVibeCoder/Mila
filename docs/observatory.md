@@ -122,10 +122,10 @@ main-пайплайна. Ночные процессы читают `night_llm.t
 |-------|------|----------|
 | GET | `/api/memory` | Список/поиск (`query`, `category`, пагинация) |
 | GET | `/api/memory/health` | `ntotal`/`db_total`/`db_indexed`/`pending` по обоим индексам |
-| POST | `/api/memory` | Создание + эмбеддинг + FAISS (`indexed=true/false`) |
+| POST | `/api/memory` | Создаёт факт и возвращает состояние индексации. Повтор для того же пользователя возвращает существующую запись. То же правило действует в карточке пользователя |
 | GET | `/api/memory/{mem_id}` | Детали (`faiss_id`, `indexed`) |
 | PUT | `/api/memory/{mem_id}` | Обновление; смена `content` переэмбеддится |
-| DELETE | `/api/memory/{mem_id}` | Hard delete строки + удаление вектора |
+| DELETE | `/api/memory/{mem_id}` | Удаляет факт и его вектор. Если строка уже удалена, возвращает 404, в том числе при одновременных запросах |
 | POST | `/api/memory/rebuild-faiss` | Перестроение индекса с переэмбеддингом |
 
 ### Пользователи

@@ -63,7 +63,7 @@ class MessageCoordinate:
         # non-cancel updateChatAction. Expires via TYPING_FRESHNESS_SECONDS.
         self._typing_last: dict[str, float] = {}
 
-    def _add_chunk(self, *args, **kwargs) -> str:
+    def _add_chunk(self, *args, **kwargs) -> str | None:
         """Insert + schedule FAISS indexing through the bot's shared indexer."""
         indexer = getattr(self.bot, "indexer", None) or get_indexer()
         return indexer.add_chunk(*args, **kwargs)
@@ -448,6 +448,7 @@ class MessageCoordinate:
                 chat_id, str(bot.me.id),
                 content="",
                 llm_full_response="[auto-silence: высокая усталость]",
+                kind="silence",
                 token_count=0,
                 type='raw'
             )
@@ -643,10 +644,10 @@ class MessageCoordinate:
             if not sent_any:
                 if has_silence_action:
                     print("[Skip] No answer this turn")
+                    self._add_chunk(chat_id, str(bot.me.id), content="", kind="silence",
+                                    llm_full_response=full_response, token_count=0, type='raw')
                 else:
                     print("[Skip] No reply — no answer")
-                self._add_chunk(chat_id, str(bot.me.id), content="",
-                                llm_full_response=full_response, token_count=0, type='raw')
 
             return False
         except asyncio.CancelledError:

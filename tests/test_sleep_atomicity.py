@@ -428,6 +428,15 @@ async def test_pop_failure_inside_sleep_rolls_back_and_retry_succeeds(
 # S15 / S16: crash window between staging and the destructive insert
 # ---------------------------------------------------------------------------
 
+async def test_rollback_preserves_fact_reused_during_sleep(sleep_env):
+    original = mila_db.add_memory(sleep_env.user_id, "alpha fact")
+    result = await sleep_env.stage_fact("session-1", content=" ALPHA   fact ")
+    assert "already exists" in result["content"]
+    assert not sleep_env.staging("session-1")
+    await sm.rollback_all("session-1")
+    assert mila_db.get_memory(original)["content"] == "alpha fact"
+
+
 async def test_crash_after_memory_insert_is_undone_by_rollback(sleep_env):
     env = sleep_env
     env.indexer.crash_after_insert = True

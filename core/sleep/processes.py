@@ -686,8 +686,6 @@ class StagingExecutor:
                 "source_chat_id": source_chat_id
             }
         )
-        self.staged_ids.append(sid)
-
         actual_id, indexed = await get_indexer().add_memory(
             mem_id=mem_id,
             user_id=user_id,
@@ -695,21 +693,14 @@ class StagingExecutor:
             importance=importance,
             source_chat_id=source_chat_id
         )
+        if actual_id != mem_id:
+            # The existing fact belongs to its original writer.
+            discard_staged_operation(sid)
+            return {"role": "system", "content": f"Fact already exists for user {user_id[:8]}..."}
+
+        self.staged_ids.append(sid)
         if not indexed:
             print(f"  [Sleep] memory {actual_id[:8]}... queued for reindex")
-        if actual_id != mem_id:
-            # Non-conforming indexer ignored the pre-generated id; keep the
-            # rollback pointed at the row that actually exists.
-            sid = stage_operation(
-                session_id=self.session_id,
-                operation_type="insert",
-                target_table="memories",
-                target_id=actual_id,
-                payload={"mem_id": actual_id, "user_id": user_id},
-            )
-            self.staged_ids.append(sid)
-            mem_id = actual_id
-
         return {
             "role": "system",
             "content": f"✅ Fact added for user {user_id[:8]}...: {content[:100]}..."

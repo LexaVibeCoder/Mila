@@ -187,27 +187,27 @@ def _init_relationship_tracking():
 
 
 def _migrate_indexes():
-    """Indexes for faiss_id lookups and unique id allocation.
-
-    ``UNIQUE`` is preferred (M6: no two memories may share a FAISS id). On an
-    old DB with duplicate non-NULL ids the unique index cannot be created;
-    fall back to a plain index so lookups still work — the next rebuild
-    repairs the duplicates.
-    """
+    """Enforce unique memory vector IDs, including on legacy databases."""
     conn = get_conn()
     try:
-        for table in ("memories", "chunks"):
-            name = f"idx_{table}_faiss"
-            try:
-                conn.execute(
-                    f"CREATE UNIQUE INDEX IF NOT EXISTS {name} ON {table}(faiss_id)")
-            except sqlite3.IntegrityError as e:
-                print(f"[DB migrate] {name}: duplicate faiss_id ({e}); using non-unique index")
-                conn.execute(
-                    f"CREATE INDEX IF NOT EXISTS {name} ON {table}(faiss_id)")
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_memories_user ON memories(user_id)")
+        indexes = {r["name"]: r["unique"] for r in conn.execute("PRAGMA index_list(memories)")}
+        if not indexes.get("idx_memories_faiss"):
+            # A shared vector could belong to any of the rows. Re-embed all
+            # affected facts through the existing NULL queue.
+            conn.execute("""
+                UPDATE memories SET faiss_id=NULL WHERE faiss_id IN (
+                    SELECT faiss_id FROM memories WHERE faiss_id IS NOT NULL
+                    GROUP BY faiss_id HAVING COUNT(*) > 1)
+            """)
+            conn.execute("DROP INDEX IF EXISTS idx_memories_faiss")
+            conn.execute("CREATE UNIQUE INDEX idx_memories_faiss ON memories(faiss_id)")
+        try:
+            conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_chunks_faiss ON chunks(faiss_id)")
+        except sqlite3.IntegrityError:
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_chunks_faiss ON chunks(faiss_id)")
         conn.commit()
-    except Exception as e:
-        print(f"[DB migrate] faiss indexes: {e}")
     finally:
         conn.close()
 
@@ -394,16 +394,14 @@ def resolve_chat_alias(value: str) -> Optional[str]:
     finally:
         conn.close()
 
-def add_chunk(chat_id: str, user_id: str, content: str, token_count: int = 0, type: str = 'raw', llm_full_response: str = None, kind: str = "text", media_path: str = None):
-    chunk_id = str(uuid.uuid4())
-    time_now = datetime.now(timezone.utc).isoformat()
-    # Silent turns are stored (history/diary need them) but must not look
-    # like a normal empty text message: mark them explicitly so indexing and
-    # search can skip them (M10).
+def add_chunk(chat_id: str, user_id: str, content: str, token_count: int = 0, type: str = 'raw', llm_full_response: str = None, kind: str = "text", media_path: str = None) -> str | None:
+    """Store a conversation chunk. Empty plain text has no history entry."""
     kind = (kind or "text").strip().lower() or "text"
     content = content or ""
     if kind == "text" and not content.strip():
-        kind = "silence"
+        return None
+    chunk_id = str(uuid.uuid4())
+    time_now = datetime.now(timezone.utc).isoformat()
     conn = get_conn()
     try:
         # Backward compatible: older DBs may lack kind/media_path until migrate runs.
@@ -690,28 +688,62 @@ def update_user_name(user_id: str, user_name: str):
     finally:
         conn.close()
 
-def add_memory(user_id: str, content: str, importance: float = 0.5, tags: list[str] = None, source_chat_id: str = None, source_message_id: str = None, faiss_id: int = None, mem_id: str = None):
-    """Insert a memory row.
+def _memory_key(content: str | None) -> str:
+    return " ".join((content or "").split()).casefold()
 
-    Low-level storage only: callers that need the row to be searchable must
-    use ``core.memory.indexer.MemoryIndexer.add_memory()`` (insert + embed +
-    FAISS + update ``faiss_id``) or call ``index_memory(mem_id)`` afterwards.
-    A NULL ``faiss_id`` is the reindex queue.
 
-    ``mem_id`` lets the caller pre-generate the id and stage it *before* the
-    insert, so a crash in between still leaves an undo record (S15).
-    """
+def add_memory(user_id: str, content: str, importance: float = 0.5, tags: list[str] = None,
+               source_chat_id: str = None, source_message_id: str = None,
+               faiss_id: int = None, mem_id: str = None) -> str:
+    """Store a fact without embedding it and return its new or existing ID."""
+    actual_id, _ = get_or_create_memory(
+        user_id, content, importance, tags, source_chat_id, source_message_id, faiss_id, mem_id)
+    return actual_id
+
+
+def get_or_create_memory(user_id: str, content: str, importance: float = 0.5,
+                         tags: list[str] | None = None, source_chat_id: str | None = None,
+                         source_message_id: str | None = None, faiss_id: int | None = None,
+                         mem_id: str | None = None, memory_type: str = "fact") -> tuple[str, bool]:
+    """Return (mem_id, created) atomically, accepting a pre-staged ID for a new fact."""
+    key = _memory_key(content)
+    if not key:
+        raise ValueError("memory content must not be empty")
     mem_id = mem_id or str(uuid.uuid4())
     time_now = datetime.now(timezone.utc).isoformat()
     tags_json = json.dumps(tags) if tags else '[]'
     conn = get_conn()
     try:
+        # Compare the current text so edits and pre-upgrade rows use the same
+        # Unicode rules. Serialize lookup + insert across both processes.
+        conn.create_function("memory_key", 1, _memory_key, deterministic=True)
+        conn.execute("BEGIN IMMEDIATE")
+        existing = conn.execute(
+            "SELECT mem_id FROM memories WHERE user_id=? AND memory_key(content)=? "
+            "ORDER BY rowid LIMIT 1", (user_id, key),
+        ).fetchone()
+        if existing:
+            return existing["mem_id"], False
         conn.execute(
-            "INSERT INTO memories (mem_id, user_id, content, importance, tag, time, source_chat_id, source_message_id, faiss_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (mem_id, user_id, content, importance, tags_json, time_now, source_chat_id, source_message_id, faiss_id)
+            "INSERT INTO memories (mem_id, user_id, content, importance, tag, time, "
+            "source_chat_id, source_message_id, faiss_id, type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (mem_id, user_id, content.strip(), importance, tags_json, time_now,
+             source_chat_id, source_message_id, faiss_id, memory_type),
         )
         conn.commit()
-        return mem_id
+        return mem_id, True
+    finally:
+        conn.close()
+
+
+def delete_memory(mem_id: str) -> tuple[bool, int | None]:
+    """Delete one fact and return whether it existed and its last vector ID."""
+    conn = get_conn()
+    try:
+        cur = conn.execute("DELETE FROM memories WHERE mem_id=? RETURNING faiss_id", (mem_id,))
+        row = cur.fetchone()
+        conn.commit()
+        return cur.rowcount == 1, row["faiss_id"] if row else None
     finally:
         conn.close()
 

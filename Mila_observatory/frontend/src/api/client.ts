@@ -43,6 +43,7 @@ export interface EventItem {
 export interface DashboardData {
   status: StatusData;
   recent_events: EventItem[];
+  turn_latency: { count: number; p50_seconds: number | null; p95_seconds: number | null };
 }
 
 export const getDashboard = () => request<DashboardData>('/dashboard');
@@ -213,6 +214,8 @@ export interface PipelineRawResponse {
 
 export interface PipelineIteration {
   iteration: number;
+  history_size?: number;
+  system_prompt?: string | null;
   model?: string | null;
   state: string;
   active_chat_id: string;

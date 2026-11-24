@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from typing import List, Dict, Optional, Any
 
 from core.db import get_conn
+from core.local_time import local_iso
 
 
 def _ensure_table():
@@ -139,6 +140,7 @@ def get_chunk(chunk_id: str) -> Optional[Dict]:
 
 
 def get_chunks_metadata() -> List[Dict]:
+    """Return chunk metadata with local timestamps for the reflection prompt."""
     _ensure_table()
     conn = get_conn()
     try:
@@ -149,7 +151,10 @@ def get_chunks_metadata() -> List[Dict]:
                WHERE is_active=1 
                ORDER BY created_at ASC"""
         )
-        return [dict(r) for r in cur.fetchall()]
+        return [
+            {**row, "created_at": local_iso(row["created_at"]), "updated_at": local_iso(row["updated_at"])}
+            for row in cur
+        ]
     finally:
         conn.close()
 
@@ -162,7 +167,9 @@ def get_all_chunks_markdown() -> str:
     lines = ["# Mila's Eternal Memory", ""]
     for chunk in chunks:
         lines.append(f"## {chunk['title']}")
-        lines.append(f"*Created: {chunk['created_at']} | Updated: {chunk['updated_at']} | v{chunk['version']}*")
+        created = local_iso(chunk["created_at"])
+        updated = local_iso(chunk["updated_at"])
+        lines.append(f"*Created: {created} | Updated: {updated} | v{chunk['version']}*")
         lines.append("")
         lines.append(chunk['content_md'])
         lines.append("")

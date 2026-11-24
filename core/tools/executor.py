@@ -1,7 +1,8 @@
 import asyncio
 import json
-from datetime import datetime
 from typing import List, Dict, Any, Optional
+
+from core.local_time import local_iso, now_local
 
 
 def get_tool_definitions(presence_state: str = "rest",
@@ -338,7 +339,7 @@ class ToolExecutor:
             "chat_alias": ctx.alias,
             "user_name": ctx.user_name,
             "note": note,
-            "updated_at": datetime.now().isoformat(),
+            "updated_at": now_local().isoformat(),
         }
 
     def _resolve_sandbox_target(self, params: Dict, allow_default: bool = False):
@@ -941,7 +942,7 @@ class ToolExecutor:
                     chunks = []
                 msgs: list[str] = []
                 for r in chunks or []:
-                    ts = (r.get("time_start") or "")[:16].replace("T", " ")
+                    ts = local_iso(r.get("time_start") or "")[:16].replace("T", " ")
                     uid = str(r.get("user_id") or "")
                     try:
                         who = get_user_display_name(uid) if uid else cname
@@ -953,13 +954,13 @@ class ToolExecutor:
                     # No truncation — full text.
                     msgs.append(f"[{ts}] {who}: {text}" if ts else f"{who}: {text}")
                 picked.append({"chat_id": cid, "chat_name": cname,
-                               "last_at": ch.get("last_at") or "",
+                               "last_at": local_iso(ch.get("last_at") or ""),
                                "messages": msgs})
                 if msgs:
                     body = "\n".join(msgs)
                 else:
                     body = "(пока пусто)"
-                last = (ch.get("last_at") or "")[:16].replace("T", " ")
+                last = local_iso(ch.get("last_at") or "")[:16].replace("T", " ")
                 header = f"Чат «{cname}» (алиас: {alias})"
                 if last:
                     header += f" — последнее сообщение {last}:"

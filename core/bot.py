@@ -12,7 +12,8 @@ from core.llm.summary_guard import (
 from core.llm.embeddings import EmbeddingClient
 from core.memory.indexer import get_indexer
 from core.pipeline import ThinkPipeline
-from core.llm.client import LLMClient
+from core.llm.client import LLMClient, LLMRequestError
+from core.llm.alerts import report_llm_failure, run_alert_delivery
 from core.sleep.manager import (
     recover_from_crash,
     start_auto_sleep_scheduler
@@ -140,6 +141,7 @@ class MilaUserbot:
 
         self._periodic_save_task = asyncio.create_task(self.periodic_save())
         self._heartbeat_task = asyncio.create_task(self._heartbeat_loop())
+        self._alert_task = asyncio.create_task(run_alert_delivery(self.app, self.me.id))
         # Startup repair + retry queue for failed embeddings (M1/M2).
         self._memory_maintenance_task = asyncio.create_task(
             self._memory_maintenance_loop())
@@ -275,11 +277,11 @@ class MilaUserbot:
                 )
                 summary_text = (response.get("thoughts", "") or "").strip()
             except Exception as e:
-                print(f"[Context Compression Error] {e} — keeping original messages")
+                await report_llm_failure("Дневное сжатие контекста", e)
                 return
 
             if not summary_text:
-                print("[Context Compression] empty summary — keeping original messages")
+                await report_llm_failure("Дневное сжатие контекста", LLMRequestError(None, message="Пустая сводка"))
                 return
             if not contains_cjk(summary_text):
                 break
@@ -288,7 +290,8 @@ class MilaUserbot:
             print("[Context Compression] summary contained CJK — asking for Russian")
             summary_text = ""
         if not summary_text:
-            print("[Context Compression] no Russian summary after retry — keeping original messages")
+            await report_llm_failure("Дневное сжатие контекста", LLMRequestError(
+                None, message="Не удалось получить сводку на русском языке"))
             return
 
         # The stored summary carries the local date span of the messages it
@@ -373,7 +376,7 @@ class MilaUserbot:
         await self.messages.handle(client, message)
 
     async def stop(self):
-        for attr in ("_periodic_save_task", "_heartbeat_task",
+        for attr in ("_periodic_save_task", "_heartbeat_task", "_alert_task",
                      "_memory_maintenance_task"):
             task = getattr(self, attr, None)
             if task is not None:

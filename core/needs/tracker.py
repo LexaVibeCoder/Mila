@@ -8,6 +8,8 @@ import time
 from datetime import datetime, timezone
 from typing import Optional
 
+from core.local_time import now_local
+
 STATE_AGENT_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
     "state_agent"
@@ -139,7 +141,7 @@ class NeedsTracker:
         self._cached_needs = None
 
     def _compute_needs(self, chat_id: str | None = None) -> dict:
-        now = datetime.now()
+        now = now_local()
         current_hour = now.hour
 
         seconds_since_last_msg = self._get_seconds_since_last_msg(chat_id=chat_id)
@@ -241,7 +243,8 @@ class NeedsTracker:
             conn.close()
             if row and row["time_start"]:
                 last_time = datetime.fromisoformat(row["time_start"])
-                last_time = last_time.replace(tzinfo=timezone.utc)
+                if last_time.tzinfo is None:
+                    last_time = last_time.replace(tzinfo=timezone.utc)
                 return (datetime.now(timezone.utc) - last_time).total_seconds()
         except Exception:
             pass

@@ -100,7 +100,7 @@ wake_requested / processes_json`.
   - `summary_guard.add_period_prefix()` добавляет к тексту локальный период
     `[YYYY-MM-DD — YYYY-MM-DD] ` (один день — `[YYYY-MM-DD] `); без
     разбираемых дат текст не меняется, уже стоящий префикс не дублируется.
-    Этот же текст идёт и в `sleep_dialog_summary_log`;
+    Этот же текст идёт в `sleep_dialog_summary_log`. Поле `created_at` хранит момент записи в UTC с явным смещением `+00:00`;
   - staging-операция `context_buffer.chat_*` пишется **до** любых изменений и
     содержит `chat_id`, `summary_text`, `deleted_rows` (строки для восстановления),
     `media` (снимок медиа для quarantine) и позже `summary_entry_id`;

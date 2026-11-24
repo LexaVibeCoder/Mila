@@ -12,7 +12,6 @@ Hermetic like the other sleep tests: temp SQLite, synthetic data only
 """
 
 import re
-from datetime import timedelta, timezone
 
 import pytest
 
@@ -122,7 +121,7 @@ def test_helper_multi_day_prefix_is_min_to_max_with_em_dash(utc_local):
 
 def test_helper_uses_local_date_not_utc_date(utc_local, monkeypatch):
     # 2026-01-01 20:00 UTC is already 2026-01-02 at a fixed +09:00 local offset.
-    monkeypatch.setattr(buffer, "_local_zone", lambda: timezone(timedelta(hours=9)))
+    monkeypatch.setattr("config.settings.LOCAL_TIMEZONE", "Asia/Tokyo")
     msgs = [{"created_at": "2026-01-01 20:00:00"}]
     assert period_prefix_from_messages(msgs) == "[2026-01-02] "
     assert add_period_prefix("alpha summary", msgs) == "[2026-01-02] alpha summary"

@@ -4,20 +4,28 @@ Dashboard API — system status, stats, and recent events.
 
 import sys
 import os
-from datetime import datetime
+import asyncio
+import json
+import math
+import time
+from functools import lru_cache
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from fastapi import APIRouter
-from Mila_observatory.models import StatusResponse, DashboardResponse, EventItem, PresenceInfo
+from Mila_observatory.models import StatusResponse, DashboardResponse, TurnLatency, PresenceInfo
 from Mila_observatory.runtime import runtime_config
 from Mila_observatory.llm_manager import llm_manager
-from core.db import get_conn as get_mila_conn, get_all_chat_ids_from_chunks
+from core.db import get_conn as get_mila_conn
+from config import settings
+from core.local_time import now_local
+from core.pipeline_logs import PIPELINE_LOG_LIMIT, pipeline_log_files
 
 router = APIRouter(tags=["dashboard"])
 
 # Track server start time
-SERVER_START_TIME = datetime.now()
+SERVER_START_TIME = time.monotonic()
 
 # Simple event log (in-memory, recent events only)
 _recent_events: list = []
@@ -26,7 +34,7 @@ _recent_events: list = []
 def add_event(event_type: str, description: str):
     """Add an event to the recent events log."""
     _recent_events.append({
-        "timestamp": datetime.now().isoformat(),
+        "timestamp": now_local().isoformat(),
         "type": event_type,
         "description": description,
     })
@@ -38,7 +46,7 @@ def add_event(event_type: str, description: str):
 @router.get("/api/status", response_model=StatusResponse)
 async def get_status():
     """Get basic system status."""
-    uptime = (datetime.now() - SERVER_START_TIME).total_seconds()
+    uptime = time.monotonic() - SERVER_START_TIME
 
     # Count messages and memories
     messages_total = 0
@@ -133,6 +141,48 @@ async def get_events(limit: int = 10):
     return _recent_events[-limit:]
 
 
+@lru_cache(maxsize=PIPELINE_LOG_LIMIT * 2)
+def _duration_seconds(path: Path, mtime_ns: int) -> float | None:
+    # Cache only the duration. Dashboard polling must not retain prompts or
+    # repeatedly deserialize the same logs. mtime_ns invalidates edited files.
+    try:
+        with path.open(encoding="utf-8") as file:
+            data = json.load(file)
+        timing = data.get("timing") if isinstance(data, dict) else None
+        if not isinstance(timing, dict):
+            return None
+        for key in ("proactive_total_ms", "total_ms", "total"):
+            raw = timing.get(key)
+            if isinstance(raw, str) and key == "total":
+                raw = raw.removesuffix("s")
+            if isinstance(raw, bool) or raw is None:
+                continue
+            try:
+                seconds = float(raw)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if math.isfinite(seconds) and seconds >= 0:
+                return seconds if key == "total" else seconds / 1000
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def _turn_latency() -> TurnLatency:
+    files = pipeline_log_files(settings.LOG_DIR)[:PIPELINE_LOG_LIMIT]
+    samples = sorted(seconds for mtime, path in files
+                     if (seconds := _duration_seconds(path, mtime)) is not None)
+    if not samples:
+        return TurnLatency()
+
+    def percentile(fraction):
+        index = (len(samples) - 1) * fraction
+        lower = math.floor(index)
+        return samples[lower] + (samples[math.ceil(index)] - samples[lower]) * (index - lower)
+
+    return TurnLatency(count=len(samples), p50_seconds=percentile(.50), p95_seconds=percentile(.95))
+
+
 @router.get("/api/dashboard", response_model=DashboardResponse)
 async def get_dashboard():
     """Get full dashboard data."""
@@ -141,4 +191,5 @@ async def get_dashboard():
     return DashboardResponse(
         status=status,
         recent_events=events,
+        turn_latency=await asyncio.to_thread(_turn_latency),
     )

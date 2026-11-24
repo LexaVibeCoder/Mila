@@ -53,7 +53,7 @@ export default function Dashboard() {
   if (error) return <div style={{ color: 'var(--error)' }}>Error: {error}</div>;
   if (!data) return <div style={{ color: 'var(--text-secondary)' }}>Loading...</div>;
 
-  const { status, recent_events } = data;
+  const { status, recent_events, turn_latency } = data;
   const uptimeStr = status.uptime
     ? `${Math.floor(status.uptime / 3600)}h ${Math.floor((status.uptime % 3600) / 60)}m`
     : 'N/A';
@@ -127,6 +127,17 @@ export default function Dashboard() {
           <div style={styles.cardTitle}>Messages</div>
           <div style={styles.cardValue}>{status.messages_total}</div>
           <div style={styles.cardSub}>Total chunks stored</div>
+        </div>
+
+        <div style={styles.card}>
+          <div style={styles.cardTitle}>Длительность хода</div>
+          {turn_latency.p50_seconds != null && turn_latency.p95_seconds != null ? (
+            <>
+              <div>p50 · {turn_latency.p50_seconds.toLocaleString('ru-RU')} с</div>
+              <div>p95 · {turn_latency.p95_seconds.toLocaleString('ru-RU')} с</div>
+              <div style={styles.cardSub}>Ходов с замером: {turn_latency.count}</div>
+            </>
+          ) : <div style={styles.cardSub}>Пока нет ходов с замером времени</div>}
         </div>
 
       </div>

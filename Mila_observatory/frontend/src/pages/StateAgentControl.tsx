@@ -256,8 +256,8 @@ export default function StateAgentControl() {
             {/* Timestamp */}
             <div style={styles.card}>
               <div style={styles.cardTitle}>Last Updated</div>
-              <div style={{ ...styles.cardValue, fontSize: '14px' }}>{new Date(needs.timestamp).toLocaleTimeString()}</div>
-              <div style={styles.label}>{new Date(needs.timestamp).toLocaleDateString()}</div>
+              <div style={{ ...styles.cardValue, fontSize: '14px' }}>{needs.timestamp.slice(11, 19)}</div>
+              <div style={styles.label}>{needs.timestamp.slice(0, 10)}</div>
             </div>
           </div>
 
@@ -400,7 +400,7 @@ export default function StateAgentControl() {
                 {ACTION_INFO[triggerState.last_run.action]?.label ?? triggerState.last_run.action}
               </span>
               <span style={{ color: 'var(--text-secondary)', fontSize: '12px' }}>
-                {new Date(triggerState.last_run.at).toLocaleString()}
+                {triggerState.last_run.at.slice(0, 19).replace('T', ' ')}
                 {' • '}idle {formatTime(triggerState.last_run.idle_seconds)}
                 {triggerState.last_run.forced ? ' • forced' : ' • scheduled'}
               </span>

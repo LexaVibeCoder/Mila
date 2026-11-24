@@ -18,6 +18,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from core.action_journal import get_journal_context
+from core.local_time import now_local
 from core.db import get_user_info, get_recent_chunks, get_chat_alias
 from core.diary.manager import get_today_diary_context
 from core.needs.tracker import get_tracker as get_needs_tracker
@@ -119,7 +120,7 @@ def _get_profile_context(user_id: str, name_override: str | None = None) -> tupl
     # Test sessions have no users row: their snapshot carries the real name.
     if name_override:
         user_name = name_override
-    now = datetime.now().strftime("%Y-%m-%d %H:%M")
+    now = now_local().strftime("%Y-%m-%d %H:%M")
     # sentiment maps to closeness tier: друг / знакомый / чужой.
     # history length refines it in the prompt (just met -> чужой even if sentiment neutral).
     if sentiment > 0.6:

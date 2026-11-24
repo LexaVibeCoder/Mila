@@ -87,8 +87,17 @@ docker compose up -d observatory
 | GET | `/api/health` | Публичный health check |
 | GET | `/api/status` | Uptime, счётчики, модель, сон, presence |
 | GET | `/api/events?limit=` | Последние in-memory события (макс 50) |
-| GET | `/api/dashboard` | `status` + последние 10 событий |
+| GET | `/api/dashboard` | Статус, последние 10 событий и длительность ходов (`turn_latency`) |
 | GET | `/api/presence` | `state/focus_chat_id/focus_user_name/note/updated_at` |
+
+Dashboard считает p50 (медиану) и p95 в секундах по последним 200 файлам
+`pipeline_*.json` в порядке сохранения. В выборку входят все ходы с конечной
+неотрицательной длительностью, включая сбои и проактивные ходы без LLM.
+Для проактивного хода берётся `timing.proactive_total_ms`, для обычного —
+`timing.total_ms` или прежнее поле `timing.total` в секундах.
+Между соседними наблюдениями используется линейная интерполяция.
+API возвращает `count`, `p50_seconds` и `p95_seconds`. При пустой выборке
+счётчик равен нулю, оба перцентиля равны `null`.
 
 ### Модель
 
@@ -165,7 +174,7 @@ main-пайплайна. Ночные процессы читают `night_llm.t
 |-------|------|----------|
 | GET | `/api/pipeline/logs` | Пагинация, `success_only`, `chat_id`; display_name из `chats/users` |
 | GET | `/api/pipeline/chats` | Чаты с логами для фильтра |
-| GET | `/api/pipeline/logs/{filename}` | Детали; защита от path traversal; multimodal → метки |
+| GET | `/api/pipeline/logs/{filename}` | Детали хода, метки вложений и полный системный промпт каждой записанной итерации |
 
 ### Конфиг
 

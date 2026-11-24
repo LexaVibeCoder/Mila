@@ -2,8 +2,12 @@
 Pydantic models for Mila Observatory API.
 """
 
-from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, Field
+from typing import Annotated, Any, Dict, List, Optional
+from pydantic import BaseModel, Field, PlainSerializer
+
+from core.local_time import local_iso
+
+LocalTimestamp = Annotated[str, PlainSerializer(local_iso, return_type=str)]
 
 
 # ─── Dashboard ───────────────────────────────────────────────
@@ -13,7 +17,7 @@ class PresenceInfo(BaseModel):
     focus_chat_id: Optional[str] = None
     focus_user_name: Optional[str] = None
     note: str = ""
-    updated_at: Optional[str] = None
+    updated_at: Optional[LocalTimestamp] = None
 
 
 class StatusResponse(BaseModel):
@@ -22,7 +26,7 @@ class StatusResponse(BaseModel):
     model: str = ""
     messages_total: int = 0
     memories_total: int = 0
-    last_activity: Optional[str] = None
+    last_activity: Optional[LocalTimestamp] = None
     sleep_mode: bool = False
     runtime_config_version: int = 0
     presence: Optional[PresenceInfo] = None
@@ -34,9 +38,16 @@ class EventItem(BaseModel):
     description: str
 
 
+class TurnLatency(BaseModel):
+    count: int = 0
+    p50_seconds: Optional[float] = None
+    p95_seconds: Optional[float] = None
+
+
 class DashboardResponse(BaseModel):
     status: StatusResponse
     recent_events: List[EventItem] = []
+    turn_latency: TurnLatency = Field(default_factory=TurnLatency)
 
 
 # ─── Model ───────────────────────────────────────────────────
@@ -89,8 +100,8 @@ class MemoryItem(BaseModel):
     confidence: float = 0.5
     source_chat_id: Optional[str] = None
     source_message_id: Optional[str] = None
-    created_at: Optional[str] = None
-    last_accessed_at: Optional[str] = None
+    created_at: Optional[LocalTimestamp] = None
+    last_accessed_at: Optional[LocalTimestamp] = None
     # Whether the row has a vector in FAISS and is therefore searchable.
     faiss_id: Optional[int] = None
     indexed: bool = False
@@ -205,7 +216,7 @@ class UserItem(BaseModel):
     memories_count: int = 0
     messages_count: int = 0
     chats_count: int = 0
-    last_activity: Optional[str] = None
+    last_activity: Optional[LocalTimestamp] = None
 
 
 class UserListResponse(BaseModel):
@@ -217,7 +228,7 @@ class UserChatInfo(BaseModel):
     chat_id: str
     chat_name: str = ""
     messages_count: int = 0
-    last_time: Optional[str] = None
+    last_time: Optional[LocalTimestamp] = None
 
 
 class UserMessageItem(BaseModel):
@@ -226,7 +237,7 @@ class UserMessageItem(BaseModel):
     chat_name: str = ""
     content: str = ""
     kind: str = "text"
-    time_start: Optional[str] = None
+    time_start: Optional[LocalTimestamp] = None
 
 
 class UserMessageListResponse(BaseModel):
@@ -261,7 +272,7 @@ class AttitudePoint(BaseModel):
     sentiment: float
     relationship_type: str = ""
     changed_by: str = "manual"
-    created_at: Optional[str] = None
+    created_at: Optional[LocalTimestamp] = None
 
 
 class AttitudeHistoryResponse(BaseModel):

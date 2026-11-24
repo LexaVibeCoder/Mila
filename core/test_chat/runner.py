@@ -8,8 +8,8 @@ session state and the single sandbox chat are fully functional.
 
 import asyncio
 import uuid
-from datetime import datetime
 
+from core.local_time import now_local
 from core.db import get_bot_user_id
 from core.delivery import TurnContext
 from core.memory.indexer import get_indexer
@@ -45,7 +45,7 @@ def _presence(session: dict) -> dict:
         "chat_alias": session["alias"],
         "user_name": session["user_name"],
         "note": "",
-        "updated_at": datetime.now().isoformat(),
+        "updated_at": now_local().isoformat(),
     }
 
 

@@ -339,9 +339,7 @@ function asArray(value: unknown): unknown[] {
 
 function formatWhen(value: string | null): string {
   if (!value) return '';
-  const d = new Date(value.includes('T') ? value : value.replace(' ', 'T'));
-  if (Number.isNaN(d.getTime())) return value;
-  return d.toLocaleString();
+  return value.slice(0, 19).replace('T', ' ');
 }
 
 function DebugBlock({ debug }: { debug: Record<string, unknown> }) {

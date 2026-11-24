@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from typing import List, Dict, Any
 
 from config import settings
+from core.local_time import now_local, local_zone
 from core.sleep.state import (
     SleepState, SleepStage, get_state, get_current_state, set_state,
     get_sleep_stage, finish_reflection, request_wake, begin_rollback,
@@ -717,20 +718,24 @@ async def _check_auto_sleep():
     if start_hour is None or end_hour is None:
         return
 
-    now = datetime.now().astimezone()
-    start = now.replace(hour=start_hour, minute=0, second=0, microsecond=0)
-    if start > now:
+    now = now_local()
+    zone = local_zone()
+    start = datetime.combine(now.date(), datetime.min.time(), tzinfo=zone).replace(hour=start_hour)
+    if start_hour > now.hour:
         start -= timedelta(days=1)
     end = start.replace(hour=end_hour)
     if end < start:
         end += timedelta(days=1)
+    # Resolve each wall-clock boundary separately across a DST change.
+    start = start.astimezone(timezone.utc)
+    end = end.astimezone(timezone.utc)
     if not start <= now < end:
         return
 
     current = get_current_state()
     completed = _parse_iso(current.get("completed_at"))
     if current.get("state") == SleepState.AWAKE and (completed is None or completed < start):
-        minutes = math.ceil((end - now).total_seconds() / 60)
+        minutes = math.ceil((end - now.astimezone(timezone.utc)).total_seconds() / 60)
         print(f"[AutoSleep] Time to sleep (hour {now.hour})")
         await start_sleep(duration_minutes=minutes, triggered_by="automatic")
 

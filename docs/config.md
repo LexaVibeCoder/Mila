@@ -74,6 +74,9 @@ runtime_config.json (значение не null)  →  побеждает  →  
 | `DECAY_LAMBDA` | `0.01` (сидирует runtime) |
 | `FORGET_THRESHOLD` | `0.3` (сидирует runtime) |
 
+Относительные пути `FAISS_TEXT_PATH` и `FAISS_CHUNK_PATH` отсчитываются от каталога `config.py`.
+Бот и Observatory открывают одни и те же индексы при запуске из разных каталогов.
+
 ### Данные и контекст
 
 | Поле | По умолчанию | Описание |
@@ -93,7 +96,11 @@ runtime_config.json (значение не null)  →  побеждает  →  
 | `CONTEXT_SUMMARIZE_CHUNK_TOKENS` | `5000` | Сколько сжимать за раз |
 | `CONTEXT_MAX_MESSAGES` | `40` | Legacy |
 | `CONTEXT_SUMMARIZE_CHUNK` | `20` | Legacy |
-| `LOCAL_TIMEZONE` | `""` | IANA-зона; пусто = системная |
+| `LOCAL_TIMEZONE` | `""` | Часовой пояс Милы в формате IANA, например `Asia/Yekaterinburg` |
+
+Промпты, дневник, часы State Agent, расписание сна, время логов и панель
+используют этот пояс. При пустом или неизвестном имени берутся правила ОС
+для отображаемой даты, включая переходы на летнее и зимнее время.
 
 ### Observatory
 

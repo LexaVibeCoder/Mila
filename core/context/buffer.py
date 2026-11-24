@@ -7,28 +7,13 @@ import sqlite3
 from datetime import datetime, timezone
 from time import sleep
 from typing import List, Dict, Tuple
-from zoneinfo import ZoneInfo
 
 from config import settings
+from core.local_time import local_iso, now_local
 from core.llm.counter import count_tokens
 
 
 CONTEXT_DB_PATH = settings.CONTEXT_DB_PATH
-
-
-def _local_zone():
-    """Return the configured IANA zone, or None for OS-local conversion."""
-    if getattr(settings, "LOCAL_TIMEZONE", ""):
-        try:
-            return ZoneInfo(settings.LOCAL_TIMEZONE)
-        except Exception:
-            pass
-    return None
-
-
-def now_local() -> datetime:
-    """Current datetime in the local timezone (config-aware, Docker-safe)."""
-    return datetime.now(timezone.utc).astimezone(_local_zone())
 
 
 def _get_conn():
@@ -106,17 +91,7 @@ def format_created_at_local(raw) -> str:
     """
     if not raw:
         return ""
-    text = str(raw)
-    try:
-        if "T" in text:
-            dt = datetime.fromisoformat(text)
-            if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=timezone.utc)
-        else:
-            dt = datetime.strptime(text, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
-    except (TypeError, ValueError):
-        return text
-    return dt.astimezone(_local_zone()).strftime("%Y-%m-%d %H:%M:%S")
+    return local_iso(str(raw), display_format="%Y-%m-%d %H:%M:%S")
 
 
 def push_message(chat_id: str, content: str, source_chunk_id: str = None, role: str = "user", kind: str = "text"):

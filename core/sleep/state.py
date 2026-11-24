@@ -76,7 +76,7 @@ def _ensure_sleep_tables():
                 summary_text TEXT,
                 messages_removed INTEGER DEFAULT 0,
                 rolled_back INTEGER DEFAULT 0,
-                created_at TEXT DEFAULT (datetime('now'))
+                created_at TEXT DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now'))
             );
         """)
         # Idempotent migration for DBs created before rollback tracking (S4).
@@ -448,9 +448,9 @@ def log_dialog_summary(session_id: str, chat_id: str, summary_text: str, message
     try:
         conn.execute(
             """INSERT INTO sleep_dialog_summary_log 
-               (session_id, chat_id, summary_text, messages_removed)
-               VALUES (?, ?, ?, ?)""",
-            (session_id, chat_id, summary_text, messages_removed)
+               (session_id, chat_id, summary_text, messages_removed, created_at)
+               VALUES (?, ?, ?, ?, ?)""",
+            (session_id, chat_id, summary_text, messages_removed, datetime.now(timezone.utc).isoformat())
         )
         conn.commit()
     finally:

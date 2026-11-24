@@ -155,7 +155,7 @@ CREATE TABLE media_logs (
     media_id TEXT PRIMARY KEY,
     chat_id TEXT,
     user_id TEXT,
-    timestamp TEXT DEFAULT (datetime('now')),
+    timestamp TEXT DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
     file_path TEXT,                 -- NULL после detach/удаления файла
     vlm_description TEXT,
     detached_at TEXT,               -- миграция: когда путь был очищен
@@ -171,6 +171,14 @@ CREATE TABLE media_logs (
 удалённым файлам. Сами файлы до commit не удаляются, а переносятся в
 `data/media/quarantine/{session_id}/`; rollback возвращает их и
 `restore_detached_media()` восстанавливает ссылки, commit удаляет quarantine.
+
+Новые значения `media_logs.timestamp` записываются с явным смещением `+00:00`,
+в том числе в старых БД. Исторические метки SQLite без смещения означают UTC.
+
+### pending_llm_alerts
+
+В таблице хранятся `id` и `detail` ожидающих доставки фоновых ошибок LLM.
+Бот читает очередь по возрастанию ID и удаляет строку после успешной отправки в «Избранное».
 
 ### presence_state
 
@@ -298,9 +306,12 @@ CREATE TABLE sleep_dialog_summary_log (
     summary_text TEXT,
     messages_removed INTEGER DEFAULT 0,  -- реальный rowcount удаления, не слова модели
     rolled_back INTEGER DEFAULT 0,       -- 1 после rollback сессии (строка остаётся для диагностики)
-    created_at TEXT DEFAULT (datetime('now'))
+    created_at TEXT DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now'))
 );
 ```
+
+У новых строк журнала сводок `created_at` содержит момент создания в UTC.
+Период в `summary_text` состоит из локальных дат исходных сообщений.
 
 ## 2. `context_buffer.db` (буфер контекста)
 

@@ -493,14 +493,14 @@ export default function SleepControl() {
             {status.started_at && (
               <>
                 <div style={{ color: 'var(--text-secondary)' }}>Started:</div>
-                <div style={{ color: 'var(--text-primary)' }}>{new Date(status.started_at).toLocaleString()}</div>
+                <div style={{ color: 'var(--text-primary)' }}>{status.started_at.slice(0, 19).replace('T', ' ')}</div>
               </>
             )}
 
             {status.scheduled_end_at && (
               <>
                 <div style={{ color: 'var(--text-secondary)' }}>Scheduled end:</div>
-                <div style={{ color: 'var(--text-primary)' }}>{new Date(status.scheduled_end_at).toLocaleString()}</div>
+                <div style={{ color: 'var(--text-primary)' }}>{status.scheduled_end_at.slice(0, 19).replace('T', ' ')}</div>
               </>
             )}
           </div>

@@ -6,6 +6,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import List, Dict, Optional, Any
 from config import settings
+from core.relationships import MEANINGFUL_CHUNK
 
 DB_PATH = settings.SQLITE_PATH
 
@@ -32,10 +33,20 @@ def init_db():
         user_id TEXT PRIMARY KEY,
         user_name TEXT,
         preferred_name TEXT,
-        relationship_type TEXT DEFAULT 'friend',
+        relationship_type TEXT DEFAULT 'auto',
         sentiment REAL DEFAULT 0.0,
         appearance_description TEXT
     );
+    CREATE TABLE IF NOT EXISTS user_attitude_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id TEXT NOT NULL,
+        sentiment REAL DEFAULT 0.0,
+        relationship_type TEXT,
+        changed_by TEXT DEFAULT 'manual',
+        created_at TEXT DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_attitude_history_user
+        ON user_attitude_history(user_id, id);
     CREATE TABLE IF NOT EXISTS chats (
         chat_id TEXT PRIMARY KEY,
         chat_name TEXT,
@@ -105,6 +116,7 @@ def init_db():
     conn.close()
     # Lightweight migrations for multimodality (safe on existing DBs).
     _migrate_multimedia()
+    _init_relationship_tracking()
     _migrate_indexes()
     _backfill_chat_aliases()
     print("Database initialized.")
@@ -124,6 +136,52 @@ def _migrate_multimedia():
         conn.commit()
     except Exception as e:
         print(f"[DB migrate] multimedia columns: {e}")
+    finally:
+        conn.close()
+
+
+def _init_relationship_tracking():
+    """Install the pending queue once, without enqueueing pre-upgrade chunks."""
+    conn = get_conn()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                            "AND name='relationship_pending'").fetchone():
+            # A legacy manual history point could have changed sentiment alone.
+            # A recorded switch back to friend is evidence of an explicit pin.
+            conn.execute("""
+                UPDATE users SET relationship_type='auto'
+                WHERE (relationship_type IS NULL OR relationship_type='friend')
+                AND NOT EXISTS (
+                    SELECT 1 FROM user_attitude_history h
+                    WHERE h.user_id=users.user_id AND h.changed_by='manual'
+                      AND h.relationship_type='friend' AND EXISTS (
+                        SELECT 1 FROM user_attitude_history prev
+                        WHERE prev.user_id=h.user_id AND prev.id<h.id
+                          AND prev.relationship_type!='friend'))
+            """)
+        conn.execute("""CREATE TABLE IF NOT EXISTS relationship_pending (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id TEXT NOT NULL,
+            chunk_id TEXT NOT NULL REFERENCES chunks(chunk_id) ON DELETE CASCADE
+        )""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS relationship_progress (
+            user_id TEXT PRIMARY KEY, assessed_day TEXT, decay_through TEXT
+        )""")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_relationship_pending_chat "
+                     "ON relationship_pending(chat_id, id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_chunks_sender ON chunks(user_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_chunks_chat_time ON chunks(chat_id, time_start)")
+        conn.execute(f"""CREATE TRIGGER IF NOT EXISTS enqueue_relationship_message
+            AFTER INSERT ON chunks WHEN NEW.chat_id!=coalesce((
+                SELECT value FROM bot_identity WHERE key='telegram_user_id'), '')
+            AND EXISTS (SELECT 1 FROM chunks WHERE chunk_id=NEW.chunk_id AND {MEANINGFUL_CHUNK})
+            AND (NEW.chat_id=NEW.user_id OR NEW.user_id=(
+                SELECT value FROM bot_identity WHERE key='telegram_user_id'))
+            BEGIN
+                INSERT INTO relationship_pending(chat_id, chunk_id)
+                VALUES (NEW.chat_id, NEW.chunk_id);
+            END""")
+        conn.commit()
     finally:
         conn.close()
 
@@ -167,7 +225,7 @@ def ensure_user_exists(user_id: str, user_name: str = None) -> bool:
         if cur.fetchone():
             return False
         cur.execute(
-            "INSERT INTO users (user_id, user_name) VALUES (?, ?)",
+            "INSERT INTO users (user_id, user_name, relationship_type) VALUES (?, ?, 'auto')",
             (user_id, user_name)
         )
         conn.commit()
@@ -377,6 +435,16 @@ def get_recent_chunks(chat_id: str, limit: int = 30) -> list[dict]:
         return [dict(row) for row in rows]
     finally:
         conn.close()
+
+def record_attitude(conn, user_id: str, sentiment: float, relationship_type: str,
+                    changed_by: str) -> None:
+    """Append a history point inside the transaction that updates the profile."""
+    conn.execute(
+        "INSERT INTO user_attitude_history "
+        "(user_id, sentiment, relationship_type, changed_by, created_at) VALUES (?, ?, ?, ?, ?)",
+        (user_id, sentiment, relationship_type, changed_by, datetime.now(timezone.utc).isoformat()),
+    )
+
 
 def get_user_info(user_id: str) -> dict:
     conn = get_conn()

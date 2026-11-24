@@ -1,5 +1,5 @@
 """
-core/sleep/processes.py — The three parallel sleep processes.
+core/sleep/processes.py — Parallel sleep reflection processes.
 """
 
 import asyncio
@@ -26,6 +26,7 @@ from core.context.buffer import (
 from core.llm.summary_guard import (
     SUMMARY_LANGUAGE_RULES, SUMMARY_STYLE_RULES, add_period_prefix, contains_cjk
 )
+from core.sleep.relationships import process_relationships
 from core.sleep.state import (
     SleepState, set_process_status, stage_operation, get_current_state,
     get_active_dialogs_detail, log_dialog_summary, get_state,
@@ -1346,6 +1347,7 @@ async def run_all_processes(session_id: str) -> Tuple[bool, str, List[str]]:
         ("diary_analysis", process_diary_analysis),
         ("dialog_summarization", process_dialog_summarization),
         ("user_fact_extraction", process_user_fact_extraction),
+        ("relationships", process_relationships),
     ]
     results = await asyncio.gather(
         *(_run_process(session_id, process, name) for name, process in workers),

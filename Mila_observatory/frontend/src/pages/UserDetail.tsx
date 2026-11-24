@@ -40,7 +40,7 @@ const styles: Record<string, React.CSSProperties> = {
 };
 
 const RELATIONSHIP_OPTIONS = [
-  'friend', 'close_friend', 'family', 'partner',
+  'auto', 'friend', 'close_friend', 'family', 'partner',
   'acquaintance', 'colleague', 'stranger', 'blocked',
 ];
 
@@ -52,13 +52,9 @@ const SENTIMENT_PRESETS = [
   { label: 'Враждебный', value: -0.8 },
 ];
 
-function closenessLabel(s: number): string {
-  if (s > 0.6) return 'Друг';
-  if (s > 0.2) return 'Тёплый знакомый';
-  if (s < -0.6) return 'Холодный чужой';
-  if (s < -0.2) return 'Холодный знакомый';
-  return 'Нейтрально';
-}
+const historySources: Record<string, string> = {
+  manual: 'Вручную', sleep: 'Ночной диалог', decay: 'Пауза в общении',
+};
 
 function AttitudeChart({ points }: { points: AttitudePoint[] }) {
   if (points.length === 0) {
@@ -92,7 +88,7 @@ function AttitudeChart({ points }: { points: AttitudePoint[] }) {
         <polyline points={line} fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinejoin="round" />
         {points.map((p, i) => (
           <circle key={i} cx={x(i)} cy={y(p.sentiment)} r="3" fill="var(--accent)">
-            <title>{`${p.sentiment.toFixed(2)} · ${p.created_at ? p.created_at.slice(0, 16).replace('T', ' ') : ''}`}</title>
+            <title>{`${p.sentiment.toFixed(2)} · ${historySources[p.changed_by] || p.changed_by} · ${p.created_at ? p.created_at.slice(0, 16).replace('T', ' ') : ''}`}</title>
           </circle>
         ))}
       </svg>
@@ -112,7 +108,7 @@ export default function UserDetailPage() {
 
   // attitude form
   const [sentiment, setSentiment] = useState(0);
-  const [relType, setRelType] = useState('friend');
+  const [relType, setRelType] = useState('auto');
   // profile form
   const [preferredName, setPreferredName] = useState('');
   const [userName, setUserName] = useState('');
@@ -214,7 +210,14 @@ export default function UserDetailPage() {
     if (!user_id) return;
     setSaving(true);
     try {
-      const u = await updateUser(user_id, { sentiment: s, relationship_type: rt });
+      const changes = {
+        ...(s !== user.sentiment && { sentiment: s }),
+        ...(rt !== user.relationship_type && { relationship_type: rt }),
+      };
+      if (!Object.keys(changes).length) return;
+      const u = await updateUser(user_id, changes);
+      setSentiment(u.sentiment);
+      setRelType(u.relationship_type);
       setUser(u);
       loadHistory();
       setMsg(`Отношение обновлено: ${u.closeness_label} (${u.sentiment.toFixed(2)})`);
@@ -353,7 +356,7 @@ export default function UserDetailPage() {
           </div>
           <div style={styles.field}>
             <label style={styles.label}>
-              Тонкая настройка: {closenessLabel(sentiment)} ({sentiment.toFixed(2)})
+              Оценка отношения ({sentiment.toFixed(2)})
             </label>
             <input
               type="range"
@@ -369,9 +372,10 @@ export default function UserDetailPage() {
             </div>
           </div>
           <div style={styles.field}>
-            <label style={styles.label}>Тип связи</label>
+            <label style={styles.label}>Закрепить тип связи</label>
             <select style={styles.input} value={relType} onChange={e => setRelType(e.target.value)}>
-              {RELATIONSHIP_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
+              {!RELATIONSHIP_OPTIONS.includes(relType) && <option value={relType}>{relType}</option>}
+              {RELATIONSHIP_OPTIONS.map(o => <option key={o} value={o}>{o === 'auto' ? 'Авто' : o}</option>)}
             </select>
           </div>
           <button style={styles.btn} disabled={saving} onClick={() => saveAttitude(sentiment, relType)}>

@@ -43,6 +43,10 @@ runtime_config.json (значение не null)  →  побеждает  →  
 | `MAIN_LLM_MAX_TOKENS` | `2048` |
 | `MAIN_LLM_TEMPERATURE` | `0.7` |
 
+### Модель оценки отношений
+
+`DECISION_MODEL` и `DECISION_API_KEY` включают ночную оценку диалогов. `DECISION_API_BASE` указывает базовый URL Decisions API, по умолчанию `https://openrouter.ai/api/alpha`. Клиент добавляет путь `/decisions`. Пример переменных есть в `.env.example`. При пустом ключе или модели новые реплики остаются в локальной очереди до настройки подключения.
+
 ### LLM реорганизации дневника
 
 `DIARY_LLM_MODEL` — необязательный ID модели Chat Completions на

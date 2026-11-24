@@ -38,7 +38,7 @@ def test_paths_ignore_working_directory(monkeypatch, tmp_path):
         assert all(getattr(settings, n) == str(expected) for n in names)
 
 
-def test_local_day_shared_by_prompt_needs_and_observatory(monkeypatch):
+def test_local_day_shared_by_prompt_needs_and_observatory(monkeypatch, tmp_path):
     instant = datetime(2026, 1, 1, 22, 30, tzinfo=timezone.utc)
 
     class Clock(datetime):
@@ -48,7 +48,9 @@ def test_local_day_shared_by_prompt_needs_and_observatory(monkeypatch):
 
     monkeypatch.setattr(local_time, "datetime", Clock)
     monkeypatch.setattr(config.settings, "LOCAL_TIMEZONE", "Asia/Tokyo")
-    monkeypatch.setattr(persona, "get_user_info", lambda _: {})
+    from core import db
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "mila.db"))
+    db.init_db()
     assert persona._get_profile_context("user-1")[2] == "2026-01-02 07:30"
     tracker = NeedsTracker()
     monkeypatch.setattr(tracker, "_get_seconds_since_last_msg", lambda **kw: 0)

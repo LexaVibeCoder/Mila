@@ -60,6 +60,11 @@ class Settings(BaseSettings):
     # Optional chat-completions model for hourly diary reorganization.
     DIARY_LLM_MODEL: str = ""
 
+    # Separate OpenRouter Decisions endpoint for relationship reflection.
+    DECISION_API_BASE: str = "https://openrouter.ai/api/alpha"
+    DECISION_API_KEY: str = ""
+    DECISION_MODEL: str = ""
+
     # Embeddings
     EMBED_API_BASE: str
     EMBED_API_KEY: str

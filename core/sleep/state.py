@@ -27,7 +27,7 @@ class SleepStage(str, Enum):
     IDLE = "idle"
 
 
-REFLECTION_PROCESSES = ("diary_analysis", "dialog_summarization", "user_fact_extraction")
+REFLECTION_PROCESSES = ("diary_analysis", "dialog_summarization", "user_fact_extraction", "relationships")
 
 
 def _ensure_sleep_tables():
@@ -352,6 +352,16 @@ def mark_staged_applied(staging_ids: List[int]):
     conn = get_conn()
     try:
         placeholders = ",".join("?" for _ in staging_ids)
+        from core.sleep.relationships import apply_relationship
+
+        conn.execute("BEGIN IMMEDIATE")
+        decisions = conn.execute(
+            f"SELECT operation_type, target_id, payload FROM sleep_transaction_staging "
+            f"WHERE id IN ({placeholders}) AND applied=0 AND target_table='relationships' ORDER BY id",
+            staging_ids,
+        ).fetchall()
+        for row in decisions:
+            apply_relationship(conn, row["operation_type"], row["target_id"], json.loads(row["payload"]))
         conn.execute(
             f"UPDATE sleep_transaction_staging SET applied=1 WHERE id IN ({placeholders})",
             staging_ids

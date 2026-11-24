@@ -14,6 +14,7 @@ from fastapi import APIRouter, HTTPException, Query
 from Mila_observatory.models import (
     AttitudeHistoryResponse,
     AttitudePoint,
+    MemoryCreateRequest,
     MemoryItem,
     MemoryListResponse,
     PortraitResponse,
@@ -27,14 +28,13 @@ from Mila_observatory.models import (
     UserUpdateRequest,
 )
 from Mila_observatory.api.dashboard import add_event
+from Mila_observatory.api.memory import create_memory
 from core.db import (
     get_conn as get_mila_conn,
-    ensure_user_exists,
     record_attitude,
     get_bot_user_id,
 )
 from core.relationships import PINNED, incoming_count, relationship_tier
-from core.memory.indexer import get_indexer
 
 router = APIRouter(tags=["users"])
 
@@ -437,46 +437,7 @@ async def list_user_memories(
 @router.post("/api/users/{user_id}/memories", response_model=MemoryItem)
 async def create_user_memory(user_id: str, req: UserMemoryCreateRequest):
     """Manually add a memory about a user (goes through the same pipeline as auto-extracted ones)."""
-    # memories.user_id is a FK to users — make sure the row exists first.
-    ensure_user_exists(user_id)
-    mem_id, indexed = await get_indexer().add_memory(
-        user_id=user_id,
-        content=req.content,
-        importance=req.importance,
-        tags=[req.tag] if req.tag else None,
-    )
-    if not indexed:
-        print(f"[Users API] memory {mem_id[:8]}... created but queued for reindex")
-    # Best-effort: set type (add_memory defaults to 'fact')
-    if req.type and req.type != "fact":
-        conn = get_mila_conn()
-        try:
-            conn.execute("UPDATE memories SET type = ? WHERE mem_id = ?", (req.type, mem_id))
-            conn.commit()
-        finally:
-            conn.close()
-    add_event("memory_create", f"Memory for {user_id[:8]}...: {req.content[:50]}...")
-
-    conn = get_mila_conn()
-    try:
-        d = dict(conn.execute("SELECT * FROM memories WHERE mem_id = ?", (mem_id,)).fetchone())
-    finally:
-        conn.close()
-    return MemoryItem(
-        mem_id=d.get("mem_id", ""),
-        user_id=str(d.get("user_id", "")),
-        content=d.get("content", ""),
-        type=d.get("type", "fact"),
-        tag=d.get("tag"),
-        importance=d.get("importance", 0.5),
-        confidence=0.5,
-        source_chat_id=d.get("source_chat_id"),
-        source_message_id=d.get("source_message_id"),
-        created_at=d.get("time"),
-        last_accessed_at=d.get("last_accessed_at"),
-        faiss_id=d.get("faiss_id"),
-        indexed=d.get("faiss_id") is not None,
-    )
+    return await create_memory(MemoryCreateRequest(user_id=user_id, **req.model_dump()))
 
 
 @router.get("/api/users/{user_id}/messages", response_model=UserMessageListResponse)

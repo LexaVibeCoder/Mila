@@ -4,8 +4,11 @@ Everything runs against a temporary SQLite DB and temp index files; no
 network, no Telegram, no real ``data/``.
 """
 
+import asyncio
 import os
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 import numpy as np
 import pytest
@@ -195,14 +198,19 @@ async def test_rebuild_assigns_unique_ids(memory_env):
     assert len(set(assigned)) == 2
 
 
-def test_empty_text_chunk_is_marked_silence(memory_env):
-    """M10: empty assistant turns are not normal searchable text."""
+async def test_empty_chunks_keep_only_explicit_silence_and_media(memory_env):
     indexer = memory_env["indexer"]
-    chunk_id = indexer.add_chunk("c1", "u1", content="", kind="text")
-
+    assert indexer.add_chunk("c1", "u1", content=" \t\n") is None
+    assert core_db.add_chunk("c1", "u1", content="") is None
+    assert not core_db.get_recent_chunks("c1")
+    chunk_id = indexer.add_chunk("c1", "u1", content="", kind="silence")
     row = core_db.get_chunk(chunk_id)
     assert row["kind"] == "silence"
     assert row["faiss_id"] is None
+    photo_id = indexer.add_chunk("c1", "u1", "", kind="photo", media_path="sample.jpg")
+    assert core_db.get_chunk(photo_id)["media_path"] == "sample.jpg"
+    assert not core_db.get_pending_chunks()
+    assert not indexer._bg_tasks
 
 
 def test_photo_chunk_keeps_media_path(memory_env):
@@ -341,6 +349,94 @@ def test_faiss_id_indexes_exist(memory_env):
         conn.close()
     assert "idx_memories_faiss" in names
     assert "idx_chunks_faiss" in names
+
+
+@pytest.mark.parametrize("old_index", [False, True])
+async def test_legacy_memory_vector_collisions_are_requeued(memory_env, old_index):
+    indexer = memory_env["indexer"]
+    first, _ = await indexer.add_memory("u1", "alpha fact", faiss_id=7)
+    stable, _ = await indexer.add_memory("u1", "beta fact", faiss_id=9)
+    second = core_db.add_memory("u1", "gamma fact")
+    with sqlite3.connect(core_db.DB_PATH) as conn:
+        conn.execute("DROP INDEX idx_memories_faiss")
+        if old_index:
+            conn.execute("CREATE INDEX idx_memories_faiss ON memories(faiss_id)")
+        conn.execute("UPDATE memories SET faiss_id=7 WHERE mem_id=?", (second,))
+
+    core_db.init_db()
+    core_db.init_db()
+    assert {row["mem_id"] for row in core_db.get_pending_memories()} == {first, second}
+    assert core_db.get_memory(stable)["faiss_id"] == 9
+    with pytest.raises(sqlite3.IntegrityError):
+        core_db.update_memory_faiss_id(first, 9)
+
+    health = await indexer.ensure_index_ready()
+    assert health["memories"]["consistent"]
+    assert len(indexer.vector.ids()) == 3
+
+
+async def test_competing_api_deletes_report_only_one_success(memory_env, monkeypatch):
+    from fastapi import HTTPException
+    from Mila_observatory.api import memory as api
+
+    indexer = memory_env["indexer"]
+    mem_id, _ = await indexer.add_memory("u1", "alpha fact")
+    monkeypatch.setattr(api, "get_indexer", lambda: indexer)
+    events = []
+    monkeypatch.setattr(api, "add_event", lambda kind, message: events.append(kind))
+
+    barrier = Barrier(2)
+
+    def delete(_):
+        barrier.wait(timeout=5)
+        try:
+            assert asyncio.run(api.delete_memory(mem_id))["success"]
+            return 200
+        except HTTPException as error:
+            return error.status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(delete, range(2))) == [200, 404]
+    assert events == ["memory_delete"]
+    assert core_db.get_memory(mem_id) is None
+    assert indexer.vector.ids() == set()
+
+
+def test_concurrent_normalized_facts_share_one_row_per_user(memory_env):
+    barrier = Barrier(2)
+
+    def insert(text):
+        barrier.wait(timeout=5)
+        return core_db.add_memory("u1", text)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = pool.map(insert, ["Альфа факт", "  АЛЬФА\tФАКТ  "])
+    assert first == second
+    core_db.ensure_user_exists("u2")
+    assert core_db.add_memory("u2", "альфа факт") != first
+    assert core_db.count_indexable_memories() == 2
+
+
+async def test_memory_posts_reuse_original_metadata_and_vector(memory_env, monkeypatch):
+    from Mila_observatory.api import memory as api, users
+    from Mila_observatory.models import MemoryCreateRequest, UserMemoryCreateRequest
+
+    indexer = memory_env["indexer"]
+    monkeypatch.setattr(api, "get_indexer", lambda: indexer)
+    events = []
+    monkeypatch.setattr(api, "add_event", lambda kind, message: events.append(kind))
+    req = MemoryCreateRequest(user_id="u1", content="Alpha  fact", type="event",
+                              importance=0.8, source_chat_id="c1", tag="alpha")
+    original = await api.create_memory(req)
+    assert original.indexed and original.type == "event"
+    assert await api.create_memory(req) == original
+    repeat = UserMemoryCreateRequest(content=" ALPHA\nfact ", type="note", tag="beta")
+    assert await users.create_user_memory("u1", repeat) == original
+    mem_id, indexed = await indexer.add_memory("u1", "alpha fact", faiss_id=100)
+    assert indexed and mem_id == original.mem_id
+    assert events == ["memory_create"]
+    assert memory_env["embedder"].calls == 1
+    assert indexer.vector.ids() == {original.faiss_id}
 
 
 @pytest.mark.parametrize("kind", ["memory", "chunk"])

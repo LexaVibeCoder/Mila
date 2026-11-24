@@ -4,6 +4,7 @@ Memory API — CRUD for memories, search, FAISS rebuild/health.
 
 import sys
 import os
+import uuid
 from typing import Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
@@ -160,20 +161,8 @@ async def update_memory(mem_id: str, req: MemoryUpdateRequest):
 @router.delete("/api/memory/{mem_id}")
 async def delete_memory(mem_id: str):
     """Delete a memory and its FAISS vector."""
-    old = db_get_memory(mem_id)
-    if not old:
+    if not get_indexer().delete_memory(mem_id):
         raise HTTPException(status_code=404, detail="Memory not found")
-
-    conn = get_mila_conn()
-    try:
-        conn.execute("DELETE FROM memories WHERE mem_id = ?", (mem_id,))
-        conn.commit()
-    finally:
-        conn.close()
-
-    # Stale vectors are harmless (search drops unknown ids) but would make
-    # index.ntotal drift from SQLite forever; remove now (M5).
-    await get_indexer().remove_memory(mem_id, old.get("faiss_id"))
 
     add_event("memory_delete", f"Memory {mem_id[:8]}... deleted")
     return {"success": True, "message": "Memory deleted"}
@@ -186,25 +175,22 @@ async def create_memory(req: MemoryCreateRequest):
     If embeddings are unavailable the row is still created with
     ``indexed=false`` and retried by the bot's maintenance loop (M7).
     """
+    if not req.content.strip():
+        raise HTTPException(status_code=422, detail="Memory content must not be empty")
     indexer = get_indexer()
+    requested_id = str(uuid.uuid4())
     mem_id, indexed = await indexer.add_memory(
         user_id=req.user_id,
         content=req.content,
         importance=req.importance,
         tags=[req.tag] if req.tag else None,
         source_chat_id=req.source_chat_id,
+        mem_id=requested_id,
+        memory_type=req.type or "fact",
     )
-
-    if req.type and req.type != "fact":
-        conn = get_mila_conn()
-        try:
-            conn.execute("UPDATE memories SET type = ? WHERE mem_id = ?", (req.type, mem_id))
-            conn.commit()
-        finally:
-            conn.close()
-
-    add_event("memory_create",
-              f"Memory created: {req.content[:50]}... (indexed={indexed})")
+    if mem_id == requested_id:
+        add_event("memory_create",
+                  f"Memory created: {req.content[:50]}... (indexed={indexed})")
     return await get_memory(mem_id)
 
 

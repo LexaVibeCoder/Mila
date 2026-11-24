@@ -3,7 +3,7 @@
 import asyncio
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from pytdbot import types
@@ -216,6 +216,7 @@ def _saved_messages_client():
 
 async def test_reactive_failure_alert_goes_only_to_saved_messages(monkeypatch):
     bot = _FakeBot()
+    bot.indexer.add_chunk = Mock()
     client = _saved_messages_client()
     error = "LLM authorization failed (HTTP 403)"
     monkeypatch.setattr(queue_module, "get_presence", lambda: dict(DIALOG_A))
@@ -235,6 +236,7 @@ async def test_reactive_failure_alert_goes_only_to_saved_messages(monkeypatch):
 
     await coordinator._generate_for_chat(client, "20002")
 
+    bot.indexer.add_chunk.assert_not_called()
     client.createPrivateChat.assert_awaited_once_with(user_id=bot.me.id, force=True)
     client.sendTextMessage.assert_awaited_once_with(
         chat_id=42, text=f"Ошибка пайплайна Mila\n{error}",
@@ -420,6 +422,7 @@ async def test_queue_interrupts_only_focus_or_notification(monkeypatch, incoming
 @pytest.mark.asyncio
 async def test_workers_serialize_turns_without_blocking_incoming(monkeypatch):
     bot = _FakeBot()
+    bot.indexer.add_chunk = Mock()
     first_started, release = asyncio.Event(), asyncio.Event()
     started = []
 
@@ -453,6 +456,7 @@ async def test_workers_serialize_turns_without_blocking_incoming(monkeypatch):
     release.set()
     await asyncio.gather(first, second)
     assert started == ["10001", "20002"]
+    assert [call.kwargs["kind"] for call in bot.indexer.add_chunk.call_args_list] == ["silence", "silence"]
 
 
 @pytest.mark.asyncio

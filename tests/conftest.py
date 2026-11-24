@@ -98,14 +98,14 @@ class FakeIndexer:
 
         mem_id = mem_id or str(uuid.uuid4())
         self.calls.append({"mem_id": mem_id, "user_id": user_id, "content": content})
-        mila_db.add_memory(
+        actual_id = mila_db.add_memory(
             user_id=user_id, content=content, importance=importance, tags=tags,
             source_chat_id=source_chat_id, source_message_id=source_message_id,
             faiss_id=faiss_id, mem_id=mem_id,
         )
         if self.crash_after_insert:
             raise RuntimeError("simulated crash after memory insert")
-        return mem_id, True
+        return actual_id, True
 
 
 class SleepEnv:

@@ -27,12 +27,12 @@ import numpy as np
 from config import settings
 from core.db import (
     add_chunk as db_add_chunk,
-    add_memory as db_add_memory,
     clear_chunk_faiss_ids,
     clear_memory_faiss_ids,
     count_indexable_chunks,
     count_indexable_memories,
     count_pending_memories,
+    delete_memory as db_delete_memory,
     ensure_user_exists,
     get_all_chunk_faiss_ids,
     get_all_memory_faiss_ids,
@@ -41,6 +41,7 @@ from core.db import (
     get_indexable_chunks,
     get_indexable_memories,
     get_memory,
+    get_or_create_memory,
     get_memories_by_faiss_ids,
     get_pending_chunks,
     get_pending_memories,
@@ -107,8 +108,9 @@ class MemoryIndexer:
         source_message_id: str | None = None,
         faiss_id: int | None = None,
         mem_id: str | None = None,
+        memory_type: str = "fact",
     ) -> tuple[str, bool]:
-        """Insert a memory and index it. Returns ``(mem_id, indexed)``.
+        """Create and index a fact, or return the existing (mem_id, indexed) on a repeat.
 
         On embedding failure the row is still created (``indexed=False``,
         ``faiss_id=NULL``) and will be picked up by ``reindex_pending()``.
@@ -124,7 +126,7 @@ class MemoryIndexer:
             # FK/missing user: let the insert surface the real error.
             pass
 
-        mem_id = db_add_memory(
+        mem_id, created = get_or_create_memory(
             user_id=user_id,
             content=content,
             importance=importance,
@@ -133,7 +135,15 @@ class MemoryIndexer:
             source_message_id=source_message_id,
             faiss_id=faiss_id,
             mem_id=mem_id,
+            memory_type=memory_type,
         )
+
+        if not created:
+            row = get_memory(mem_id)
+            if not row or row["faiss_id"] is None:
+                return mem_id, False
+            self.vector.refresh_if_changed()
+            return mem_id, row["faiss_id"] in self.vector.ids()
 
         if faiss_id is not None:
             async with self._mutation_lock:
@@ -205,12 +215,25 @@ class MemoryIndexer:
             print(f"[MemoryIndexer] memory {mem_id[:8]}... remove failed: {e}")
             return False
 
+    def delete_memory(self, mem_id: str) -> bool:
+        """Delete the fact and remove its vector before another writer can reuse the ID."""
+        with self.vector.locked_index():
+            deleted, faiss_id = db_delete_memory(mem_id)
+            if deleted and faiss_id is not None:
+                try:
+                    self.vector.remove_ids([faiss_id], persist=False)
+                    self.vector._write_locked()
+                except Exception as e:
+                    # SQLite is authoritative. Startup will prune the orphan.
+                    print(f"[MemoryIndexer] memory {mem_id[:8]}... remove failed: {e}")
+            return deleted
+
     # ── chunks ───────────────────────────────────────────────────────
 
     def add_chunk(self, chat_id: str, user_id: str, content: str,
                   token_count: int = 0, type: str = "raw",
                   llm_full_response: str | None = None, kind: str = "text",
-                  media_path: str | None = None) -> str:
+                  media_path: str | None = None) -> str | None:
         """Insert a chunk (sync, call sites are sync) and index it in background.
 
         Returning immediately keeps message handling fast; if no event loop is
@@ -221,7 +244,7 @@ class MemoryIndexer:
             chat_id, user_id, content, token_count=token_count, type=type,
             llm_full_response=llm_full_response, kind=kind, media_path=media_path,
         )
-        if (content or "").strip() and (kind or "text").lower() != "silence":
+        if chunk_id and (content or "").strip() and (kind or "text").strip().lower() != "silence":
             self._schedule(self._safe_index_chunk(chunk_id))
         return chunk_id
 

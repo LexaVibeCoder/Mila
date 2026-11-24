@@ -49,7 +49,7 @@ async def test_stage_user_fact_repairs_truncated_id(database, monkeypatch):
     class FakeIndexer:
         async def add_memory(self, **kwargs):
             calls.append(kwargs)
-            return "mem-1", True
+            return kwargs["mem_id"], True
 
     monkeypatch.setattr("core.memory.indexer.get_indexer", lambda: FakeIndexer())
     monkeypatch.setattr(db, "ensure_user_exists", lambda _uid: False)

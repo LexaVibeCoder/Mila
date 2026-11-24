@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from config import project_path, settings
 from core.context import buffer
+from core.local_time import local_zone
 
 DIARY_TABLE = "diary_entries"
 DIARY_CATEGORY_LABELS = {
@@ -57,7 +58,7 @@ def count_report_entries(markdown: str) -> int:
 
 
 def _utc_day_bounds(day: date) -> tuple[str, str]:
-    zone = buffer._local_zone()
+    zone = local_zone()
     return tuple(
         datetime.combine(boundary, time.min, tzinfo=zone)
         .astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")

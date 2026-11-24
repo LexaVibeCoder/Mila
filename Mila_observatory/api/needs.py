@@ -2,12 +2,12 @@
 Needs API — endpoints for needs tracking and ML inference.
 """
 
-from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
+from core.local_time import local_iso, now_local
 from core.needs.tracker import get_tracker, ACTIONS
 
 router = APIRouter(tags=["state-agent"])
@@ -98,6 +98,13 @@ class TriggerState(BaseModel):
     last_run: Optional[dict] = None
 
 
+def _last_run(config):
+    run = config.get("proactive.last_run")
+    if run and run.get("at"):
+        return {**run, "at": local_iso(run["at"])}
+    return run
+
+
 @router.post("/api/state-agent/trigger", response_model=TriggerState)
 async def trigger_proactive(req: TriggerRequest):
     from Mila_observatory.runtime import runtime_config
@@ -112,7 +119,7 @@ async def trigger_proactive(req: TriggerRequest):
         "force_action": req.force_action,
         "needs_override": (req.needs_override.model_dump(exclude_none=True)
                            if req.needs_override else {}),
-        "requested_at": datetime.now().isoformat(),
+        "requested_at": now_local().isoformat(),
     }
     runtime_config.set("proactive.command", cmd, updated_by="observatory")
     add_event("proactive_trigger",
@@ -120,7 +127,7 @@ async def trigger_proactive(req: TriggerRequest):
     return TriggerState(
         pending=True,
         command=cmd,
-        last_run=runtime_config.get("proactive.last_run"),
+        last_run=_last_run(runtime_config),
     )
 
 
@@ -131,7 +138,7 @@ async def get_trigger_state():
     return TriggerState(
         pending=bool(cmd.get("run_now")),
         command=cmd or None,
-        last_run=runtime_config.get("proactive.last_run"),
+        last_run=_last_run(runtime_config),
     )
 
 
@@ -152,7 +159,7 @@ async def override_needs(override: NeedsOverride):
         current["current_hour"] = override.current_hour
     if override.in_active_dialog is not None:
         current["in_active_dialog"] = override.in_active_dialog
-    current["timestamp"] = datetime.now().isoformat()
+    current["timestamp"] = now_local().isoformat()
 
     inference = tracker.run_inference(current)
 

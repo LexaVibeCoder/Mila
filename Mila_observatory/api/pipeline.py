@@ -5,8 +5,7 @@ Pipeline API — browse and view pipeline execution logs.
 import sys
 import os
 import json
-import glob
-from datetime import datetime
+import re
 from typing import Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
@@ -17,7 +16,9 @@ from Mila_observatory.models import (
     PipelineChatItem, PipelineChatsResponse
 )
 from config import settings
+from core.local_time import local_iso
 from core.media import describe_message_content
+from core.pipeline_logs import pipeline_log_files
 
 router = APIRouter(tags=["pipeline"])
 
@@ -72,12 +73,8 @@ async def list_pipeline_logs(
 ):
     """List pipeline execution logs."""
     # Find all pipeline log files
-    pattern = os.path.join(LOG_DIR, "pipeline_*.json")
-    all_files = glob.glob(pattern)
-    all_files.sort(reverse=True)  # newest first
-
     items_all = []
-    for filepath in all_files:
+    for _, filepath in pipeline_log_files(LOG_DIR):
         try:
             with open(filepath, "r", encoding="utf-8") as f:
                 data = json.load(f)
@@ -93,7 +90,7 @@ async def list_pipeline_logs(
                     continue
 
             filename = os.path.basename(filepath)
-            timestamp = data.get("timestamp", "")
+            timestamp = local_iso(data.get("timestamp", ""), naive_utc=False)
             user_message = data.get("user_message", "")
             success = data.get("success", True)
             error = data.get("error")
@@ -145,19 +142,15 @@ async def list_pipeline_logs(
 @router.get("/api/pipeline/chats", response_model=PipelineChatsResponse)
 async def list_pipeline_chats():
     """List chats that have pipeline logs, with message counts."""
-    pattern = os.path.join(LOG_DIR, "pipeline_*.json")
-    all_files = glob.glob(pattern)
-    all_files.sort(reverse=True)  # newest first
-
     chats: dict[str, dict] = {}
-    for filepath in all_files:
+    for _, filepath in pipeline_log_files(LOG_DIR):
         try:
             with open(filepath, "r", encoding="utf-8") as f:
                 data = json.load(f)
             file_chat_id = str(data.get("chat_id", "") or "")
             if not file_chat_id:
                 file_chat_id = "(unknown)"
-            timestamp = str(data.get("timestamp", "") or "")
+            timestamp = local_iso(str(data.get("timestamp", "") or ""), naive_utc=False)
             user_message = str(data.get("user_message", "") or "")
             user_id = str(data.get("user_id", "") or "")
             entry = chats.get(file_chat_id)
@@ -178,8 +171,6 @@ async def list_pipeline_chats():
             continue
 
     items = [PipelineChatItem(**v) for v in chats.values()]
-    # newest first
-    items.sort(key=lambda x: x.last_timestamp, reverse=True)
     # Resolve human-readable chat names (as shown in Telegram) in one DB pass
     display_names = _resolve_display_names(
         [(c.chat_id, c.user_id) for c in items]
@@ -204,6 +195,15 @@ async def get_pipeline_log(filename: str):
         with open(filepath, "r", encoding="utf-8") as f:
             data = json.load(f)
         _sanitize_multimodal_messages(data)
+        if data.get("timestamp"):
+            data["timestamp"] = local_iso(data["timestamp"], naive_utc=False)
+        prompt = data.get("system_prompt")
+        for request in data.get("llm_iterations") or []:
+            if prompt is None:
+                break
+            if request.get("system_prompt_diff"):
+                prompt = _apply_prompt_diff(prompt, request["system_prompt_diff"])
+            request["system_prompt"] = prompt
         if "raw_llm_responses" not in data:
             data["raw_llm_responses"] = [
                 iteration["response"] for iteration in data.get("llm_iterations", [])
@@ -212,6 +212,38 @@ async def get_pipeline_log(filename: str):
         return PipelineLogDetailResponse(filename=filename, data=data)
     except (json.JSONDecodeError, IOError) as e:
         raise HTTPException(status_code=500, detail=f"Failed to read log: {str(e)}")
+
+
+def _apply_prompt_diff(prompt: str, diff: str) -> str | None:
+    """Rebuild the next prompt from the unified diff written by the pipeline."""
+    original = prompt.split("\n")
+    result = []
+    cursor = 0
+    lines = diff.split("\n")
+    if len(lines) < 3 or not lines[2].startswith("@@ "):
+        return None
+    for line in lines[2:]:
+        if line.startswith("@@ "):
+            header = re.fullmatch(r"@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@", line)
+            if not header:
+                return None
+            start = int(header[1]) - (header[2] != "0")
+            if not cursor <= start <= len(original):
+                return None
+            result.extend(original[cursor:start])
+            cursor = start
+            continue
+        marker, value = line[:1], line[1:]
+        if marker not in (" ", "-", "+"):
+            return None
+        if marker != "+":
+            if cursor >= len(original) or original[cursor] != value:
+                return None
+            cursor += 1
+        if marker != "-":
+            result.append(value)
+    result.extend(original[cursor:])
+    return "\n".join(result)
 
 
 def _sanitize_multimodal_messages(data: dict) -> None:

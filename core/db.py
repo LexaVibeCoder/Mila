@@ -90,11 +90,15 @@ def init_db():
         media_id TEXT PRIMARY KEY,
         chat_id TEXT,
         user_id TEXT,
-        timestamp TEXT DEFAULT (datetime('now')),
+        timestamp TEXT DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
         file_path TEXT,
         vlm_description TEXT,
         FOREIGN KEY(chat_id) REFERENCES chats(chat_id),
         FOREIGN KEY(user_id) REFERENCES users(user_id)
+    );
+    CREATE TABLE IF NOT EXISTS pending_llm_alerts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        detail TEXT NOT NULL
     );
     """)
     conn.commit()
@@ -410,8 +414,9 @@ def log_media(chat_id: str, user_id: str, file_path: str, description: str = "")
     conn = get_conn()
     try:
         conn.execute(
-            "INSERT INTO media_logs (media_id, chat_id, user_id, file_path, vlm_description) VALUES (?, ?, ?, ?, ?)",
-            (media_id, chat_id, user_id, file_path, description),
+            "INSERT INTO media_logs (media_id, chat_id, user_id, file_path, vlm_description, timestamp) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (media_id, chat_id, user_id, file_path, description, datetime.now(timezone.utc).isoformat()),
         )
         conn.commit()
         return media_id

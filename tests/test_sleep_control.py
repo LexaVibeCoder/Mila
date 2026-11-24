@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -147,13 +147,8 @@ def test_only_one_waiter_can_claim_commit(sleep_env):
 async def test_auto_sleep_waits_for_next_window_after_wake(sleep_env, monkeypatch):
     from Mila_observatory.runtime import runtime_config
 
-    now = datetime(2025, 1, 2, 2).astimezone()
+    now = datetime(2025, 1, 2, 2, tzinfo=timezone.utc)
     completed = (now - timedelta(minutes=30)).isoformat()
-
-    class Clock(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return now
 
     config = {"sleep.start_hour": 22, "sleep.end_hour": 7}
     calls = []
@@ -162,7 +157,7 @@ async def test_auto_sleep_waits_for_next_window_after_wake(sleep_env, monkeypatc
         calls.append(kwargs)
 
     monkeypatch.setattr(runtime_config, "get", config.get)
-    monkeypatch.setattr(manager, "datetime", Clock)
+    monkeypatch.setattr(manager, "now_local", lambda: now)
     monkeypatch.setattr(manager, "start_sleep", start_sleep)
     monkeypatch.setattr(manager, "get_current_state", lambda: {
         "state": "awake", "completed_at": completed,

@@ -25,7 +25,7 @@ class _FrozenDatetime(datetime):
 def local_ahead_of_utc(monkeypatch):
     """Frozen clock at 12:03:40 UTC, configured local zone at a fixed +09:00 offset."""
     monkeypatch.setattr(buffer, "datetime", _FrozenDatetime)
-    monkeypatch.setattr(buffer, "_local_zone", lambda: timezone(timedelta(hours=9)))
+    monkeypatch.setattr("config.settings.LOCAL_TIMEZONE", "Asia/Tokyo")
 
 
 def _messages(chat=CHAT):

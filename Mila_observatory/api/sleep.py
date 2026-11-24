@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+from Mila_observatory.models import LocalTimestamp
 from Mila_observatory.runtime import runtime_config
 from Mila_observatory.api.dashboard import add_event
 from core.sleep.manager import (
@@ -46,9 +47,9 @@ class SleepStatusResponse(BaseModel):
     session_id: Optional[str] = None
     current_stage: str = "idle"
     progress_pct: float = 0.0
-    started_at: Optional[str] = None
-    scheduled_end_at: Optional[str] = None
-    completed_at: Optional[str] = None
+    started_at: Optional[LocalTimestamp] = None
+    scheduled_end_at: Optional[LocalTimestamp] = None
+    completed_at: Optional[LocalTimestamp] = None
     triggered_by: str = "manual"
     error_message: Optional[str] = None
     queue_count: int = 0

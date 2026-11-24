@@ -15,7 +15,6 @@ Scheme:
 Each turn produces a detailed JSON log saved to LOG_DIR.
 """
 
-import glob
 import json
 import os
 import re
@@ -25,9 +24,10 @@ import uuid
 import asyncio
 from difflib import unified_diff
 from typing import List, Dict, Any, Optional, AsyncGenerator
-from datetime import datetime
 
 from config import settings
+from core.local_time import now_local
+from core.pipeline_logs import PIPELINE_LOG_LIMIT, pipeline_log_files
 from core.action_journal import get_journal_context
 from core.delivery import TurnContext
 from core.llm.client import LLMClient, LLMRequestError
@@ -166,7 +166,7 @@ def _context_delta(previous: list[dict], current: list[dict]) -> dict:
 async def save_pipeline_log(result: dict, user_message: str, user_id: str, chat_id: str) -> None:
     """Persist one Pipeline entry atomically and rotate old files."""
     log_dir = settings.LOG_DIR
-    now = datetime.now()
+    now = now_local()
     log_entry = {
         "timestamp": now.isoformat(),
         "turn_id": result.get("turn_id"),
@@ -208,8 +208,7 @@ async def save_pipeline_log(result: dict, user_message: str, user_id: str, chat_
         finally:
             if os.path.exists(temp_path):
                 os.unlink(temp_path)
-        files = sorted(glob.glob(os.path.join(log_dir, "pipeline_*.json")))
-        for old in files[:-200]:
+        for _, old in pipeline_log_files(log_dir)[PIPELINE_LOG_LIMIT:]:
             try:
                 os.unlink(old)
             except OSError:
@@ -651,6 +650,7 @@ class ThinkPipeline:
             request = {
                 "iteration": iteration,
                 "model": getattr(llm, "model", None),
+                "history_size": len(messages),
                 "state": state,
                 "active_chat_id": active_chat,
                 "max_tokens": max_tokens,
@@ -1139,6 +1139,7 @@ class ThinkPipeline:
                 failure_traceback = traceback.format_exc()
             print(f"[Pipeline Error] {error}")
 
+        elapsed = time.monotonic() - total_start
         result = {
             "success": error is None,
             "turn_id": turn.turn_id if turn is not None else uuid.uuid4().hex,
@@ -1156,7 +1157,7 @@ class ThinkPipeline:
             "error": error,
             "error_code": error_code,
             "raw_llm_responses": raw_llm_responses,
-            "timing": {"total": f"{time.monotonic() - total_start:.2f}s",
+            "timing": {"total": f"{elapsed:.2f}s", "total_ms": round(elapsed * 1000),
                        "iterations": iteration, "max_iterations": max_iterations},
         }
         if not sandbox:

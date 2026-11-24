@@ -15,9 +15,10 @@ Architecture:
 import json
 import os
 import threading
-from datetime import datetime
 from typing import Any, Dict, Optional
 from copy import deepcopy
+
+from core.local_time import now_local
 
 
 # Stored in the project root (not data/) so it persists on the host via the
@@ -208,7 +209,7 @@ class RuntimeConfig:
                     ptr[k] = {}
                 ptr = ptr[k]
             ptr[keys[-1]] = value
-            self._config["_meta"]["last_updated"] = datetime.now().isoformat()
+            self._config["_meta"]["last_updated"] = now_local().isoformat()
             self._config["_meta"]["updated_by"] = updated_by
             self._save()
             return True
@@ -229,7 +230,7 @@ class RuntimeConfig:
                         ptr[k] = {}
                     ptr = ptr[k]
                 ptr[keys[-1]] = value
-            self._config["_meta"]["last_updated"] = datetime.now().isoformat()
+            self._config["_meta"]["last_updated"] = now_local().isoformat()
             self._config["_meta"]["updated_by"] = updated_by
             self._save()
             return True

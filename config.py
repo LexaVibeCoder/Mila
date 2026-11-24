@@ -102,9 +102,9 @@ class Settings(BaseSettings):
     MAIN_LLM_THOUGHT_SENTENCES: int = 3
     LOG_DIR: str = "logs"
 
-    @field_validator("LOG_DIR")
+    @field_validator("LOG_DIR", "FAISS_TEXT_PATH", "FAISS_CHUNK_PATH")
     @classmethod
-    def resolve_log_dir(cls, path: str) -> str:
+    def resolve_project_path(cls, path: str) -> str:
         return project_path(path)
 
     # Context buffer

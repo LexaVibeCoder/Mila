@@ -2,18 +2,28 @@ import asyncio
 import logging
 import os
 import signal
+from datetime import datetime, timezone
 from config import project_path, settings
 from core.db import init_db
 from core.diary.manager import init_diary
 from core.diary.reorganization import run_hourly_diary_reorganization
 from core.bot import MilaUserbot
+from core.local_time import local_zone
+
+
+class _LocalFormatter(logging.Formatter):
+    def formatTime(self, record, datefmt=None):
+        instant = datetime.fromtimestamp(record.created, timezone.utc).astimezone(local_zone())
+        return instant.strftime(datefmt) if datefmt else instant.isoformat(timespec="milliseconds")
 
 
 def _setup_logging() -> None:
     level = os.getenv("LOG_LEVEL", "INFO").upper()
+    handler = logging.StreamHandler()
+    handler.setFormatter(_LocalFormatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
     logging.basicConfig(
         level=getattr(logging, level, logging.INFO),
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        handlers=[handler],
     )
     # Quiet noisy libs; our prints stay for now (migrated incrementally).
     logging.getLogger("httpx").setLevel(logging.WARNING)

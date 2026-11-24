@@ -143,8 +143,9 @@ async def send_text(
         raise last_error
 
 
-async def notify_pipeline_error(client, own_user_id: int, error: str) -> None:
-    """Send one turn diagnostic to the logged-in account's Saved Messages."""
+async def notify_pipeline_error(client, own_user_id: int, error: str, *,
+                                title: str = "Ошибка пайплайна Mila") -> bool:
+    """Send a diagnostic to the logged-in account's Saved Messages and confirm delivery."""
     try:
         # The live turn holds the global lock, so a Telegram outage must not
         # keep the queue waiting through backoff for an operational alert.
@@ -157,13 +158,15 @@ async def notify_pipeline_error(client, own_user_id: int, error: str) -> None:
             # Stay below Telegram's text limit even for non-BMP characters.
             detail = error if len(error) <= 1900 else error[:1900] + "…"
             await send_text(
-                client, chat.id, f"Ошибка пайплайна Mila\n{detail}",
+                client, chat.id, f"{title}\n{detail}",
                 disable_web_page_preview=True,
             )
+            return True
     except Exception as exc:
         logging.getLogger(__name__).warning(
             "Pipeline alert to Saved Messages failed (%s)", type(exc).__name__,
         )
+        return False
 
 
 async def send_typing(client, chat_id: int) -> None:

@@ -8,11 +8,11 @@ import os
 import re
 import shutil
 import uuid
-from datetime import datetime
 from typing import List, Dict, Any, Optional, Tuple
 
 from config import settings, get_night_llm_api_key
-from core.llm.client import LLMClient
+from core.llm.alerts import report_llm_failure
+from core.llm.client import LLMClient, LLMRequestError
 from core.db import get_conn as get_mila_conn
 from core.diary.manager import get_diary_markdown, get_diary_entry_count
 from core.memory.eternal import (
@@ -204,6 +204,19 @@ def _get_night_tool_choice() -> str:
         return runtime_config.get("night_llm.tool_choice", "required") or "required"
     except Exception:
         return "required"
+
+
+async def _night_request(client, source: str, *, final_attempt: bool, **kwargs) -> dict:
+    """Report a failed night request once its generation or verification budget is spent."""
+    try:
+        response = await client.generate(**kwargs)
+    except Exception as exc:
+        if final_attempt:
+            await report_llm_failure(source, exc)
+        raise
+    if final_attempt and not response.get("tool_calls"):
+        await report_llm_failure(source, LLMRequestError(None, message="Модель не вызвала обязательный инструмент"))
+    return response
 
 
 def _create_night_llm() -> LLMClient:
@@ -770,7 +783,8 @@ Your task is to analyze today's diary entries and decide what should be added to
         print(f"  [Gen] Iteration {gen_iter + 1}/{MAX_GENERATION_ITERATIONS}")
 
         try:
-            response = await llm.generate(
+            response = await _night_request(
+                llm, "Ночной анализ дневника", final_attempt=gen_iter + 1 == MAX_GENERATION_ITERATIONS,
                 messages=generation_messages,
                 system_prompt=system_prompt,
                 tools=tools,
@@ -841,7 +855,8 @@ If there are issues, call reject_changes with a detailed explanation.
         print(f"  [Verify] Iteration {verify_iter + 1}/{MAX_VERIFICATION_RETRIES}")
 
         try:
-            response = await verifier.generate(
+            response = await _night_request(
+                verifier, "Проверка ночного анализа дневника", final_attempt=verify_iter + 1 == MAX_VERIFICATION_RETRIES,
                 messages=[{"role": "user", "content": "Verify the changes made to eternal memory."}],
                 system_prompt=verify_prompt,
                 tools=get_verification_tools(),
@@ -888,7 +903,8 @@ async def _retry_generation(llm, messages, system_prompt, tools, executor, max_i
         print(f"  [Re-gen] Iteration {gen_iter + 1}/{max_iter}")
 
         try:
-            response = await llm.generate(
+            response = await _night_request(
+                llm, "Повторная ночная генерация", final_attempt=gen_iter + 1 == max_iter,
                 messages=messages,
                 system_prompt=system_prompt,
                 tools=tools,
@@ -994,7 +1010,8 @@ Your task is to analyze dialog messages and create a concise summary.
         cjk_skipped = False
         for gen_iter in range(MAX_GENERATION_ITERATIONS):
             try:
-                response = await llm.generate(
+                response = await _night_request(
+                    llm, "Ночная сводка диалога", final_attempt=gen_iter + 1 == MAX_GENERATION_ITERATIONS,
                     messages=gen_messages,
                     system_prompt=system_prompt,
                     tools=tools,
@@ -1016,6 +1033,9 @@ Your task is to analyze dialog messages and create a concise summary.
 
             # S10: reject CJK output and ask for a Russian rewrite exactly once.
             if _tool_calls_have_cjk_summary(tool_calls):
+                if cjk_retried or gen_iter + 1 == MAX_GENERATION_ITERATIONS:
+                    await report_llm_failure("Ночная сводка диалога", LLMRequestError(
+                        None, message="Не удалось получить сводку на русском языке"))
                 if not cjk_retried:
                     cjk_retried = True
                     print("  [Gen] Summary contained CJK characters — asking for a Russian rewrite")
@@ -1063,7 +1083,8 @@ by the code — do not reject a summary because of it.
 Call approve_changes if good, reject_changes if issues found.
 """
             try:
-                response = await verifier.generate(
+                response = await _night_request(
+                    verifier, "Проверка ночной сводки", final_attempt=verify_iter + 1 == MAX_VERIFICATION_RETRIES,
                     messages=[{"role": "user", "content": f"Verify summary for dialog {chat_id[:12]}..."}],
                     system_prompt=verify_prompt,
                     tools=get_verification_tools(),
@@ -1183,7 +1204,8 @@ Your task is to extract long-term facts about users from dialog messages.
         generation_success = False
         for gen_iter in range(MAX_GENERATION_ITERATIONS):
             try:
-                response = await llm.generate(
+                response = await _night_request(
+                    llm, "Ночное извлечение фактов", final_attempt=gen_iter + 1 == MAX_GENERATION_ITERATIONS,
                     messages=gen_messages,
                     system_prompt=system_prompt,
                     tools=tools,
@@ -1235,7 +1257,8 @@ Check:
 Call approve_changes if good, reject_changes if issues found.
 """
             try:
-                response = await verifier.generate(
+                response = await _night_request(
+                    verifier, "Проверка извлечённых фактов", final_attempt=verify_iter + 1 == MAX_VERIFICATION_RETRIES,
                     messages=[{"role": "user", "content": f"Verify facts extracted from dialog {chat_id[:12]}..."}],
                     system_prompt=verify_prompt,
                     tools=get_verification_tools(),
@@ -1268,7 +1291,8 @@ Call approve_changes if good, reject_changes if issues found.
                         set_process_status(session_id, "user_fact_extraction", "running")
                         for gen_iter in range(MAX_GENERATION_ITERATIONS):
                             try:
-                                response = await llm.generate(
+                                response = await _night_request(
+                                    llm, "Повторное извлечение фактов", final_attempt=gen_iter + 1 == MAX_GENERATION_ITERATIONS,
                                     messages=gen_messages,
                                     system_prompt=system_prompt,
                                     tools=tools,

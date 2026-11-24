@@ -12,6 +12,7 @@ from core.diary.manager import (
     sync_reorganized_diary_reports,
     validate_entry_text,
 )
+from core.llm.alerts import report_llm_failure
 from core.llm.client import LLMClient
 from core.sleep.state import SleepStage, SleepState, get_current_state
 
@@ -109,6 +110,7 @@ def _apply_if_allowed(batch: list[dict], merges: list[tuple[list[int], str]], se
 
 async def reorganize_diary(session_id: str | None = None) -> None:
     """Check a bounded set of pending entries, leaving failed batches for retry."""
+    reviewing = False
     try:
         async with asyncio.timeout(_RUN_TIMEOUT):
             await asyncio.to_thread(sync_reorganized_diary_reports)
@@ -118,7 +120,9 @@ async def reorganize_diary(session_id: str | None = None) -> None:
                 batch = await asyncio.to_thread(get_diary_reorganization_batch)
                 if not batch:
                     break
-                merges = await _propose_merges(batch) if len(batch) > 1 else []
+                reviewing = len(batch) > 1
+                merges = await _propose_merges(batch) if reviewing else []
+                reviewing = False
                 if not await asyncio.to_thread(_apply_if_allowed, batch, merges, session_id):
                     print("[Diary] Reorganization deferred because the diary or sleep state changed.")
                     break
@@ -126,6 +130,8 @@ async def reorganize_diary(session_id: str | None = None) -> None:
                     await asyncio.to_thread(sync_reorganized_diary_reports)
                     print(f"[Diary] Reorganization applied {len(merges)} merge group(s).")
     except Exception as exc:
+        if reviewing:
+            await report_llm_failure("Реорганизация дневника", exc)
         print(f"[Diary] Reorganization deferred: {type(exc).__name__}")
 
 

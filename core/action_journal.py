@@ -24,9 +24,8 @@ import json
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from typing import Any
-from zoneinfo import ZoneInfo
 
-from config import settings
+from core.local_time import local_zone
 from core.db import get_conn
 
 # Keep the prompt bounded. Older lines are dropped from the *display*, not
@@ -61,16 +60,6 @@ CREATE TABLE IF NOT EXISTS action_journal (
 # Time helpers
 # ---------------------------------------------------------------------------
 
-def _local_zone():
-    """Configured IANA timezone, falling back to the OS local zone."""
-    if getattr(settings, "LOCAL_TIMEZONE", ""):
-        try:
-            return ZoneInfo(settings.LOCAL_TIMEZONE)
-        except Exception:
-            pass
-    return datetime.now().astimezone().tzinfo
-
-
 def _as_utc(value: datetime | None) -> datetime:
     if value is None:
         return datetime.now(timezone.utc)
@@ -92,11 +81,11 @@ def _parse_utc(raw: Any) -> datetime | None:
 
 
 def _clock(dt: datetime) -> str:
-    return dt.astimezone(_local_zone()).strftime("%H:%M")
+    return dt.astimezone(local_zone()).strftime("%H:%M")
 
 
 def _full_time(dt: datetime) -> str:
-    return dt.astimezone(_local_zone()).strftime("%Y-%m-%d %H:%M:%S")
+    return dt.astimezone(local_zone()).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _format_duration(seconds: Any) -> str:
@@ -558,8 +547,9 @@ def get_journal_context(
     useful to show.
     """
     now_utc = _as_utc(now)
-    local_now = now_utc.astimezone(_local_zone())
-    day_start_local = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
+    zone = local_zone()
+    local_now = now_utc.astimezone(zone)
+    day_start_local = datetime.combine(local_now.date(), datetime.min.time(), tzinfo=zone)
     day_start_utc = day_start_local.astimezone(timezone.utc)
     lookback_utc = day_start_utc - timedelta(hours=max(0, int(lookback_hours)))
 

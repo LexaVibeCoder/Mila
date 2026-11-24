@@ -318,6 +318,7 @@ export default function PipelineViewer() {
                         {request.model || '—'} · {request.state} · чат <code>{request.active_chat_id}</code>{' · '}
                       </>}
                       {request.duration_ms != null && `${request.duration_ms} мс`}
+                      {' · Сообщений в контексте: '}{request.history_size ?? contextSize}
                     </div>
                     {delta && (
                       <>
@@ -326,6 +327,12 @@ export default function PipelineViewer() {
                         </p>
                         <MessageCards messages={delta.added_messages} offset={addedAt} />
                       </>
+                    )}
+                    {request.iteration > 1 && request.system_prompt != null && (
+                      <details style={styles.details}>
+                        <summary>Полный системный промпт</summary>
+                        <pre style={styles.pre}>{request.system_prompt}</pre>
+                      </details>
                     )}
                     {request.system_prompt_diff && (
                       <details style={styles.details}>

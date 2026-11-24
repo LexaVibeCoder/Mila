@@ -1,6 +1,7 @@
 """Dialog replies: plain text split into bubbles on blank lines."""
 
 import json
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -303,11 +304,13 @@ async def test_failure_result_and_log_keep_turn_context(
 async def test_trace_records_context_sent_on_each_iteration(make_pipeline, monkeypatch, tmp_path):
     from Mila_observatory.api import pipeline as pipeline_api
 
+    monkeypatch.setattr(pipeline_module.settings, "LOCAL_TIMEZONE", "Asia/Tokyo")
     notifications = "[notification] alpha trigger"
     history = [
         {"role": "user", "content": [
             {"type": "text", "text": "alpha history"},
             {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,AA=="}},
+            {"type": "input_audio", "input_audio": {"data": "synthetic-payload", "format": "wav"}},
         ]},
     ]
     replacement = [{"role": "user", "content": "beta history"}]
@@ -339,15 +342,19 @@ async def test_trace_records_context_sent_on_each_iteration(make_pipeline, monke
     log_path, = tmp_path.glob("pipeline_*.json")
     raw_log = log_path.read_text(encoding="utf-8")
     assert "data:image/jpeg;base64" not in raw_log
+    assert "synthetic-payload" not in raw_log
     log = json.loads(raw_log)
+    assert datetime.fromisoformat(log["timestamp"]).utcoffset() == timedelta(hours=9)
     assert log["turn_id"] == "turn-1"
     assert log["trigger"] == {"kind": "notification", "text": "alpha trigger"}
     assert log["system_prompt"] == fake.calls[0]["system_prompt"]
     assert log["llm_messages"] == [
-        {"role": "user", "content": "alpha history\n[фото]"},
+        {"role": "user", "content": "alpha history\n[фото]\n[голосовое сообщение]"},
         {"role": "system", "content": notifications},
     ]
     first, second, third = log["llm_iterations"]
+    assert [r["history_size"] for r in (first, second, third)] == [len(c["messages"]) for c in fake.calls]
+    assert all("system_prompt" not in r for r in (first, second, third))
     assert first["response"]["tool_calls"][0]["id"] == "call-1"
     assert [entry["action_count"] for entry in (first, second, third)] == [1, 1, 0]
     assert second["context_delta"] == {
@@ -362,6 +369,7 @@ async def test_trace_records_context_sent_on_each_iteration(make_pipeline, monke
     assert "-rest\n+dialog" in third["system_prompt_diff"]
     assert "raw_llm_responses" not in log
     detail = await pipeline_api.get_pipeline_log(log_path.name)
+    assert [r["system_prompt"] for r in detail.data["llm_iterations"]] == [c["system_prompt"] for c in fake.calls]
     assert detail.data["raw_llm_responses"][-1]["thoughts"] == "beta reply"
 
 

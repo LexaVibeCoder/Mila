@@ -8,6 +8,7 @@ session state and the single sandbox chat are fully functional.
 
 import asyncio
 import uuid
+from weakref import WeakValueDictionary
 
 from core.local_time import now_local
 from core.db import get_bot_user_id
@@ -21,10 +22,11 @@ from core.test_chat.context import SandboxContext
 # request bounded instead of hanging forever.
 TURN_TIMEOUT_SECONDS = 180
 
-_locks: dict[str, asyncio.Lock] = {}
+_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 
 
-def _lock(session_id: str) -> asyncio.Lock:
+def session_lock(session_id: str) -> asyncio.Lock:
+    """Serialize a turn with operations that erase its history."""
     lock = _locks.get(session_id)
     if lock is None:
         lock = asyncio.Lock()
@@ -77,7 +79,7 @@ async def run_turn(session_id: str, text: str) -> dict:
     if not session:
         raise KeyError(session_id)
 
-    async with _lock(session_id):
+    async with session_lock(session_id):
         # Re-read inside the lock: another turn may have deleted the session.
         session = store.get_session(session_id)
         if not session:

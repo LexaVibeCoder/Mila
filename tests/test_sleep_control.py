@@ -170,3 +170,61 @@ async def test_auto_sleep_waits_for_next_window_after_wake(sleep_env, monkeypatc
     now += timedelta(days=1)
     await manager._check_auto_sleep()
     assert calls == [{"duration_minutes": 300, "triggered_by": "automatic"}]
+
+
+async def test_recover_committed_session_restores_presence(sleep_env):
+    from core import presence
+
+    session = sleep_env.begin_sleep()
+    presence.enter_sleep_note("alpha")
+    assert state.set_state(state.SleepState.COMMITTING, session_id=session)
+    assert await manager.recover_from_crash()
+    assert state.get_state() == state.SleepState.AWAKE
+    assert presence.get_presence()["state"] == "rest"
+
+
+async def test_another_process_can_interrupt_sleep_before_rollback(sleep_env, monkeypatch):
+    import os
+    import sys
+    from core import db
+
+    running, stopped = asyncio.Event(), asyncio.Event()
+
+    async def work(session_id):
+        await sleep_env.stage_fact(session_id)
+        running.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            stopped.set()
+
+    sleep_env.use_processes(monkeypatch, work)
+    monkeypatch.setattr(manager, "_WAKE_POLL_SECONDS", 0.01)
+    start = await manager.start_sleep()
+    assert start["success"]
+    session = start["session_id"]
+    task, = manager._sleep_tasks
+    try:
+        await asyncio.wait_for(running.wait(), 2)
+        process = await asyncio.create_subprocess_exec(
+            sys.executable, "-c",
+            "import asyncio, sys; from core.sleep import manager; "
+            "assert not asyncio.run(manager.recover_from_crash()); "
+            "assert asyncio.run(manager.wake_up(sys.argv[1], 'rollback'))['success']",
+            session, env={**os.environ, "SQLITE_PATH": db.DB_PATH},
+        )
+        assert await asyncio.wait_for(process.wait(), 20) == 0
+        assert not await asyncio.wait_for(task, 2)
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    assert stopped.is_set()
+    assert sleep_env.memory_count("alpha fact") == 0
+    assert state.get_state() == state.SleepState.AWAKE
+    sleep_env.add_diary("new diary entry")
+    next_session = sleep_env.begin_sleep()
+    await manager.commit_all(session)
+    await manager.rollback_all(session, require_current=True)
+    assert state.get_current_state()["session_id"] == next_session
+    assert sleep_env.diary_count() == 1

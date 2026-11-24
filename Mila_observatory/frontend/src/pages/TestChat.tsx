@@ -422,13 +422,156 @@ function categoryLabel(category: string): string {
 export default function TestChat() {
   const [meta, setMeta] = useState<TestChatMeta | null>(null);
   const [sessions, setSessions] = useState<TestChatSession[]>([]);
-  const [session, setSession] = useState<TestChatSession | null>(null);
-  const [messages, setMessages] = useState<TestChatMessage[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [newTitle, setNewTitle] = useState('');
   const [newName, setNewName] = useState('');
   const [newState, setNewState] = useState('dialog');
+  const [error, setError] = useState('');
+  const pendingTurns = useRef(new Map<string, ReturnType<typeof sendTestChatMessage>>());
+  const listRequest = useRef(0);
+
+  const loadSessions = useCallback(async () => {
+    const request = ++listRequest.current;
+    const rows = await getTestChatSessions();
+    if (request === listRequest.current) setSessions(rows);
+    return rows;
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([getTestChatMeta(), loadSessions()]).then(([m, rows]) => {
+      if (!active) return;
+      setMeta(m);
+      setNewName(m.default_user_name);
+      setNewState(m.default_state);
+      setSelectedId(id => id ?? rows[0]?.session_id ?? null);
+    }).catch(e => {
+      if (active) setError(`Не удалось загрузить тест-чат: ${e.message}`);
+    });
+    return () => { active = false; };
+  }, [loadSessions]);
+
+  const createSession = async () => {
+    try {
+      setError('');
+      const created = await createTestChatSession({
+        title: newTitle.trim() || undefined,
+        user_name: newName.trim() || undefined,
+        state: newState,
+      });
+      setNewTitle('');
+      await loadSessions();
+      setSelectedId(created.session_id);
+    } catch (e: unknown) {
+      setError(`Не удалось создать диалог: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  const removeSession = async (sessionId: string) => {
+    if (!window.confirm('Удалить тестовый диалог? История, дневник и debug-данные исчезнут безвозвратно.')) {
+      return;
+    }
+    try {
+      setError('');
+      await deleteTestChatSession(sessionId);
+      const rows = await loadSessions();
+      setSelectedId(id => id === sessionId ? rows[0]?.session_id ?? null : id);
+    } catch (e: unknown) {
+      setError(`Не удалось удалить диалог: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  const states = meta?.states?.length ? meta.states : ['dialog', 'rest', 'working'];
+
+  return (
+    <div style={styles.page}>
+      <aside style={styles.sidebar}>
+        <div style={{ ...styles.panel, ...styles.newBox }}>
+          <input
+            style={styles.input}
+            placeholder="Сценарий (необязательно)"
+            value={newTitle}
+            onChange={e => setNewTitle(e.target.value)}
+            maxLength={120}
+          />
+          <input
+            style={styles.input}
+            placeholder="Имя собеседника"
+            value={newName}
+            onChange={e => setNewName(e.target.value)}
+            maxLength={80}
+          />
+          <div style={{ display: 'flex', gap: '6px' }}>
+            <select
+              style={{ ...styles.select, flex: 1 }}
+              value={newState}
+              onChange={e => setNewState(e.target.value)}
+              title="Начальное состояние Милы"
+            >
+              {states.map(s => <option key={s} value={s}>{s}</option>)}
+            </select>
+            <button style={styles.btn} onClick={createSession}>+</button>
+          </div>
+        </div>
+
+        <div style={{ ...styles.panel, ...styles.sidebarList }}>
+          {sessions.length === 0 && (
+            <div style={{ fontSize: '12px', color: 'var(--text-secondary)', padding: '8px' }}>
+              Пока нет тестовых диалогов.
+            </div>
+          )}
+          {sessions.map(item => (
+            <div
+              key={item.session_id}
+              style={{
+                ...styles.sessionItem,
+                ...(item.session_id === selectedId ? styles.sessionItemActive : {}),
+              }}
+              onClick={() => setSelectedId(item.session_id)}
+              role="button"
+              tabIndex={0}
+              onKeyDown={e => { if (e.key === 'Enter') setSelectedId(item.session_id); }}
+            >
+              <div style={styles.sessionTitle}>{item.title || 'Без названия'}</div>
+              {item.preview && <div style={styles.sessionPreview}>{item.preview}</div>}
+              <div style={styles.sessionMeta}>
+                <span>{item.user_name} · {item.state} · {item.message_count} сообщ.</span>
+                <button
+                  style={styles.btnDanger}
+                  onClick={e => { e.stopPropagation(); removeSession(item.session_id); }}
+                  title="Удалить диалог"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+        {error && <div style={styles.error}>{error}</div>}
+      </aside>
+
+      {selectedId ? (
+        <SessionView key={selectedId} sessionId={selectedId} states={states}
+          loadSessions={loadSessions} pendingTurns={pendingTurns.current} />
+      ) : (
+        <section style={styles.chat}>
+          <div style={styles.empty}>Создай тестовый диалог слева.</div>
+        </section>
+      )}
+    </div>
+  );
+}
+
+function SessionView({ sessionId, states, loadSessions, pendingTurns }: {
+  sessionId: string;
+  states: string[];
+  loadSessions: () => Promise<TestChatSession[]>;
+  pendingTurns: Map<string, ReturnType<typeof sendTestChatMessage>>;
+}) {
+  const [session, setSession] = useState<TestChatSession | null>(null);
+  const [messages, setMessages] = useState<TestChatMessage[]>([]);
   const [input, setInput] = useState('');
-  const [sending, setSending] = useState(false);
+  const [sending, setSending] = useState(() => pendingTurns.has(sessionId));
   const [error, setError] = useState('');
   const [savingSettings, setSavingSettings] = useState(false);
 
@@ -450,6 +593,11 @@ export default function TestChat() {
   const [diaryEditCategory, setDiaryEditCategory] = useState<DiaryCategory>('day_entries');
   const [diaryBusy, setDiaryBusy] = useState(false);
 
+  const [hasEarlier, setHasEarlier] = useState(false);
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
+  const historyVersion = useRef(0);
+  const messageList = useRef<HTMLDivElement>(null);
+  const scrollAnchor = useRef<{ height: number; top: number } | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   const syncSession = useCallback((next: TestChatSession) => {
@@ -457,12 +605,6 @@ export default function TestChat() {
     setEditTitle(next.title);
     setEditName(next.user_name);
     setEditState(next.state);
-  }, []);
-
-  const loadSessions = useCallback(async () => {
-    const rows = await getTestChatSessions();
-    setSessions(rows);
-    return rows;
   }, []);
 
   const loadMemories = useCallback(async (userId: string) => {
@@ -476,7 +618,10 @@ export default function TestChat() {
   }, []);
 
   const loadSession = useCallback(async (sessionId: string) => {
+    const version = historyVersion.current;
     const detail = await getTestChatSession(sessionId);
+    if (version !== historyVersion.current) return;
+    setHasEarlier(detail.has_earlier);
     syncSession(detail.session);
     setMessages(detail.messages);
     await Promise.all([
@@ -486,74 +631,51 @@ export default function TestChat() {
   }, [loadDiary, loadMemories, syncSession]);
 
   useEffect(() => {
+    let active = true;
+    // A turn survives navigation. Reopening its chat shows the saved rows,
+    // then fetches the committed reply and diary once generation finishes.
+    const pending = pendingTurns.get(sessionId);
     (async () => {
-      try {
-        const [m, rows] = await Promise.all([getTestChatMeta(), getTestChatSessions()]);
-        setMeta(m);
-        setNewName(m.default_user_name);
-        setNewState(m.default_state);
-        setSessions(rows);
-        if (rows.length > 0) {
-          await loadSession(rows[0].session_id);
-        }
-      } catch (e: unknown) {
-        setError(`Не удалось загрузить тест-чат: ${e instanceof Error ? e.message : String(e)}`);
+      await loadSession(sessionId);
+      if (pending && active) {
+        await pending.catch(() => undefined);
+        if (active) await loadSession(sessionId);
       }
-    })();
-  }, [loadSession]);
+    })().catch(e => {
+      if (active) setError(`Не удалось загрузить диалог: ${e.message}`);
+    }).finally(() => {
+      if (pending && active) setSending(false);
+    });
+    return () => { active = false; };
+  }, [sessionId, pendingTurns, loadSession]);
 
+  const lastMessageId = messages[messages.length - 1]?.id;
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, sending]);
+  }, [lastMessageId, sending]);
 
-  const selectSession = async (sessionId: string) => {
-    setError('');
-    try {
-      await loadSession(sessionId);
-      setDiaryOpen(false);
-      setMemoryOpen(false);
-    } catch (e: unknown) {
-      setError(`Не удалось загрузить диалог: ${e instanceof Error ? e.message : String(e)}`);
-    }
-  };
+  React.useLayoutEffect(() => {
+    const anchor = scrollAnchor.current;
+    const list = messageList.current;
+    if (anchor && list) list.scrollTop = anchor.top + list.scrollHeight - anchor.height;
+    scrollAnchor.current = null;
+  }, [messages]);
 
-  const createSession = async () => {
+  const loadEarlier = async () => {
+    if (!messages.length || loadingEarlier) return;
+    const version = historyVersion.current;
+    setLoadingEarlier(true);
     try {
-      setError('');
-      const created = await createTestChatSession({
-        title: newTitle.trim() || undefined,
-        user_name: newName.trim() || undefined,
-        state: newState,
-      });
-      setNewTitle('');
-      await loadSessions();
-      await loadSession(created.session_id);
+      const page = await getTestChatSession(sessionId, messages[0].id);
+      if (version !== historyVersion.current) return;
+      const list = messageList.current;
+      if (list) scrollAnchor.current = { height: list.scrollHeight, top: list.scrollTop };
+      setMessages(prev => [...page.messages, ...prev]);
+      setHasEarlier(page.has_earlier);
     } catch (e: unknown) {
-      setError(`Не удалось создать диалог: ${e instanceof Error ? e.message : String(e)}`);
-    }
-  };
-
-  const removeSession = async (sessionId: string) => {
-    if (!window.confirm('Удалить тестовый диалог? История, дневник и debug-данные исчезнут безвозвратно.')) {
-      return;
-    }
-    try {
-      setError('');
-      await deleteTestChatSession(sessionId);
-      const rows = await loadSessions();
-      if (session?.session_id === sessionId) {
-        const next = rows[0]?.session_id ?? null;
-        if (next) {
-          await loadSession(next);
-        } else {
-          setSession(null);
-          setMessages([]);
-          setMemories([]);
-          setDiary([]);
-        }
-      }
-    } catch (e: unknown) {
-      setError(`Не удалось удалить диалог: ${e instanceof Error ? e.message : String(e)}`);
+      setError(`Не удалось загрузить историю: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setLoadingEarlier(false);
     }
   };
 
@@ -563,6 +685,8 @@ export default function TestChat() {
     try {
       setError('');
       await clearTestChatSession(session.session_id);
+      historyVersion.current++;
+      setHasEarlier(false);
       setMessages([]);
       await loadSessions();
     } catch (e: unknown) {
@@ -607,6 +731,7 @@ export default function TestChat() {
   const send = async () => {
     const text = input.trim();
     if (!text || !session || sending) return;
+    const version = ++historyVersion.current;
     const optimistic: TestChatMessage = {
       id: -Date.now(),
       role: 'user',
@@ -619,8 +744,11 @@ export default function TestChat() {
     setError('');
     setSending(true);
     setMessages(prev => [...prev, optimistic]);
+    const pending = sendTestChatMessage(sessionId, text);
+    pendingTurns.set(sessionId, pending);
     try {
-      const result = await sendTestChatMessage(session.session_id, text);
+      const result = await pending;
+      if (version !== historyVersion.current) return;
       setMessages(prev => [
         ...prev.filter(m => m.id !== optimistic.id),
         ...result.messages,
@@ -640,6 +768,7 @@ export default function TestChat() {
         /* keep the optimistic view */
       }
     } finally {
+      if (pendingTurns.get(sessionId) === pending) pendingTurns.delete(sessionId);
       setSending(false);
     }
   };
@@ -732,79 +861,11 @@ export default function TestChat() {
     }
   };
 
-  const states = meta?.states?.length ? meta.states : ['dialog', 'rest', 'working'];
-
   return (
-    <div style={styles.page}>
-      <aside style={styles.sidebar}>
-        <div style={{ ...styles.panel, ...styles.newBox }}>
-          <input
-            style={styles.input}
-            placeholder="Сценарий (необязательно)"
-            value={newTitle}
-            onChange={e => setNewTitle(e.target.value)}
-            maxLength={120}
-          />
-          <input
-            style={styles.input}
-            placeholder="Имя собеседника"
-            value={newName}
-            onChange={e => setNewName(e.target.value)}
-            maxLength={80}
-          />
-          <div style={{ display: 'flex', gap: '6px' }}>
-            <select
-              style={{ ...styles.select, flex: 1 }}
-              value={newState}
-              onChange={e => setNewState(e.target.value)}
-              title="Начальное состояние Милы"
-            >
-              {states.map(s => <option key={s} value={s}>{s}</option>)}
-            </select>
-            <button style={styles.btn} onClick={createSession}>+</button>
-          </div>
-        </div>
-
-        <div style={{ ...styles.panel, ...styles.sidebarList }}>
-          {sessions.length === 0 && (
-            <div style={{ fontSize: '12px', color: 'var(--text-secondary)', padding: '8px' }}>
-              Пока нет тестовых диалогов.
-            </div>
-          )}
-          {sessions.map(item => (
-            <div
-              key={item.session_id}
-              style={{
-                ...styles.sessionItem,
-                ...(item.session_id === session?.session_id ? styles.sessionItemActive : {}),
-              }}
-              onClick={() => selectSession(item.session_id)}
-              role="button"
-              tabIndex={0}
-              onKeyDown={e => { if (e.key === 'Enter') selectSession(item.session_id); }}
-            >
-              <div style={styles.sessionTitle}>{item.title || 'Без названия'}</div>
-              {item.preview && <div style={styles.sessionPreview}>{item.preview}</div>}
-              <div style={styles.sessionMeta}>
-                <span>{item.user_name} · {item.state} · {item.message_count} сообщ.</span>
-                <button
-                  style={styles.btnDanger}
-                  onClick={e => { e.stopPropagation(); removeSession(item.session_id); }}
-                  title="Удалить диалог"
-                >
-                  ✕
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      </aside>
-
       <section style={styles.chat}>
         {!session ? (
           <div style={styles.empty}>
-            Создай тестовый диалог слева. Мила будет в выбранном состоянии,
-            сможет читать память собеседника и писать в свой тестовый дневник.
+            {error || 'Загрузка диалога…'}
           </div>
         ) : (
           <>
@@ -997,7 +1058,12 @@ export default function TestChat() {
               </div>
             )}
 
-            <div style={styles.messages}>
+            <div style={styles.messages} ref={messageList}>
+              {hasEarlier && (
+                <button style={styles.btnGhost} onClick={loadEarlier} disabled={loadingEarlier}>
+                  Загрузить раньше
+                </button>
+              )}
               {messages.length === 0 && !sending && (
                 <div style={styles.note}>
                   Напиши первое сообщение — история начнётся с пустого места.
@@ -1069,6 +1135,5 @@ export default function TestChat() {
           </>
         )}
       </section>
-    </div>
   );
 }

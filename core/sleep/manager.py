@@ -8,8 +8,11 @@ import sqlite3
 import math
 import time
 import os
+from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
 from typing import List, Dict, Any
+
+from filelock import FileLock, Timeout
 
 from config import settings
 from core.local_time import now_local, local_zone
@@ -32,7 +35,33 @@ from core.needs.tracker import get_tracker as get_needs_tracker
 
 
 _auto_sleep_task = None
+_sleep_tasks: set[asyncio.Task] = set()
 _WAKE_POLL_SECONDS = 1.0
+
+
+def _claim_sleep_owner(owner: ExitStack) -> bool:
+    """A running owner also excludes crash recovery in the other process."""
+    from core.db import DB_PATH
+
+    os.makedirs(os.path.dirname(os.path.abspath(DB_PATH)), exist_ok=True)
+    try:
+        owner.enter_context(FileLock(f"{DB_PATH}.sleep.lock", timeout=0))
+    except Timeout:
+        return False
+    return True
+
+
+def _start_sleep_task(coro, owner: ExitStack) -> None:
+    """Transfer the owner's lock to the background task, including its cleanup."""
+    task = asyncio.create_task(coro)
+    locks = owner.pop_all()
+    _sleep_tasks.add(task)
+
+    def finished(task):
+        locks.close()
+        _sleep_tasks.discard(task)
+
+    task.add_done_callback(finished)
 
 
 def _parse_iso(raw) -> datetime | None:
@@ -109,7 +138,7 @@ async def _finish_sleep(session_id: str) -> bool:
             return True
     except Exception as exc:
         print(f"[Sleep] Commit failed: {exc}")
-    await rollback_all(session_id)
+    await rollback_all(session_id, require_current=True)
     return False
 
 
@@ -128,6 +157,13 @@ async def _wait_for_wake(session_id: str) -> bool:
 
 async def recover_from_crash() -> bool:
     """Resume dormant sleep or recover a previously interrupted transaction."""
+    with ExitStack() as owner:
+        if not _claim_sleep_owner(owner):
+            return False
+        return await _recover_owned_sleep(owner)
+
+
+async def _recover_owned_sleep(owner: ExitStack) -> bool:
     current = get_current_state()
     state = current.get("state", "awake")
     session_id = current.get("session_id")
@@ -149,7 +185,7 @@ async def recover_from_crash() -> bool:
                 await _finish_sleep(session_id)
             else:
                 _ensure_presence_sleep(f"resumed {session_id[:8]}")
-                asyncio.create_task(_wait_for_wake(session_id))
+                _start_sleep_task(_wait_for_wake(session_id), owner)
             return True
 
         print("[Recovery] Sleep was in progress → rolling back all changes")
@@ -161,8 +197,8 @@ async def recover_from_crash() -> bool:
         staged = get_staged_operations(session_id) if session_id else []
         if not staged:
             print("[Recovery] All changes were committed. Resuming normal operation.")
-            set_state(SleepState.AWAKE)
             _presence_to_rest("sleep complete")
+            set_state(SleepState.AWAKE)
             _record_sleep_wake(_parse_iso(current.get("started_at")), "recovery")
             return True
         else:
@@ -282,7 +318,7 @@ def _rollback_diary_snapshot(payload: dict) -> list:
         return [f"diary restore: {e}"]
 
 
-async def rollback_all(session_id: str = None):
+async def rollback_all(session_id: str = None, *, require_current: bool = False):
     before_rollback = get_current_state()
     sleep_started = _parse_iso(before_rollback.get("started_at"))
     was_sleeping = before_rollback.get("state") in (
@@ -299,7 +335,8 @@ async def rollback_all(session_id: str = None):
             _record_sleep_wake(sleep_started, "rollback")
         return
 
-    begin_rollback(session_id)
+    if not begin_rollback(session_id) and require_current:
+        return
     print(f"[Rollback] Rolling back session {session_id[:8]}...")
 
     staged = get_staged_operations(session_id)
@@ -559,18 +596,25 @@ async def execute_sleep(session_id: str, duration_minutes: int = None) -> bool:
 
         if all_success and finish_reflection(session_id):
             return await _wait_for_wake(session_id)
-        await rollback_all(session_id)
+        await rollback_all(session_id, require_current=True)
         return False
 
     except Exception as exc:
         print(f"[Sleep] Critical error during sleep: {exc}")
-        set_state(SleepState.SLEEP_ERROR, error_message=str(exc))
-        await rollback_all(session_id)
+        await rollback_all(session_id, require_current=True)
         return False
 
 
 async def start_sleep(duration_minutes: int = None, triggered_by: str = "manual",
                       note: str = "") -> Dict[str, Any]:
+    """Start reflection if neither process already owns the sleep cycle."""
+    with ExitStack() as owner:
+        if not _claim_sleep_owner(owner):
+            return {"success": False, "message": "A sleep session is already active or needs recovery"}
+        return _start_owned_sleep(duration_minutes, triggered_by, note, owner)
+
+
+def _start_owned_sleep(duration_minutes, triggered_by, note, owner: ExitStack) -> Dict[str, Any]:
     # Snapshot BEFORE presence is switched to sleep: the journal needs to know
     # where Mila was (rest/working/dialog) and for how long.
     prev_presence = _presence_snapshot()
@@ -623,7 +667,7 @@ async def start_sleep(duration_minutes: int = None, triggered_by: str = "manual"
     except ImportError:
         pass
 
-    asyncio.create_task(execute_sleep(session_id, duration_minutes))
+    _start_sleep_task(execute_sleep(session_id, duration_minutes), owner)
 
     return {
         "success": True,

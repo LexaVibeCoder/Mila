@@ -2,10 +2,12 @@ import os
 from pathlib import Path
 from urllib.parse import urlparse, urlunparse
 from pydantic import field_validator
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 from dotenv import load_dotenv
 
-load_dotenv()
+LOAD_DOTENV = os.environ.get("MILA_LOAD_DOTENV") != "0"
+if LOAD_DOTENV:
+    load_dotenv()
 
 PROJECT_DIR = Path(__file__).resolve().parent
 
@@ -149,9 +151,8 @@ class Settings(BaseSettings):
     DIALOG_IDLE_TIMEOUT_SECONDS: float = 300.0  # 5 min without messages in focus chat → rest
     DIALOG_IDLE_CHECK_INTERVAL_SECONDS: float = 30.0  # how often the watcher ticks
 
-    class Config:
-        env_file = ".env"
-        extra = "allow"  # Allow extra fields from .env (night_llm, sleep, etc.) to be used by runtime_config
+    model_config = SettingsConfigDict(env_file=".env" if LOAD_DOTENV else None, extra="allow")
+
 
 settings = Settings()
 

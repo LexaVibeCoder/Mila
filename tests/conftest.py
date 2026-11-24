@@ -12,6 +12,7 @@ import sqlite3
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 
@@ -19,6 +20,7 @@ _TMP_ROOT = Path(tempfile.mkdtemp(prefix="mila-tests-"))
 
 # Required by config.Settings; values are intentionally fake.
 _DUMMY_ENV = {
+    "MILA_LOAD_DOTENV": "0",
     "API_ID": "1",
     "API_HASH": "test-api-hash",
     "PHONE_NUMBER": "",
@@ -47,7 +49,13 @@ _DUMMY_ENV = {
     # Never read/write the developer's real runtime_config.json.
     "MILA_RUNTIME_CONFIG_PATH": str(_TMP_ROOT / "runtime_config.json"),
 }
-# Force overrides: a real exported variable must not leak into tests.
+# Build settings only from the synthetic environment, then shield later instances too.
+with patch.dict(os.environ, _DUMMY_ENV, clear=True):
+    from config import Settings
+
+for name in tuple(os.environ):
+    if name.upper() in Settings.model_fields:
+        os.environ.pop(name)
 os.environ.update(_DUMMY_ENV)
 
 
@@ -245,7 +253,6 @@ def sleep_env(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "MEDIA_DIR", str(tmp_path / "media"))
     monkeypatch.setattr(diary, "DAILY_REPORTS_DIR", str(tmp_path / "daily"))
     # Presence/journal are best-effort side channels; keep them out of these tests.
-    monkeypatch.setattr(sleep_manager, "_presence_to_rest", lambda note: None)
     monkeypatch.setattr(sleep_manager, "_ensure_presence_sleep", lambda note: None)
     monkeypatch.setattr(sleep_manager, "_record_sleep_wake", lambda started_at, source: None)
 

@@ -92,7 +92,9 @@ loop:
 - `_wait_typing()`: fast path (не печатает → 0 задержки) → цикл по
   `TYPING_POLL_INTERVAL` (0.5с) до `TYPING_WAIT_MAX_SECONDS` (8.0с);
   сообщение пришло → выход; печать кончилась → grace
-  `TYPING_GRACE_SECONDS` (2.0с); max → «proceeding anyway».
+  `TYPING_GRACE_SECONDS` (2.0с). Лимит общий для накопленного батча, включая
+  ожидание печати в фокусном чате и перезапуски генерации. После исчерпания
+  лимита печать пропускается до окончания батча. Новое сообщение по-прежнему прерывает ход.
 - `_should_abort_for_typing()` = `ENABLE_TYPING_WAIT && TYPING_ABORT_GENERATION &&
   is_user_typing()`.
 - Проверяются отправитель обрабатываемого уведомления и текущий фокус диалога:

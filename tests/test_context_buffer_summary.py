@@ -161,3 +161,25 @@ def test_restore_messages_is_idempotent_and_keeps_original_ids(sleep_env):
     assert first == 3
     assert second == 0
     assert _snapshot(_messages()) == original
+
+
+def test_budget_prefers_recent_messages_and_newest_fitting_summaries(sleep_env, monkeypatch):
+    monkeypatch.setattr(buffer, "count_tokens", len)
+    for summary in ["old", "new", "oversized summary"]:
+        buffer.push_summary(CHAT, summary)
+    for message in ["x", "yyy", "zzzz"]:
+        buffer.push_message(CHAT, message)
+
+    rows = buffer.get_context_within_token_limit(CHAT, 10)
+    assert [r["content"] for r in rows] == ["new", "yyy", "zzzz"]
+    assert sum(r["token_count"] for r in rows) == 10
+    assert buffer.get_context_within_token_limit(CHAT, 0) == []
+
+
+def test_unused_summary_budget_goes_to_replies(sleep_env, monkeypatch):
+    monkeypatch.setattr(buffer, "count_tokens", len)
+    buffer.push_summary(CHAT, "oversized summary")
+    for message in ["abc", "def", "ghi"]:
+        buffer.push_message(CHAT, message)
+    rows = buffer.get_context_within_token_limit(CHAT, 9)
+    assert [r["content"] for r in rows] == ["abc", "def", "ghi"]

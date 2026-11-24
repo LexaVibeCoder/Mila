@@ -235,6 +235,7 @@ class MessageCoordinate:
     # ------------------------------------------------------------------
 
     async def _worker(self, client, chat_id: str):
+        typing_budget = settings.TYPING_WAIT_MAX_SECONDS
         try:
             while True:
                 # 1. Wake-on-every-notification (v1): no debounce — Mila herself
@@ -244,7 +245,7 @@ class MessageCoordinate:
 
                 # 2. If the peer is typing — stop and wait for their message.
                 if settings.ENABLE_TYPING_WAIT:
-                    await self._wait_typing(chat_id, client)
+                    typing_budget = await self._wait_typing(chat_id, self._events[chat_id], typing_budget)
                     # A real message may have arrived while we waited for
                     # typing to stop — re-debounce instead of generating.
                     event = self._events.get(chat_id)
@@ -254,23 +255,19 @@ class MessageCoordinate:
                 # 3. Generate for whatever accumulated; restart if new message
                 #    arrived or typing started while we were generating.
                 async with self.turn_lock:
-                    restart = await self._generate_for_chat(client, chat_id)
+                    restart = await self._generate_for_chat(client, chat_id, allow_typing_abort=typing_budget > 0)
                 if restart:
                     # A focused peer may be typing while this worker handles
                     # another chat's notification; don't spin under the lock.
                     focus = str(get_presence().get("focus_chat_id") or "")
                     if focus and focus != chat_id and self._should_abort_for_typing(focus):
-                        max_wait = getattr(settings, "TYPING_WAIT_MAX_SECONDS", 8.0)
-                        step = getattr(settings, "TYPING_POLL_INTERVAL", 0.5)
-                        waited = 0.0
-                        while self._should_abort_for_typing(focus) and waited < max_wait:
-                            await asyncio.sleep(step)
-                            waited += step
+                        typing_budget = await self._wait_typing(focus, self._events[chat_id], typing_budget)
                     continue
 
                 # If a message slipped in after generation finished (e.g. during
                 # the task.done() gap in handle()), process it too.
                 if self._pending.get(chat_id):
+                    typing_budget = settings.TYPING_WAIT_MAX_SECONDS
                     continue
 
                 # Nothing left — this batch session is done.
@@ -295,48 +292,25 @@ class MessageCoordinate:
         await asyncio.sleep(0)
         return
 
-    async def _wait_typing(self, chat_id: str, client):
-        """
-        Full typing support: if the peer is typing, stop and wait until
-        they either send the message (event set → caller re-debounces)
-        or stop typing + grace period expires, or max wait is reached.
+    async def _wait_typing(self, chat_id: str, event: asyncio.Event, budget: float) -> float:
+        """Wait for typing and its grace period, spending only this batch's remaining budget."""
+        if budget <= 0 or not self.is_user_typing(chat_id):
+            return budget
 
-        Fast path: no typing seen → return immediately (no added latency).
-        Bounded: never waits longer than TYPING_WAIT_MAX_SECONDS so a user
-        who types forever cannot starve the bot.
-        """
-        event = self._events[chat_id]
-
-        # Fast path — nobody typing, proceed to generation right away.
-        if not self.is_user_typing(chat_id):
-            return
-
-        max_wait = getattr(settings, "TYPING_WAIT_MAX_SECONDS", 8.0)
-        poll_step = getattr(settings, "TYPING_POLL_INTERVAL", 0.5)
-        grace = getattr(settings, "TYPING_GRACE_SECONDS", 2.0)
-
-        print("[Typing] peer is typing — waiting for their message...")
-        waited = 0.0
-        typing_ended_at: float | None = None
-
-        while waited < max_wait:
+        deadline = time.monotonic() + budget
+        typing_ended_at = None
+        while (remaining := deadline - time.monotonic()) > 0:
             if event.is_set():
-                # Real message arrived — caller will re-debounce.
-                return
+                return remaining
             if self.is_user_typing(chat_id):
                 typing_ended_at = None
             else:
-                # Typing stopped — give the message a grace window to arrive
-                # (push → handle() sets event). Then proceed.
                 if typing_ended_at is None:
                     typing_ended_at = time.monotonic()
-                    print("[Typing] stopped — grace wait for message...")
-                if time.monotonic() - typing_ended_at >= grace:
-                    return
-            await asyncio.sleep(poll_step)
-            waited += poll_step
-
-        print("[Typing] max wait reached — proceeding anyway")
+                if time.monotonic() - typing_ended_at >= settings.TYPING_GRACE_SECONDS:
+                    return remaining
+            await asyncio.sleep(min(settings.TYPING_POLL_INTERVAL, remaining))
+        return 0.0
 
     def _should_abort_for_typing(self, chat_id: str) -> bool:
         """True if typing-abort is enabled and the peer is currently typing."""
@@ -346,14 +320,14 @@ class MessageCoordinate:
             return False
         return self.is_user_typing(chat_id)
 
-    def _interrupted(self, chat_id: str, event: asyncio.Event) -> str | None:
+    def _interrupted(self, chat_id: str, event: asyncio.Event, allow_typing_abort: bool) -> str | None:
         """
         Unified interruption check: new message or peer typing.
         Returns reason string ('message' / 'typing') or None.
         """
         if event.is_set():
             return "message"
-        if self._should_abort_for_typing(chat_id):
+        if allow_typing_abort and self._should_abort_for_typing(chat_id):
             return "typing"
         return None
 
@@ -375,7 +349,7 @@ class MessageCoordinate:
                 if media.get(key):
                     slot[key] = list(media[key]) + list(slot.get(key) or [])
 
-    async def _generate_for_chat(self, client, chat_id: str) -> bool:
+    async def _generate_for_chat(self, client, chat_id: str, *, allow_typing_abort: bool = True) -> bool:
         """Send the accumulated batch to the pipeline.
 
         Returns True if a new message arrived mid-generation OR the peer
@@ -397,7 +371,7 @@ class MessageCoordinate:
 
         # If interrupted before we even drained the batch — keep pending
         # intact so nothing is lost on restart.
-        pre_reason = self._interrupted(chat_id, event)
+        pre_reason = self._interrupted(chat_id, event, allow_typing_abort)
         if pre_reason == "typing":
             print("[Batch] Peer typing before generation — waiting for message")
             return True
@@ -485,14 +459,14 @@ class MessageCoordinate:
             revisions = dict(self._revisions)
 
             def interrupted() -> str | None:
-                reason = self._interrupted(chat_id, event)
+                reason = self._interrupted(chat_id, event, allow_typing_abort)
                 if reason:
                     return reason
                 focus = str(turn.presence.get("focus_chat_id") or "") if turn.mode == "dialog" else ""
                 if focus and focus != chat_id:
                     if self._revisions.get(focus, 0) > revisions.get(focus, 0):
                         return "focus message"
-                    if self._should_abort_for_typing(focus):
+                    if allow_typing_abort and self._should_abort_for_typing(focus):
                         return "focus typing"
                 current = get_presence()
                 for key in ("state", "focus_chat_id", "updated_at"):

@@ -385,7 +385,7 @@ async def test_dialog_switch_message_matches_second_request_and_log(make_pipelin
     monkeypatch.setattr(pipeline, "_build_notification_block", lambda *a, **k: "alpha notification")
     monkeypatch.setattr(pipeline, "_execute_single_action", AsyncMock(return_value={
         "type": "enter_dialog", "status": "switched", "chat_id": "chat-1",
-        "journal_event": "alpha switch", "note": "alpha reason",
+        "journal_event": "alpha switch. заметка: alpha reason", "note": "alpha reason",
     }))
     monkeypatch.setattr(pipeline_module, "get_needs_tracker",
                         lambda: SimpleNamespace(apply_action_effect=lambda _: None))
@@ -399,7 +399,7 @@ async def test_dialog_switch_message_matches_second_request_and_log(make_pipelin
     assert events[-1]["type"] == "done"
     switch_message = {"role": "system", "content": (
         "Presence switched. Decide in the new state now.\n"
-        "[событие] alpha switch\nПричина перехода: alpha reason"
+        "[событие] alpha switch. заметка: alpha reason"
     )}
     assert fake.calls[1]["messages"] == history + [switch_message]
     log_path, = tmp_path.glob("pipeline_*.json")

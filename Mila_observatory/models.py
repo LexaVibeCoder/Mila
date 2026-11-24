@@ -312,6 +312,7 @@ class TestChatMessage(BaseModel):
 
 
 class TestChatSessionDetail(BaseModel):
+    has_earlier: bool = False
     session: TestChatSession
     messages: List[TestChatMessage] = []
 

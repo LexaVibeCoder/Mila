@@ -302,40 +302,47 @@ def get_total_message_tokens(chat_id: str) -> int:
 
 
 def get_context_within_token_limit(chat_id: str, max_tokens: int) -> List[Dict]:
+    """Select whole summaries and a contiguous suffix of messages within the shared budget."""
+    if max_tokens <= 0:
+        return []
     ensure_chat_table(chat_id)
     table = _table_name(chat_id)
     conn = _get_conn()
     try:
-        try:
-            cur = conn.execute(
-                f"SELECT id, content, type, source_chunk_id, token_count, role, kind, created_at FROM [{table}] ORDER BY id ASC"
-            )
-        except Exception:
-            cur = conn.execute(
-                f"SELECT id, content, type, source_chunk_id, token_count, role, created_at FROM [{table}] ORDER BY id ASC"
-            )
-        all_entries = [dict(r) for r in cur.fetchall()]
+        conn.execute("BEGIN")
+        query = f"SELECT * FROM [{table}] WHERE type=? ORDER BY id DESC"
+        remaining = max_tokens
 
-        summaries = [e for e in all_entries if e["type"] == "summary"]
-        messages = [e for e in all_entries if e["type"] == "message"]
+        def take_messages():
+            nonlocal remaining
+            for row in conn.execute(query, ("message",)):
+                tokens = row["token_count"] or count_tokens(row["content"])
+                if tokens > remaining:
+                    break
+                remaining -= tokens
+                yield dict(row)
 
-        result = list(summaries)
-
-        remaining_tokens = max_tokens - sum(s.get("token_count", 0) or 0 for s in summaries)
-
-        selected_messages = []
-        for msg in reversed(messages):
-            msg_tokens = msg.get("token_count", 0) or count_tokens(msg.get("content", ""))
-            if msg_tokens <= remaining_tokens:
-                selected_messages.append(msg)
-                remaining_tokens -= msg_tokens
-            else:
+        # Pause after reserving at least half the budget in whole recent messages.
+        newest_first = take_messages()
+        messages = []
+        for message in newest_first:
+            messages.append(message)
+            if remaining <= max_tokens // 2:
                 break
 
-        selected_messages.reverse()
-        result.extend(selected_messages)
+        summaries = []
+        summary_budget = min(remaining, max_tokens // 2)
+        for row in conn.execute(query, ("summary",)):
+            if not summary_budget:
+                break
+            tokens = row["token_count"] or count_tokens(row["content"])
+            if tokens <= summary_budget:
+                summaries.append(dict(row))
+                summary_budget -= tokens
+                remaining -= tokens
 
-        return result
+        messages.extend(newest_first)
+        return summaries[::-1] + messages[::-1]
     finally:
         conn.close()
 

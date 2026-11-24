@@ -31,7 +31,7 @@ from Mila_observatory.models import (
     TestChatSessionUpdateRequest,
 )
 from core.test_chat import store
-from core.test_chat.runner import run_turn
+from core.test_chat.runner import run_turn, session_lock
 
 router = APIRouter(tags=["test-chat"])
 
@@ -81,12 +81,14 @@ async def create_test_session(req: TestChatSessionCreateRequest | None = None):
 
 
 @router.get("/api/test-chat/sessions/{session_id}", response_model=TestChatSessionDetail)
-async def get_test_session(session_id: str):
-    """Session metadata plus its whole message history."""
+async def get_test_session(session_id: str, before_id: int | None = None):
+    """Session metadata plus up to 100 messages preceding the cursor."""
     session = _session_or_404(session_id)
-    messages = [TestChatMessage(**row) for row in store.get_messages(session_id)]
+    page_size = 100
+    rows = store.get_messages(session_id, limit=page_size + 1, before_id=before_id)
+    messages = [TestChatMessage(**row) for row in rows[-page_size:]]
     return TestChatSessionDetail(session=TestChatSession(**session),
-                                 messages=messages)
+                                 messages=messages, has_earlier=len(rows) > page_size)
 
 
 @router.put("/api/test-chat/sessions/{session_id}", response_model=TestChatSession)
@@ -107,8 +109,9 @@ async def update_test_session(session_id: str, req: TestChatSessionUpdateRequest
 @router.delete("/api/test-chat/sessions/{session_id}")
 async def delete_test_session(session_id: str):
     """Delete the dialog and every row it owns — Mila no longer remembers it."""
-    if not store.delete_session(session_id):
-        raise HTTPException(status_code=404, detail="Test session not found")
+    async with session_lock(session_id):
+        if not store.delete_session(session_id):
+            raise HTTPException(status_code=404, detail="Test session not found")
     add_event("test_chat_delete", f"Test chat {session_id[:8]}... deleted")
     return {"success": True, "message": "Test session deleted"}
 
@@ -116,8 +119,9 @@ async def delete_test_session(session_id: str):
 @router.delete("/api/test-chat/sessions/{session_id}/messages")
 async def clear_test_session(session_id: str):
     """Keep the session (and its diary), wipe messages and debug data."""
-    _session_or_404(session_id)
-    deleted = store.clear_messages(session_id)
+    async with session_lock(session_id):
+        _session_or_404(session_id)
+        deleted = store.clear_messages(session_id)
     add_event("test_chat_clear",
               f"Test chat {session_id[:8]}... cleared ({deleted} messages)")
     return {"success": True, "deleted": deleted}

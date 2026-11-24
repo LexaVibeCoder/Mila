@@ -16,13 +16,14 @@ from contextlib import asynccontextmanager
 # Ensure project root is in path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import JSONResponse
 
 from Mila_observatory.auth import is_auth_enabled, require_auth, resolve_host
-from Mila_observatory.runtime import RUNTIME_CONFIG_PATH
+from Mila_observatory.runtime import RUNTIME_CONFIG_PATH, RuntimeConfigWriteError
 from config import settings
 from core.db import init_db
 from core.diary.manager import init_diary
@@ -67,6 +68,10 @@ def create_app() -> FastAPI:
         version="1.0.0",
         lifespan=lifespan,
     )
+
+    @app.exception_handler(RuntimeConfigWriteError)
+    async def config_write_error(request: Request, exc: RuntimeConfigWriteError):
+        return JSONResponse({"detail": str(exc)}, status_code=500)
 
     # CORS — same-origin panel; no wildcard with credentials.
     app.add_middleware(
@@ -118,17 +123,20 @@ def create_app() -> FastAPI:
         # SPA fallback: serve index.html for all non-API routes.
         # Protected too — the browser shows the native Basic Auth prompt
         # on page open, then reuses cached credentials for /api fetch().
+        public_files = StaticFiles(directory=frontend_dir)
+
         @app.get("/{full_path:path}", dependencies=[Depends(require_auth)])
-        async def spa_fallback(full_path: str):
+        async def spa_fallback(full_path: str, request: Request):
             # Only serve frontend for paths that are NOT API routes
-            if full_path.startswith("api/"):
+            if full_path == "api" or full_path.startswith("api/"):
                 return JSONResponse({"detail": "Not Found"}, status_code=404)
             
-            file_path = os.path.join(frontend_dir, full_path)
-            if os.path.isfile(file_path):
-                return FileResponse(file_path)
-            # SPA fallback — serve index.html for client-side routing
-            return FileResponse(os.path.join(frontend_dir, "index.html"))
+            try:
+                return await public_files.get_response(full_path, request.scope)
+            except StarletteHTTPException as exc:
+                if exc.status_code != 404:
+                    raise
+            return await public_files.get_response("index.html", request.scope)
 
     return app
 

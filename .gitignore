@@ -20,6 +20,7 @@ data/
 
 # Runtime config
 runtime_config.json
+runtime_config.json.lock
 
 # AI models
 models/

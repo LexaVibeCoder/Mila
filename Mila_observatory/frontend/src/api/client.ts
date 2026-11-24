@@ -571,6 +571,7 @@ export interface TestChatMessage {
 }
 
 export interface TestChatSessionDetail {
+  has_earlier: boolean;
   session: TestChatSession;
   messages: TestChatMessage[];
 }
@@ -610,8 +611,8 @@ export const createTestChatSession = (data?: { title?: string; user_name?: strin
       state: data?.state || 'dialog',
     }),
   });
-export const getTestChatSession = (sessionId: string) =>
-  request<TestChatSessionDetail>(`/test-chat/sessions/${encodeURIComponent(sessionId)}`);
+export const getTestChatSession = (sessionId: string, beforeId?: number) =>
+  request<TestChatSessionDetail>(`/test-chat/sessions/${encodeURIComponent(sessionId)}${beforeId === undefined ? '' : `?before_id=${beforeId}`}`);
 export const updateTestChatSession = (
   sessionId: string,
   data: { title?: string; user_name?: string; state?: string },

@@ -15,8 +15,12 @@ Architecture:
 import json
 import os
 import threading
+import tempfile
 from typing import Any, Dict, Optional
 from copy import deepcopy
+from contextlib import contextmanager
+
+from filelock import FileLock
 
 from core.local_time import now_local
 
@@ -29,6 +33,26 @@ RUNTIME_CONFIG_PATH = os.environ.get("MILA_RUNTIME_CONFIG_PATH") or os.path.join
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
     "runtime_config.json"
 )
+
+
+class RuntimeConfigWriteError(OSError):
+    """The proposed runtime configuration could not be published."""
+
+
+def _file_version(info: os.stat_result) -> tuple[int, int]:
+    """Distinguish atomic replacements even when the filesystem reuses a timestamp."""
+    return info.st_ino, info.st_mtime_ns
+
+
+@contextmanager
+def _config_write_lock():
+    """Serialize read-modify-replace between the bot and Observatory."""
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(RUNTIME_CONFIG_PATH)), exist_ok=True)
+        with FileLock(f"{RUNTIME_CONFIG_PATH}.lock", timeout=5):
+            yield
+    except OSError as exc:
+        raise RuntimeConfigWriteError("Не удалось сохранить настройки Observatory") from exc
 
 
 class RuntimeConfig:
@@ -61,7 +85,7 @@ class RuntimeConfig:
             return
         self._initialized = True
         self._lock = threading.RLock()
-        self._last_mtime: Optional[float] = None
+        self._last_version: Optional[tuple[int, int]] = None
 
         # Default values (None = will be seeded from config.py/.env on startup)
         self._config: Dict[str, Any] = {
@@ -164,9 +188,15 @@ class RuntimeConfig:
         }
 
         # Load saved config, then seed remaining None values from .env
-        self._load()
         try:
+            with _config_write_lock():
+                self._load()
+                if self._seed_from_settings():
+                    self._save(self._config)
+        except RuntimeConfigWriteError as exc:
+            self._load()
             self._seed_from_settings()
+            print(f"[RuntimeConfig] {exc}")
         except ImportError:
             pass  # config.py not available (e.g. minimal install)
 
@@ -194,45 +224,22 @@ class RuntimeConfig:
 
     def set(self, key: str, value: Any, updated_by: str = "observatory") -> bool:
         """Set a config value by dot-notation key. Returns True if changed."""
-        with self._lock:
-            if self._is_secret_key(key):
-                # API keys are read from .env only and cannot be changed here.
-                return False
-            # Re-read the file first: the other container may have written
-            # newer values that aren't in our in-memory copy yet. Otherwise
-            # we'd overwrite them with stale data on save.
-            self._maybe_auto_reload()
-            keys = key.split(".")
-            ptr = self._config
-            for k in keys[:-1]:
-                if k not in ptr or not isinstance(ptr[k], dict):
-                    ptr[k] = {}
-                ptr = ptr[k]
-            ptr[keys[-1]] = value
-            self._config["_meta"]["last_updated"] = now_local().isoformat()
-            self._config["_meta"]["updated_by"] = updated_by
-            self._save()
-            return True
+        if self._is_secret_key(key):
+            return False
+        return self.update({key: value}, updated_by=updated_by)
 
     def update(self, updates: Dict[str, Any], prefix: str = "", updated_by: str = "observatory") -> bool:
-        """Update multiple values at once. Keys can be dot-notation or nested dict."""
-        with self._lock:
+        """Publish the complete update atomically or raise RuntimeConfigWriteError."""
+        with self._lock, _config_write_lock():
             self._maybe_auto_reload()
-            updates = self._strip_secret_updates(updates, prefix)
-            for key, value in updates.items():
+            candidate = deepcopy(self._config)
+            for key, value in self._strip_secret_updates(updates, prefix).items():
                 full_key = f"{prefix}.{key}" if prefix else key
-                if self._is_secret_key(full_key):
-                    continue
-                keys = full_key.split(".")
-                ptr = self._config
-                for k in keys[:-1]:
-                    if k not in ptr or not isinstance(ptr[k], dict):
-                        ptr[k] = {}
-                    ptr = ptr[k]
-                ptr[keys[-1]] = value
-            self._config["_meta"]["last_updated"] = now_local().isoformat()
-            self._config["_meta"]["updated_by"] = updated_by
-            self._save()
+                self._deep_set(candidate, full_key, deepcopy(value))
+            candidate["_meta"]["last_updated"] = now_local().isoformat()
+            candidate["_meta"]["updated_by"] = updated_by
+            self._save(candidate)
+            self._config = candidate
             return True
 
     def reload(self) -> bool:
@@ -249,10 +256,10 @@ class RuntimeConfig:
         Stat failure (file missing) = keep in-memory copy.
         """
         try:
-            mtime = os.path.getmtime(RUNTIME_CONFIG_PATH)
+            version = _file_version(os.stat(RUNTIME_CONFIG_PATH))
         except OSError:
             return
-        if self._last_mtime is None or mtime != self._last_mtime:
+        if version != self._last_version:
             self._load()
 
     def _load(self) -> bool:
@@ -262,36 +269,39 @@ class RuntimeConfig:
             if os.path.exists(RUNTIME_CONFIG_PATH):
                 with open(RUNTIME_CONFIG_PATH, "r", encoding="utf-8") as f:
                     saved = json.load(f)
+                    version = _file_version(os.fstat(f.fileno()))
                 # Deep merge saved into defaults
                 self._deep_merge(self._config, saved)
                 self._drop_secret_keys()
-                try:
-                    self._last_mtime = os.path.getmtime(RUNTIME_CONFIG_PATH)
-                except OSError:
-                    pass
+                self._last_version = version
                 return True
         except (json.JSONDecodeError, IOError) as e:
             print(f"[RuntimeConfig] Failed to load config: {e}")
         return False
 
-    def _save(self) -> bool:
-        """Save config to JSON file."""
+    def _save(self, candidate: dict) -> None:
+        """Replace the shared file only after the entire JSON has been written."""
+        directory = os.path.dirname(os.path.abspath(RUNTIME_CONFIG_PATH))
+        temporary = None
         try:
-            os.makedirs(os.path.dirname(RUNTIME_CONFIG_PATH), exist_ok=True)
-            with open(RUNTIME_CONFIG_PATH, "w", encoding="utf-8") as f:
-                json.dump(self._config, f, ensure_ascii=False, indent=2)
-            try:
-                self._last_mtime = os.path.getmtime(RUNTIME_CONFIG_PATH)
-            except OSError:
-                pass
-            return True
-        except IOError as e:
-            print(f"[RuntimeConfig] Failed to save config: {e}")
-            return False
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory,
+                                             delete=False) as output:
+                temporary = output.name
+                json.dump(candidate, output, ensure_ascii=False, indent=2)
+                output.flush()
+                os.fsync(output.fileno())
+                version = _file_version(os.fstat(output.fileno()))
+            os.replace(temporary, RUNTIME_CONFIG_PATH)
+            self._last_version = version
+        except (ValueError, TypeError) as exc:
+            raise RuntimeConfigWriteError("Не удалось сохранить настройки Observatory") from exc
+        finally:
+            if temporary and os.path.exists(temporary):
+                os.unlink(temporary)
 
     # ─── Helpers ─────────────────────────────────────────────
 
-    def _seed_from_settings(self) -> None:
+    def _seed_from_settings(self) -> bool:
         """Fill None values from config.py (.env). Makes runtime_config.json
         the single source of truth with all values resolved on startup."""
         from config import settings
@@ -332,8 +342,7 @@ class RuntimeConfig:
             RuntimeConfig._deep_set(self._config, "night_llm.max_tokens", 4096)
             changed = True
 
-        if changed:
-            self._save()
+        return changed
 
     @classmethod
     def _is_secret_key(cls, key: str) -> bool:
@@ -350,7 +359,7 @@ class RuntimeConfig:
                 continue
             if isinstance(value, dict):
                 nested = cls._strip_secret_updates(value, full_key)
-                if nested:
+                if nested or not value:
                     cleaned[key] = nested
                 continue
             cleaned[key] = value

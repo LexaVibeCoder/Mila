@@ -238,17 +238,18 @@ def request_wake(session_id: str, stage: str) -> bool:
         conn.close()
 
 
-def begin_rollback(session_id: str):
+def begin_rollback(session_id: str) -> bool:
     """Publish rollback before starting undo operations."""
     _ensure_sleep_tables()
     conn = get_conn()
     try:
-        conn.execute(
+        cur = conn.execute(
             """UPDATE sleep_state SET current_stage='rolling_back', wake_requested=0
                WHERE id=1 AND session_id=?""",
             (session_id,),
         )
         conn.commit()
+        return cur.rowcount == 1
     finally:
         conn.close()
 

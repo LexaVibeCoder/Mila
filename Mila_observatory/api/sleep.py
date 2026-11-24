@@ -193,14 +193,17 @@ async def api_sleep_config(data: dict):
     """Update sleep configuration."""
     valid_keys = {"start_hour", "end_hour", "forced_awake", "save_processed"}
     
+    updates = {}
     for key, value in data.items():
         if key in valid_keys:
             if key == "save_processed":
-                runtime_config.set("diary.save_processed", bool(value))
+                updates["diary.save_processed"] = bool(value)
             elif key == "forced_awake":
-                runtime_config.set("sleep.forced_awake", bool(value))
+                updates["sleep.forced_awake"] = bool(value)
             else:
-                runtime_config.set(f"sleep.{key}", value)
+                updates[f"sleep.{key}"] = value
+    if updates:
+        runtime_config.update(updates)
     
     add_event("config", f"Sleep config updated: {data}")
     return {"success": True, "message": "Sleep config updated"}

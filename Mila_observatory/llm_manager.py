@@ -92,9 +92,9 @@ class LLMManager:
         valid_fields = {"model", "api_base", "temperature",
                        "max_tokens", "top_p", "frequency_penalty", "presence_penalty",
                        "tool_choice", "reasoning_effort", "extra_body"}
-        for key, value in params.items():
-            if key in valid_fields:
-                runtime_config.set(f"night_llm.{key}", value)
+        updates = {key: value for key, value in params.items() if key in valid_fields}
+        if updates:
+            runtime_config.update(updates, prefix="night_llm")
 
     def configure_main(self, params: Dict[str, Any]) -> None:
         """Reconfigure main LLM client with new parameters."""
@@ -103,9 +103,9 @@ class LLMManager:
                        "tool_choice", "reasoning_effort", "extra_body"}
 
         # Store in runtime config (API keys stay in .env and are ignored here)
-        for key, value in params.items():
-            if key in valid_fields:
-                runtime_config.set(f"llm.{key}", value)
+        updates = {key: value for key, value in params.items() if key in valid_fields}
+        if updates:
+            runtime_config.update(updates, prefix="llm")
 
         # Apply to client (tool_choice is runtime-only, not an LLMClient
         # field — the pipeline reads it from runtime each turn).

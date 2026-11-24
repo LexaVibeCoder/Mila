@@ -36,12 +36,15 @@ async def get_persona():
 @router.put("/api/persona", response_model=PersonaResponse)
 async def update_persona(req: PersonaUpdateRequest):
     """Update persona settings."""
+    updates = {}
     if req.custom_text is not None:
-        runtime_config.set("persona.custom_text", req.custom_text)
+        updates["persona.custom_text"] = req.custom_text
 
     if req.parameters is not None:
         for key, value in req.parameters.items():
-            runtime_config.set(f"persona.parameters.{key}", value)
+            updates[f"persona.parameters.{key}"] = value
+    if updates:
+        runtime_config.update(updates)
 
     add_event("persona_update", "Persona settings updated")
 

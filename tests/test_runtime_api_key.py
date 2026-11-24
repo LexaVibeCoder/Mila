@@ -61,3 +61,58 @@ def test_llm_client_cannot_reconfigure_api_key():
     from core.llm.client import LLMClient
 
     assert "api_key" not in inspect.signature(LLMClient.reconfigure).parameters
+
+
+async def test_config_write_failure_keeps_file_and_memory(monkeypatch, tmp_path):
+    import httpx
+    import pytest
+    from Mila_observatory.api import config as api
+    from Mila_observatory.server import create_app
+
+    cfg, path = _fresh_runtime(monkeypatch, tmp_path, {})
+    before = cfg.get_all()
+    saved = path.read_bytes()
+    monkeypatch.setattr(api, "runtime_config", cfg)
+
+    def fail_publish(src, dest):
+        raise OSError("simulated write failure")
+
+    monkeypatch.setattr(runtime_module.os, "replace", fail_publish)
+    with pytest.raises(runtime_module.RuntimeConfigWriteError):
+        cfg.set("sleep.forced_awake", True)
+    transport = httpx.ASGITransport(app=create_app())
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.put("/api/config", json={"updates": {"sleep.forced_awake": True}})
+    assert response.status_code == 500
+    assert cfg.get_all() == before
+    assert path.read_bytes() == saved
+    assert {p.name for p in tmp_path.iterdir()} <= {path.name, path.name + ".lock"}
+
+
+def test_concurrent_runtime_writers_keep_both_edits(monkeypatch, tmp_path):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    first, _ = _fresh_runtime(monkeypatch, tmp_path, {})
+    monkeypatch.setattr(runtime_module.RuntimeConfig, "_instance", None)
+    second = runtime_module.RuntimeConfig()
+    saving = threading.Event()
+    release = threading.Event()
+    save = first._save
+
+    def slow_save(candidate):
+        saving.set()
+        assert release.wait(5)
+        save(candidate)
+
+    monkeypatch.setattr(first, "_save", slow_save)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        a = pool.submit(first.set, "sleep.start_hour", 22)
+        try:
+            assert saving.wait(5)
+            b = pool.submit(second.set, "sleep.end_hour", 7)
+        finally:
+            release.set()
+        assert a.result(timeout=5) and b.result(timeout=5)
+    assert first.get("sleep.end_hour") == 7
+    assert second.get("sleep.start_hour") == 22

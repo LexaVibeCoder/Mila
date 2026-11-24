@@ -851,12 +851,10 @@ class ThinkPipeline:
                     # The fresh event goes to the very bottom of the context;
                     # on the next turn it is part of the journal block.
                     event_line = executed.get("journal_event")
-                    reason_line = (f"\nПричина перехода: {executed.get('note')}"
-                                   if atype == "enter_dialog" else "")
                     if event_line:
                         messages.append({"role": "system", "content": (
                             "Presence switched. Decide in the new state now.\n"
-                            f"[событие] {event_line}{reason_line}"
+                            f"[событие] {event_line}"
                         )})
                     else:
                         # Sandbox snapshots carry the alias; real chats use DB.
@@ -866,6 +864,8 @@ class ThinkPipeline:
                             from core.db import get_chat_alias
                             target = get_chat_alias(executed["chat_id"])
                         target = target or atype
+                        note = executed.get("note") if atype == "enter_dialog" else None
+                        reason_line = f"\nПричина перехода: {note}" if note else ""
                         messages.append({"role": "system", "content": (
                             f"Presence switched: {atype} → "
                             f"{target}. "

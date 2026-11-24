@@ -515,3 +515,31 @@ async def test_presence_change_during_typing_delay_blocks_first_bubble(monkeypat
     assert await coordinator._generate_for_chat(None, "10001") is True
     assert bot.sent == []
     assert coordinator._pending["10001"] == ["message"]
+
+
+@pytest.mark.parametrize("typing_chat", ["20002", "10001"])
+async def test_typing_budget_ends_for_sender_and_focus(monkeypatch, typing_chat):
+    bot = _FakeBot()
+    bot.indexer.add_chunk = Mock()
+    completed = []
+
+    async def stream(**kwargs):
+        yield {"type": "silence", "reason": "test"}
+        completed.append(kwargs["user_message"])
+
+    bot.pipeline.process_message_stream = stream
+    monkeypatch.setattr(queue_module, "get_presence", lambda: dict(DIALOG_A))
+    monkeypatch.setattr(queue_module, "get_user_info", lambda user_id: {})
+    monkeypatch.setattr(queue_module, "get_needs_tracker", lambda: SimpleNamespace(
+        get_needs=lambda **kw: {"current_hour": 12, "fatigue": 0.0},
+        apply_action_effect=lambda *a: None))
+    monkeypatch.setattr("core.sleep.manager.is_sleeping", lambda: False)
+    monkeypatch.setattr(queue_module.settings, "ENABLE_TYPING_WAIT", True)
+    monkeypatch.setattr(queue_module.settings, "TYPING_WAIT_MAX_SECONDS", 0.02)
+    monkeypatch.setattr(queue_module.settings, "TYPING_POLL_INTERVAL", 0.005)
+    coordinator = MessageCoordinate(bot)
+    coordinator._events["20002"] = asyncio.Event()
+    coordinator._pending["20002"] = ["alpha"]
+    monkeypatch.setattr(coordinator, "is_user_typing", lambda chat: chat == typing_chat)
+    await asyncio.wait_for(coordinator._worker(None, "20002"), 1)
+    assert completed == ["alpha"]

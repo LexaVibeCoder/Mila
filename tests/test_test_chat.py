@@ -489,3 +489,63 @@ async def test_api_session_lifecycle():
 
 async def _noop():
     return None
+
+
+@pytest.mark.parametrize("operation", ["clear", "delete"])
+async def test_history_removal_waits_for_running_turn(monkeypatch, operation):
+    import asyncio
+    from core.test_chat import runner
+    from Mila_observatory.api import test_chat as api
+
+    sid = store.create_session(user_name="user-1")["session_id"]
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def generate(self, **kwargs):
+        started.set()
+        await release.wait()
+        return {"success": True, "reply_texts": ["alpha reply"]}
+
+    monkeypatch.setattr(runner, "get_indexer", lambda: SimpleNamespace(vector=None, embedder=None))
+    monkeypatch.setattr(runner, "get_bot_user_id", lambda: None)
+    monkeypatch.setattr(ThinkPipeline, "process_message", generate)
+    turn = asyncio.create_task(runner.run_turn(sid, "alpha message"))
+    await asyncio.wait_for(started.wait(), 2)
+    remove = api.clear_test_session if operation == "clear" else api.delete_test_session
+    removal = asyncio.create_task(remove(sid))
+    await asyncio.sleep(0)
+    try:
+        assert not removal.done()
+        assert [r["role"] for r in store.get_messages(sid)] == ["user"]
+    finally:
+        release.set()
+        result, response = await asyncio.wait_for(asyncio.gather(turn, removal), 2)
+    assert [r["role"] for r in result["messages"]] == ["user", "assistant"]
+    assert response["success"]
+    assert store.get_messages(sid) == []
+    assert bool(store.get_session(sid)) == (operation == "clear")
+
+
+async def test_reopened_chat_pages_back_without_gaps_after_new_arrivals():
+    from Mila_observatory.api import test_chat as api
+
+    sid = store.create_session(user_name="user-1")["session_id"]
+    conn = store._connect()
+    try:
+        conn.executemany(
+            "INSERT INTO test_chat_messages(session_id, role, content, created_at) "
+            "VALUES (?, 'user', ?, '2026-01-01')",
+            [(sid, str(i)) for i in range(1001)],
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    page = await api.get_test_session(sid)
+    assert len(page.messages) == 100
+    assert page.messages[-1].content == "1000"
+    store.append_message(sid, "user", "new arrival")
+    complete = list(page.messages)
+    while page.has_earlier:
+        page = await api.get_test_session(sid, before_id=page.messages[0].id)
+        complete = page.messages + complete
+    assert [m.content for m in complete] == [str(i) for i in range(1001)]

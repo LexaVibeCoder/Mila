@@ -26,3 +26,18 @@ def test_init_db_creates_schema(tmp_path, monkeypatch):
             )
         }
     assert {"users", "chats", "chunks", "memories"} <= tables
+
+
+def test_test_bootstrap_disables_both_dotenv_sources(tmp_path, monkeypatch):
+    import runpy
+    import config
+    import dotenv
+
+    def unexpected_load(*args, **kwargs):
+        raise AssertionError("unexpected dotenv lookup")
+
+    monkeypatch.setattr(dotenv, "load_dotenv", unexpected_load)
+    monkeypatch.chdir(tmp_path)
+    isolated = runpy.run_path(config.__file__)
+    assert isolated["Settings"].model_config["env_file"] is None
+    assert isolated["settings"].MAIN_LLM_MODEL == "test-model"

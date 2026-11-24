@@ -361,15 +361,18 @@ def append_message(session_id: str, role: str, content: str,
         conn.close()
 
 
-def get_messages(session_id: str, limit: int = 1000) -> list[dict]:
+def get_messages(session_id: str, limit: int = 1000, before_id: int | None = None) -> list[dict]:
+    """Get the newest page strictly before the cursor, in conversation order."""
+    cursor_clause = " AND id < ?" if before_id is not None else ""
+    params = (str(session_id), before_id) if before_id is not None else (str(session_id),)
     conn = _connect()
     try:
         rows = conn.execute(
-            "SELECT * FROM test_chat_messages WHERE session_id = ? "
-            "ORDER BY id ASC LIMIT ?",
-            (str(session_id), int(limit)),
+            f"SELECT * FROM test_chat_messages WHERE session_id = ?{cursor_clause} "
+            "ORDER BY id DESC LIMIT ?",
+            (*params, int(limit)),
         ).fetchall()
-        return [_row_to_message(r) for r in rows]
+        return [_row_to_message(r) for r in reversed(rows)]
     finally:
         conn.close()
 

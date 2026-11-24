@@ -246,12 +246,17 @@ JSON-лог пайплайна тоже не создаётся. История,
 или `/api/users/{user_id}/memories`); она переживает удаление диалога и не
 видна другим пользователям.
 
+При открытии тестового чата видны последние 100 сообщений. Кнопка **Загрузить раньше**
+добавляет предыдущую страницу в начало истории. Переключение чатов доступно во время
+генерации. Ответ, состояние Милы и дневник обновляются в исходной сессии.
+Очистка и удаление ждут окончания активного хода этой сессии.
+
 | Метод | Путь | Описание |
 |-------|------|----------|
 | GET | `/api/test-chat/meta` | Имя по умолчанию, состояния, тулы |
 | GET | `/api/test-chat/sessions` | Список сессий (новые сверху) |
 | POST | `/api/test-chat/sessions` | Создать сессию (`title?`, `user_name?`, `state?`) |
-| GET | `/api/test-chat/sessions/{id}` | Сессия + сообщения + debug |
+| GET | `/api/test-chat/sessions/{id}` | Последние 100 сообщений с debug. Для предыдущей страницы передать `before_id` первой строки. `has_earlier` указывает, есть ли ещё сообщения |
 | PUT | `/api/test-chat/sessions/{id}` | Переименовать / сменить состояние |
 | DELETE | `/api/test-chat/sessions/{id}` | Удалить диалог, дневник и все строки |
 | DELETE | `/api/test-chat/sessions/{id}/messages` | Очистить сообщения, оставить сессию и дневник |
@@ -287,6 +292,7 @@ React SPA на TypeScript + Vite. В dev-режиме проксирует API �
 
 ```bash
 cd Mila_observatory/frontend
+npm test         # компонентные проверки тестового чата
 npm run build    # tsc -b && vite build → dist/
 ```
 
@@ -295,15 +301,7 @@ dev-режиме можно собирать локально. `dist/` не ко
 
 ## SPA Fallback
 
-```python
-@app.get("/{full_path:path}", dependencies=[Depends(require_auth)])
-async def spa_fallback(full_path: str):
-    if full_path.startswith("api/"):
-        return JSONResponse({"detail": "Not Found"}, status_code=404)
-    file_path = os.path.join(frontend_dir, full_path)
-    if os.path.isfile(file_path):
-        return FileResponse(file_path)
-    return FileResponse(os.path.join(frontend_dir, "index.html"))
-```
-
-Статика `/assets` и `/icons` монтируется отдельно, если каталоги существуют.
+Маршрут SPA проходит Basic Auth и отдаёт публичные файлы через `StaticFiles` из
+`frontend/dist/`. Для клиентского маршрута он отдаёт `index.html` из той же сборки.
+Неизвестный путь API возвращает 404. Статика `/assets` и `/icons` монтируется
+отдельно, если каталоги существуют.

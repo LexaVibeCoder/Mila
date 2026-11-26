@@ -1,5 +1,5 @@
-import React, { useEffect, useState, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { getUsers, UserItem } from '../api/client';
 
 const styles: Record<string, React.CSSProperties> = {
@@ -12,7 +12,6 @@ const styles: Record<string, React.CSSProperties> = {
   table: { width: '100%', borderCollapse: 'collapse' },
   th: { textAlign: 'left', padding: '10px 12px', borderBottom: '1px solid var(--border)', color: 'var(--text-secondary)', fontSize: '12px', textTransform: 'uppercase', letterSpacing: '1px' },
   td: { padding: '10px 12px', borderBottom: '1px solid var(--border)', fontSize: '13px', verticalAlign: 'middle' },
-  row: { cursor: 'pointer' },
   name: { fontWeight: 600, color: 'var(--text-primary)' },
   sub: { fontSize: '11px', color: 'var(--text-secondary)', fontFamily: 'monospace' },
   badge: { display: 'inline-block', padding: '2px 8px', borderRadius: '10px', fontSize: '11px', fontWeight: 600 },
@@ -44,7 +43,6 @@ function shortId(id: string): string {
 }
 
 export default function UsersList() {
-  const navigate = useNavigate();
   const [items, setItems] = useState<UserItem[]>([]);
   const [total, setTotal] = useState(0);
   const [search, setSearch] = useState('');
@@ -52,39 +50,39 @@ export default function UsersList() {
   const [msg, setMsg] = useState('');
   const [loading, setLoading] = useState(true);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const r = await getUsers(search || undefined, sort);
-      setItems(r.items);
-      setTotal(r.total);
-      setMsg('');
-    } catch (e: unknown) {
-      setMsg(`Error: ${e instanceof Error ? e.message : e}`);
-    } finally {
-      setLoading(false);
-    }
-  }, [search, sort]);
-
   useEffect(() => {
-    const t = setTimeout(load, search ? 300 : 0);
-    return () => clearTimeout(t);
-  }, [load]);
+    let active = true;
+    setLoading(true);
+    const timer = setTimeout(async () => {
+      try {
+        const r = await getUsers(search || undefined, sort);
+        if (!active) return;
+        setItems(r.items);
+        setTotal(r.total);
+        setMsg('');
+      } catch (e) {
+        if (active) setMsg(`Не удалось загрузить собеседников. ${String(e)}`);
+      } finally {
+        if (active) setLoading(false);
+      }
+    }, search ? 300 : 0);
+    return () => { active = false; clearTimeout(timer); };
+  }, [search, sort]);
 
   return (
     <div style={styles.page}>
-      <h1 style={styles.title}>Users</h1>
-      <div style={styles.subtitle}>Все пользователи, с которыми общалась Мила — {total}</div>
+      <h1 style={styles.title}>Собеседники</h1>
+      <div style={styles.subtitle}>{loading || msg ? 'Поиск по истории общения Милы' : `Найдено собеседников: ${total}`}</div>
       {msg && <div style={{ color: 'var(--error)', marginBottom: '12px', fontSize: '13px' }}>{msg}</div>}
 
       <div style={styles.toolbar}>
         <input
           style={styles.input}
-          placeholder="Поиск по имени или user_id..."
+          type="search" aria-label="Поиск собеседников" placeholder="Поиск по имени или user_id..."
           value={search}
           onChange={e => setSearch(e.target.value)}
         />
-        <select style={styles.select} value={sort} onChange={e => setSort(e.target.value)}>
+        <select aria-label="Сортировка собеседников" style={styles.select} value={sort} onChange={e => setSort(e.target.value)}>
           <option value="last_activity">Сначала активные</option>
           <option value="messages">По сообщениям</option>
           <option value="memories">По памяти</option>
@@ -94,12 +92,12 @@ export default function UsersList() {
 
       {loading ? (
         <div style={styles.empty}>Загрузка...</div>
-      ) : items.length === 0 ? (
+      ) : msg ? null : items.length === 0 ? (
         <div style={styles.empty}>
-          Пока никого нет. Пользователи появятся здесь после первых диалогов Милы.
+          {search ? 'По этому запросу никого не нашли.' : 'Собеседники появятся здесь после первых диалогов Милы.'}
         </div>
       ) : (
-        <table style={styles.table}>
+        <div className="table-scroll"><table style={styles.table}>
           <thead>
             <tr>
               <th style={styles.th}>Пользователь</th>
@@ -112,15 +110,9 @@ export default function UsersList() {
           </thead>
           <tbody>
             {items.map(u => (
-              <tr
-                key={u.user_id}
-                style={styles.row}
-                onClick={() => navigate(`/users/${encodeURIComponent(u.user_id)}`)}
-                onMouseEnter={e => (e.currentTarget.style.background = 'var(--bg-hover)')}
-                onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
-              >
+              <tr className="user-row" key={u.user_id}>
                 <td style={styles.td}>
-                  <div style={styles.name}>{u.display_name}</div>
+                  <Link style={styles.name} to={`/users/${encodeURIComponent(u.user_id)}`}>{u.display_name || shortId(u.user_id)}</Link>
                   <div style={styles.sub}>{shortId(u.user_id)}</div>
                 </td>
                 <td style={styles.td}>
@@ -157,7 +149,7 @@ export default function UsersList() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
       )}
     </div>
   );

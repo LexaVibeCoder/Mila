@@ -15,7 +15,7 @@ import {
 const styles: Record<string, React.CSSProperties> = {
   page: { maxWidth: '900px' },
   title: { fontSize: '24px', fontWeight: 700, marginBottom: '24px', color: 'var(--text-primary)' },
-  grid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '16px', marginBottom: '24px' },
+  grid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))', gap: '16px', marginBottom: '24px' },
   card: { background: 'var(--bg-card)', borderRadius: '12px', padding: '20px', border: '1px solid var(--border)' },
   cardTitle: { fontSize: '12px', color: 'var(--text-secondary)', textTransform: 'uppercase' as const, letterSpacing: '1px', marginBottom: '8px' },
   cardValue: { fontSize: '28px', fontWeight: 700, color: 'var(--text-primary)' },
@@ -24,8 +24,8 @@ const styles: Record<string, React.CSSProperties> = {
     padding: '10px 24px', borderRadius: '8px', border: 'none', fontSize: '14px',
     fontWeight: 600, cursor: 'pointer', transition: 'all 0.2s',
   },
-  btnPrimary: { background: 'var(--accent)', color: '#fff' },
-  btnDanger: { background: 'var(--error)', color: '#fff' },
+  btnPrimary: { background: 'var(--accent-fill)', color: '#fff' },
+  btnDanger: { background: '#a34248', color: '#fff' },
   btnOutline: { background: 'transparent', color: 'var(--accent)', border: '1px solid var(--accent)' },
   btnDisabled: { background: 'var(--border)', color: 'var(--text-secondary)', cursor: 'not-allowed' },
   section: {
@@ -54,19 +54,6 @@ const styles: Record<string, React.CSSProperties> = {
   badgeWarning: { background: 'rgba(255,159,67,0.2)', color: 'var(--warning)' },
   badgeDanger: { background: 'rgba(214,48,49,0.2)', color: 'var(--error)' },
   divider: { height: '1px', background: 'var(--border)', margin: '16px 0' },
-  toggle: {
-    display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '12px',
-    cursor: 'pointer', userSelect: 'none' as const,
-  },
-  toggleSwitch: {
-    width: '44px', height: '24px', borderRadius: '12px', position: 'relative' as const,
-    transition: 'background 0.2s', cursor: 'pointer',
-  },
-  toggleKnob: {
-    width: '20px', height: '20px', borderRadius: '50%', background: '#fff',
-    position: 'absolute' as const, top: '2px', transition: 'left 0.2s',
-    boxShadow: '0 1px 3px rgba(0,0,0,0.2)',
-  },
   estimateGrid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '12px', marginBottom: '16px' },
   estimateCard: {
     background: 'var(--bg-primary)', borderRadius: '8px', padding: '12px',
@@ -96,11 +83,11 @@ const PROCESS_STATUS: Record<string, string> = {
 
 const DURATION_PRESETS = [
   { label: 'Auto (based on data)', value: -1 },
-  { label: '5 minutes', value: 5 },
-  { label: '15 minutes', value: 15 },
-  { label: '30 minutes', value: 30 },
-  { label: '1 hour', value: 60 },
-  { label: '2 hours', value: 120 },
+  { label: '5 минут', value: 5 },
+  { label: '15 минут', value: 15 },
+  { label: '30 минут', value: 30 },
+  { label: '1 час', value: 60 },
+  { label: '2 часа', value: 120 },
   { label: 'Indefinite', value: 0 },
 ];
 
@@ -185,11 +172,11 @@ export default function SleepControl() {
       if (!result.success) {
         setError(result.message);
       } else {
-        showSuccess('Sleep started successfully');
+        showSuccess('Сон начался');
       }
       await fetchStatus();
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : 'Failed to start sleep');
+      setError(e instanceof Error ? e.message : 'Не удалось начать сон');
     } finally {
       setLoading(false);
     }
@@ -219,7 +206,7 @@ export default function SleepControl() {
       else showSuccess(result.message);
       await fetchStatus();
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : 'Failed to wake up');
+      setError(e instanceof Error ? e.message : 'Не удалось разбудить Милу');
     } finally {
       setLoading(false);
     }
@@ -235,10 +222,10 @@ export default function SleepControl() {
         end_hour: endHour ? parseInt(endHour) : null,
         forced_awake: forcedAwake,
       });
-      showSuccess('Configuration saved');
+      showSuccess('Настройки сохранены');
       await fetchConfig();
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : 'Failed to save config');
+      setError(e instanceof Error ? e.message : 'Не удалось сохранить настройки');
     }
   };
 
@@ -283,7 +270,7 @@ export default function SleepControl() {
 
   return (
     <div style={styles.page}>
-      <h1 style={styles.title}>💤 Sleep Control</h1>
+      <h1 style={styles.title}>Сон</h1>
 
       {/* Messages */}
       {error && (
@@ -343,7 +330,7 @@ export default function SleepControl() {
           <>
             {/* Duration mode selector */}
             <div style={{ marginBottom: '16px' }}>
-              <div style={styles.label}>Duration mode</div>
+              <div style={styles.label}>Длительность сна</div>
               <div style={{ ...styles.row, gap: '8px' }}>
                 <button
                   style={{
@@ -353,7 +340,7 @@ export default function SleepControl() {
                   }}
                   onClick={() => setDurationMode('auto')}
                 >
-                  🧠 Auto (based on data)
+                  Рассчитать автоматически
                 </button>
                 <button
                   style={{
@@ -363,7 +350,7 @@ export default function SleepControl() {
                   }}
                   onClick={() => setDurationMode('custom')}
                 >
-                  ⏱️ Custom time
+                  Задать вручную
                 </button>
               </div>
             </div>
@@ -374,26 +361,26 @@ export default function SleepControl() {
                 <div style={styles.estimateGrid}>
                   <div style={styles.estimateCard}>
                     <div style={styles.estimateValue}>{estimate.diary_entries}</div>
-                    <div style={styles.estimateLabel}>Diary entries</div>
+                    <div style={styles.estimateLabel}>Записей в дневнике</div>
                   </div>
                   <div style={styles.estimateCard}>
                     <div style={styles.estimateValue}>{estimate.active_dialogs}</div>
-                    <div style={styles.estimateLabel}>Active dialogs</div>
+                    <div style={styles.estimateLabel}>Активных диалогов</div>
                   </div>
                   <div style={styles.estimateCard}>
                     <div style={styles.estimateValue}>{estimate.total_messages}</div>
-                    <div style={styles.estimateLabel}>Total messages</div>
+                    <div style={styles.estimateLabel}>Сообщений</div>
                   </div>
                   <div style={styles.estimateCard}>
-                    <div style={styles.estimateValue}>{estimate.estimated_minutes}m</div>
-                    <div style={styles.estimateLabel}>Estimated (+20% buffer)</div>
+                    <div style={styles.estimateValue}>{estimate.estimated_minutes} мин</div>
+                    <div style={styles.estimateLabel}>Расчётное время</div>
                   </div>
                 </div>
                 <div style={styles.hint}>
-                  Breakdown: diary {estimate.breakdown.diary_analysis_sec}s + 
-                  summarization {estimate.breakdown.dialog_summarization_sec}s + 
-                  facts {estimate.breakdown.fact_extraction_sec}s + 
-                  overhead {estimate.breakdown.overhead_sec}s
+                  Дневник {estimate.breakdown.diary_analysis_sec} с +
+                  диалоги {estimate.breakdown.dialog_summarization_sec} с +
+                  факты {estimate.breakdown.fact_extraction_sec} с +
+                  прочее {estimate.breakdown.overhead_sec} с
                 </div>
               </div>
             )}
@@ -401,7 +388,7 @@ export default function SleepControl() {
             {/* Custom duration */}
             {durationMode === 'custom' && (
               <div style={{ marginBottom: '16px' }}>
-                <div style={styles.label}>Select duration</div>
+                <div style={styles.label}>Длительность</div>
                 <div style={{ ...styles.row, gap: '8px', marginBottom: '12px' }}>
                   {DURATION_PRESETS.filter(p => p.value > 0).map(preset => (
                     <button
@@ -425,9 +412,9 @@ export default function SleepControl() {
                     max="1440"
                     value={customDuration}
                     onChange={e => setCustomDuration(e.target.value)}
-                    placeholder="Minutes"
+                    aria-label="Длительность в минутах" placeholder="Минуты"
                   />
-                  <span style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>minutes</span>
+                  <span style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>минут</span>
                 </div>
               </div>
             )}
@@ -445,16 +432,16 @@ export default function SleepControl() {
                   }
                 }}
               >
-                {loading ? '⏳ Starting...' : '💤 Start Sleep'}
+                {loading ? 'Запуск…' : 'Уложить спать'}
               </button>
               <span style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
                 {durationMode === 'auto'
-                  ? estimate
-                    ? `Will sleep ~${Math.ceil(estimate.estimated_minutes * 1.2)} min (auto-estimated)`
-                    : 'Will sleep until manually woken'
+                  ? estimate && estimate.estimated_minutes > 0
+                    ? `Около ${Math.ceil(estimate.estimated_minutes * 1.2)} мин с запасом 20%`
+                    : 'До ручного пробуждения'
                   : customDuration
-                    ? `Will sleep ${customDuration} min`
-                    : 'Will sleep until manually woken'}
+                    ? `Длительность · ${customDuration} мин`
+                    : 'До ручного пробуждения'}
               </span>
             </div>
           </>
@@ -480,27 +467,27 @@ export default function SleepControl() {
       {/* ── Session Info ──────────────────────────────────── */}
       {status.session_id && (
         <div style={styles.section}>
-          <h2 style={styles.sectionTitle}>📋 Session Info</h2>
+          <h2 style={styles.sectionTitle}>Сеанс сна</h2>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', fontSize: '13px' }}>
-            <div style={{ color: 'var(--text-secondary)' }}>Session ID:</div>
+            <div style={{ color: 'var(--text-secondary)' }}>ID сеанса</div>
             <div><code style={{ color: 'var(--accent)', fontSize: '12px' }}>{status.session_id}</code></div>
 
-            <div style={{ color: 'var(--text-secondary)' }}>Triggered by:</div>
+            <div style={{ color: 'var(--text-secondary)' }}>Инициатор</div>
             <div style={{ color: 'var(--text-primary)' }}><strong>{status.triggered_by}</strong></div>
 
-            <div style={{ color: 'var(--text-secondary)' }}>Messages queued:</div>
+            <div style={{ color: 'var(--text-secondary)' }}>Сообщений в очереди</div>
             <div style={{ color: 'var(--text-primary)' }}><strong>{status.queue_count}</strong></div>
 
             {status.started_at && (
               <>
-                <div style={{ color: 'var(--text-secondary)' }}>Started:</div>
+                <div style={{ color: 'var(--text-secondary)' }}>Начало</div>
                 <div style={{ color: 'var(--text-primary)' }}>{status.started_at.slice(0, 19).replace('T', ' ')}</div>
               </>
             )}
 
             {status.scheduled_end_at && (
               <>
-                <div style={{ color: 'var(--text-secondary)' }}>Scheduled end:</div>
+                <div style={{ color: 'var(--text-secondary)' }}>Плановое пробуждение</div>
                 <div style={{ color: 'var(--text-primary)' }}>{status.scheduled_end_at.slice(0, 19).replace('T', ' ')}</div>
               </>
             )}
@@ -510,39 +497,25 @@ export default function SleepControl() {
 
       {/* ── Configuration ─────────────────────────────────── */}
       <div style={styles.section}>
-        <h2 style={styles.sectionTitle}>⚙️ Sleep Configuration</h2>
+        <h2 style={styles.sectionTitle}>Настройки сна</h2>
 
         {/* Forced awake toggle */}
-        <div style={styles.toggle} onClick={() => setForcedAwake(!forcedAwake)}>
-          <div style={{
-            ...styles.toggleSwitch,
-            background: forcedAwake ? 'var(--error)' : 'var(--border)',
-          }}>
-            <div style={{ ...styles.toggleKnob, left: forcedAwake ? '22px' : '2px' }} />
-          </div>
-          <div>
-            <div style={{ fontSize: '14px', color: 'var(--text-primary)', fontWeight: 500 }}>
-              {forcedAwake ? '🔴 Forced Awake (sleep disabled)' : '🟢 Sleep Allowed'}
-            </div>
-            <div style={styles.hint}>
-              {forcedAwake
-                ? 'Mila will NOT sleep automatically or manually until this is turned off'
-                : 'Mila can sleep on schedule or manually'}
-            </div>
-          </div>
-        </div>
+        <label className="check-label">
+          <input type="checkbox" checked={forcedAwake} onChange={event => setForcedAwake(event.target.checked)} />
+          Отключить сон по расписанию и вручную
+        </label>
 
         <div style={styles.divider} />
 
         {/* Auto-sleep schedule */}
         <div style={{ marginBottom: '16px' }}>
-          <div style={{ ...styles.label, fontWeight: 600 }}>Auto-Sleep Schedule</div>
-          <div style={styles.hint}>(Leave empty to disable auto-sleep)</div>
+          <div style={{ ...styles.label, fontWeight: 600 }}>Расписание</div>
+          <div style={styles.hint}>Пустые поля отключают сон по расписанию.</div>
         </div>
 
         <div style={styles.inputRow}>
           <div style={{ flex: 1 }}>
-            <div style={styles.label}>Start hour (0–23)</div>
+            <div style={styles.label}>Начало (0–23 ч)</div>
             <input
               style={styles.input}
               type="number"
@@ -550,11 +523,11 @@ export default function SleepControl() {
               max="23"
               value={startHour}
               onChange={e => setStartHour(e.target.value)}
-              placeholder="e.g., 22"
+              placeholder="Например, 22"
             />
           </div>
           <div style={{ flex: 1 }}>
-            <div style={styles.label}>End hour (0–23)</div>
+            <div style={styles.label}>Пробуждение (0–23 ч)</div>
             <input
               style={styles.input}
               type="number"
@@ -562,7 +535,7 @@ export default function SleepControl() {
               max="23"
               value={endHour}
               onChange={e => setEndHour(e.target.value)}
-              placeholder="e.g., 7"
+              placeholder="Например, 7"
             />
           </div>
         </div>
@@ -571,14 +544,14 @@ export default function SleepControl() {
 
         {/* Diary saving */}
         <div style={{ marginBottom: '16px' }}>
-          <div style={styles.label}>Save processed diaries to logs</div>
+          <div style={styles.label}>Копия дневника в логах</div>
           <select
             style={styles.select}
             value={saveDiary ? 'true' : 'false'}
             onChange={e => setSaveDiary(e.target.value === 'true')}
           >
-            <option value="false">Off — diary cleared after sleep</option>
-            <option value="true">On — save copy before clearing</option>
+            <option value="false">Очищать дневник после сна</option>
+            <option value="true">Сохранять копию перед очисткой</option>
           </select>
         </div>
 
@@ -586,7 +559,7 @@ export default function SleepControl() {
           style={{ ...styles.btn, ...styles.btnPrimary }}
           onClick={handleSaveConfig}
         >
-          💾 Save Configuration
+          Сохранить настройки
         </button>
       </div>
     </div>

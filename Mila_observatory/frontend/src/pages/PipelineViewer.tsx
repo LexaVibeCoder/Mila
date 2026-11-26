@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import Modal from '../components/Modal';
 import { useSearchParams } from 'react-router-dom';
 import {
   getPipelineLogs,
@@ -14,24 +15,19 @@ import {
 const styles: Record<string, React.CSSProperties> = {
   page: { maxWidth: '1200px' },
   title: { fontSize: '24px', fontWeight: 700, marginBottom: '16px', color: 'var(--text-primary)' },
-  layout: { display: 'flex', gap: '16px', alignItems: 'flex-start' },
-  chatList: { width: '240px', flexShrink: 0, background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: '12px', padding: '12px', maxHeight: '70vh', overflow: 'auto' },
+  chatList: { background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: '12px', padding: '12px', maxHeight: '70vh', overflow: 'auto' },
   chatListTitle: { fontSize: '12px', color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: '8px' },
   chatItem: { display: 'block', width: '100%', textAlign: 'left', padding: '8px 10px', borderRadius: '8px', border: '1px solid transparent', background: 'transparent', color: 'var(--text-primary)', cursor: 'pointer', fontSize: '13px', marginBottom: '4px' },
   chatItemActive: { background: 'var(--bg-hover)', borderColor: 'var(--border)', color: 'var(--accent)' },
   chatMeta: { fontSize: '11px', color: 'var(--text-secondary)', marginTop: '2px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' as const },
-  main: { flex: 1, minWidth: 0 },
-  toolbar: { display: 'flex', gap: '12px', marginBottom: '16px', alignItems: 'center' },
-  btn: { padding: '8px 16px', background: 'var(--accent)', color: '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '13px', fontWeight: 600 },
+  btn: { padding: '8px 16px', background: 'var(--accent-fill)', color: '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '13px', fontWeight: 600 },
   btnSecondary: { padding: '8px 16px', background: 'var(--bg-hover)', color: 'var(--text-primary)', border: '1px solid var(--border)', borderRadius: '6px', cursor: 'pointer', fontSize: '13px' },
   table: { width: '100%', borderCollapse: 'collapse' },
   th: { textAlign: 'left', padding: '10px 12px', borderBottom: '1px solid var(--border)', color: 'var(--text-secondary)', fontSize: '12px', textTransform: 'uppercase', letterSpacing: '1px' },
-  td: { padding: '10px 12px', borderBottom: '1px solid var(--border)', fontSize: '13px', verticalAlign: 'top' },
+  td: { padding: '10px 12px', borderBottom: '1px solid var(--border)', fontSize: '13px', verticalAlign: 'middle' },
   badge: { display: 'inline-block', padding: '2px 6px', borderRadius: '4px', fontSize: '11px' },
   badgeSuccess: { background: 'rgba(0,184,148,0.2)', color: 'var(--success)' },
   badgeError: { background: 'rgba(225,112,85,0.2)', color: 'var(--error)' },
-  modal: { position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.7)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100 },
-  modalContent: { background: 'var(--bg-card)', borderRadius: '12px', padding: '24px', width: '900px', maxWidth: '92vw', maxHeight: '85vh', overflow: 'auto' },
   sectionTitle: { fontSize: '13px', fontWeight: 700, color: 'var(--accent)', textTransform: 'uppercase', letterSpacing: '1px', margin: '20px 0 8px' },
   pre: { background: 'var(--bg-secondary)', borderRadius: '8px', padding: '12px', fontSize: '12px', fontFamily: 'monospace', whiteSpace: 'pre-wrap', wordBreak: 'break-word', overflow: 'auto', maxHeight: '300px', color: 'var(--text-primary)', margin: 0 },
   meta: { fontSize: '12px', color: 'var(--text-secondary)' },
@@ -164,47 +160,57 @@ export default function PipelineViewer() {
   const [chats, setChats] = useState<PipelineChatItem[]>([]);
   const [activeChat, setActiveChat] = useState<string>('');
   const [selected, setSelected] = useState<{ filename: string; data: PipelineLogDetail } | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [listError, setListError] = useState('');
+  const [chatError, setChatError] = useState(false);
+  const [detailError, setDetailError] = useState('');
+  const [result, setResult] = useState('');
+  const [refresh, setRefresh] = useState(0);
+  const filename = searchParams.get('log');
   const limit = 20;
 
-  const loadChats = useCallback(async () => {
-    try {
-      const r = await getPipelineChats();
-      setChats(r.items);
-    } catch (e) { console.error(e); }
-  }, []);
-
-  const loadLogs = useCallback(async (p: number, chatId: string) => {
-    setLoading(true);
-    try {
-      const r = await getPipelineLogs(p, limit, undefined, chatId || undefined);
-      setLogs(r.items);
-      setTotal(r.total);
-    } catch (e) { console.error(e); } finally { setLoading(false); }
-  }, []);
-
-  useEffect(() => { loadChats(); }, [loadChats]);
-  useEffect(() => { loadLogs(page, activeChat); }, [page, activeChat, loadLogs]);
-
-  const handleSelectChat = (chatId: string) => {
-    setActiveChat(chatId);
-    setPage(1);
-  };
-
-  const handleView = async (filename: string) => {
-    try {
-      const r = await getPipelineLog(filename);
-      setSelected({ filename: r.filename, data: r.data });
-      setSearchParams({ log: filename }, { replace: true });
-    } catch (e) { console.error(e); }
-  };
-
-  // Deep-link support: /pipeline?log=<filename> (e.g. from Users page)
   useEffect(() => {
-    const f = searchParams.get('log');
-    if (f) handleView(f);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    let active = true;
+    getPipelineChats().then(r => {
+      if (active) { setChats(r.items); setChatError(false); }
+    }).catch(() => { if (active) setChatError(true); });
+    return () => { active = false; };
+  }, [refresh]);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setListError('');
+    getPipelineLogs(page, limit, result ? result === 'success' : undefined, activeChat || undefined)
+      .then(r => {
+        if (active) { setLogs(r.items); setTotal(r.total); }
+      }).catch(e => { if (active) setListError(String(e)); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [page, activeChat, result, refresh]);
+
+  useEffect(() => {
+    let active = true;
+    setSelected(null);
+    setDetailError('');
+    if (filename) {
+      getPipelineLog(filename).then(r => { if (active) setSelected(r); })
+        .catch(e => { if (active) setDetailError(String(e)); });
+    }
+    return () => { active = false; };
+  }, [filename]);
+
+  function handleSelectChat(id: string) {
+    setActiveChat(id);
+    setPage(1);
+  }
+
+  function showLog(log: string | null) {
+    const params = new URLSearchParams(searchParams);
+    if (log) params.set('log', log);
+    else params.delete('log');
+    setSearchParams(params, { replace: true });
+  }
 
   const totalPages = Math.ceil(total / limit);
   const activeChatInfo = chats.find(c => c.chat_id === activeChat);
@@ -228,9 +234,7 @@ export default function PipelineViewer() {
       chats.find(c => c.chat_id === d.chat_id)?.display_name ||
       '';
     return (
-      <div style={styles.modal} onClick={() => setSelected(null)}>
-        <div style={styles.modalContent} onClick={e => e.stopPropagation()}>
-          <h2 style={{ margin: 0, fontSize: '15px', color: 'var(--text-primary)' }}>{selected.filename}</h2>
+      <>
           <div style={{ ...styles.meta, marginTop: '4px' }}>
             {d.timestamp || ''} · {chatLabel(detailName, d.chat_id)} · user <code>{d.user_id || '—'}</code>
             {' · '}<span style={{ ...styles.badge, ...(d.success ? styles.badgeSuccess : styles.badgeError) }}>{d.success ? 'OK' : 'ERR'}</span>
@@ -381,96 +385,119 @@ export default function PipelineViewer() {
             </details>
           )}
 
-          <button style={{ ...styles.btn, marginTop: '16px' }} onClick={() => setSelected(null)}>Close</button>
-        </div>
-      </div>
+      </>
     );
   };
 
   return (
     <div style={styles.page}>
-      <h1 style={styles.title}>Pipeline Logs</h1>
-      <div style={styles.layout}>
-        <aside style={styles.chatList}>
-          <div style={styles.chatListTitle}>Chats · {chats.length}</div>
+      <h1 style={styles.title}>Журнал ходов</h1>
+      <div className="pipeline-layout">
+        <aside className="chat-filter-desktop" style={styles.chatList}>
+          <div style={styles.chatListTitle}>Чаты · {chats.length}</div>
           <button
             style={{ ...styles.chatItem, ...(activeChat === '' ? styles.chatItemActive : {}) }}
-            onClick={() => handleSelectChat('')}
+            aria-pressed={!activeChat} onClick={() => handleSelectChat('')}
           >
-            All chats
-            <div style={styles.chatMeta}>{total} logs</div>
+            Все чаты
           </button>
           {chats.map(c => (
             <button
               key={c.chat_id}
               title={c.chat_id}
               style={{ ...styles.chatItem, ...(activeChat === c.chat_id ? styles.chatItemActive : {}) }}
-              onClick={() => handleSelectChat(c.chat_id)}
+              aria-pressed={activeChat === c.chat_id} onClick={() => handleSelectChat(c.chat_id)}
             >
               {chatLabel(c.display_name, c.chat_id)}
-              <div style={styles.chatMeta}>{c.count} msgs · {c.last_message?.slice(0, 40) || ''}</div>
+              <div style={styles.chatMeta}>Ходов: {c.count} · {c.last_message?.slice(0, 40) || ''}</div>
             </button>
           ))}
         </aside>
 
-        <div style={styles.main}>
-          <div style={styles.toolbar}>
-            <button style={styles.btnSecondary} onClick={() => { loadLogs(page, activeChat); loadChats(); }}>Refresh</button>
+        <div className="pipeline-main">
+          <div className="filters">
+            <select className="chat-filter-mobile" aria-label="Чат" value={activeChat} onChange={e => handleSelectChat(e.target.value)}>
+              <option value="">Все чаты</option>
+              {chats.map(c => <option key={c.chat_id} value={c.chat_id}>{chatLabel(c.display_name, c.chat_id)} ({c.count})</option>)}
+            </select>
+            <select aria-label="Результат хода" value={result} onChange={e => { setResult(e.target.value); setPage(1); }}>
+              <option value="">Все результаты</option>
+              <option value="error">Только ошибки</option>
+              <option value="success">Только успешные</option>
+            </select>
+            <button className="btn-subtle" onClick={() => setRefresh(n => n + 1)}>Обновить</button>
             {activeChat && (
               <span style={{ fontSize: '13px', color: 'var(--text-secondary)' }} title={activeChat}>
                 {chatLabel(activeChatInfo?.display_name, activeChat)}
                 {activeChatInfo?.user_id && <> · user <code>{activeChatInfo.user_id}</code></>}
               </span>
             )}
-            {loading && <span style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>Loading…</span>}
+            {loading && <span style={{ fontSize: '13px', color: 'var(--text-secondary)' }} role="status">Загружаем…</span>}
           </div>
 
-          <table style={styles.table}>
+          {chatError && <p className="notice" role="alert">Не удалось загрузить список чатов.</p>}
+          {listError && <div className="notice" role="alert">Не удалось загрузить журнал. {listError}</div>}
+          {!loading && !listError && logs.length > 0 && <div className="table-scroll log-table"><table style={styles.table}>
+            <colgroup>
+              <col className="log-time-column" />
+              <col className="log-chat-column" />
+              <col />
+              <col className="log-result-column" />
+              <col className="log-actions-column" />
+              <col className="log-open-column" />
+            </colgroup>
             <thead>
               <tr>
-                <th style={styles.th}>Time</th>
-                <th style={styles.th}>Chat</th>
-                <th style={styles.th}>Message</th>
-                <th style={styles.th}>Status</th>
-                <th style={styles.th}>Actions</th>
-                <th style={styles.th}>Details</th>
+                <th style={styles.th}>Время</th>
+                <th style={styles.th}>Чат</th>
+                <th style={styles.th}>Сообщение</th>
+                <th style={styles.th}>Результат</th>
+                <th style={styles.th}>Действия</th>
+                <th style={styles.th}>Разбор</th>
               </tr>
             </thead>
             <tbody>
               {logs.map(log => (
                 <tr key={log.filename}>
-                  <td style={{ ...styles.td, whiteSpace: 'nowrap' }}>{formatTime(log.timestamp)}</td>
-                  <td style={styles.td} title={log.chat_id}>{chatLabel(log.display_name, log.chat_id)}</td>
-                  <td style={styles.td}>{log.user_message?.slice(0, 80) || '-'}</td>
-                  <td style={styles.td}>
+                  <td className="log-time" style={{ ...styles.td, whiteSpace: 'nowrap' }}>{formatTime(log.timestamp)}</td>
+                  <td className="log-chat" style={styles.td} title={log.display_name ? `${log.display_name} · ${log.chat_id}` : log.chat_id}>
+                    {chatLabel(log.display_name, log.chat_id)}
+                  </td>
+                  <td className="log-preview" style={styles.td} title={log.user_message}>
+                    <span>{log.user_message || '—'}</span>
+                  </td>
+                  <td className="log-result" style={styles.td}>
                     <span style={{ ...styles.badge, ...(log.success ? styles.badgeSuccess : styles.badgeError) }}>
-                      {log.success ? 'OK' : 'ERR'}
+                      {log.success ? 'Успешно' : 'Ошибка'}
                     </span>
                   </td>
-                  <td style={styles.td}>{log.actions_count}</td>
-                  <td style={styles.td}>
-                    <button style={{ ...styles.btn, padding: '4px 10px', fontSize: '12px' }} onClick={() => handleView(log.filename)}>View</button>
+                  <td className="log-actions" style={styles.td}><span className="mobile-label">Действий · </span>{log.actions_count}</td>
+                  <td className="log-open" style={styles.td}>
+                    <button style={{ ...styles.btn, padding: '4px 10px', fontSize: '12px' }} onClick={() => showLog(log.filename)}>Открыть</button>
                   </td>
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>}
 
-          {logs.length === 0 && !loading && (
-            <div style={{ color: 'var(--text-secondary)', fontSize: '13px', marginTop: '12px' }}>No logs yet.</div>
+          {logs.length === 0 && !loading && !listError && (
+            <div style={{ color: 'var(--text-secondary)', fontSize: '13px', marginTop: '12px' }}>{activeChat || result ? 'По выбранным фильтрам ходов нет.' : 'Здесь появятся завершённые ходы Милы.'}</div>
           )}
 
-          {totalPages > 1 && (
+          {!loading && !listError && totalPages > 1 && (
             <div style={styles.pagination}>
-              <button style={styles.btnSecondary} disabled={page <= 1} onClick={() => setPage(page - 1)}>Prev</button>
-              <span style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>Page {page} of {totalPages}</span>
-              <button style={styles.btnSecondary} disabled={page >= totalPages} onClick={() => setPage(page + 1)}>Next</button>
+              <button style={styles.btnSecondary} disabled={page <= 1} onClick={() => setPage(page - 1)}>Назад</button>
+              <span style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>{page} из {totalPages}</span>
+              <button style={styles.btnSecondary} disabled={page >= totalPages} onClick={() => setPage(page + 1)}>Далее</button>
             </div>
           )}
         </div>
       </div>
 
-      {selected && renderDetail()}
+      {filename && <Modal title={filename} onClose={() => showLog(null)}>
+        {detailError ? <p className="notice" role="alert">Не удалось открыть лог. {detailError}</p>
+          : selected?.filename === filename ? renderDetail() : <p role="status">Загружаем ход…</p>}
+      </Modal>}
     </div>
   );
 }

@@ -27,7 +27,7 @@ Mila_observatory/
 │   └── users.py         # пользователи, отношение, память, портрет
 └── frontend/            # React + TypeScript + Vite
     └── src/
-        ├── App.tsx      # 11 маршрутов
+        ├── App.tsx      # 12 маршрутов
         ├── api/client.ts
         ├── components/Layout.tsx
         └── pages/
@@ -87,7 +87,7 @@ docker compose up -d observatory
 | GET | `/api/health` | Публичный health check |
 | GET | `/api/status` | Uptime, счётчики, модель, сон, presence |
 | GET | `/api/events?limit=` | Последние in-memory события (макс 50) |
-| GET | `/api/dashboard` | Статус, последние 10 событий и длительность ходов (`turn_latency`) |
+| GET | `/api/dashboard` | Статус, последние 10 событий панели, последние 5 ходов (`recent_turns`) и длительность ходов (`turn_latency`) |
 | GET | `/api/presence` | `state/focus_chat_id/focus_user_name/note/updated_at` |
 
 Dashboard считает p50 (медиану) и p95 в секундах по последним 200 файлам
@@ -108,8 +108,9 @@ API возвращает `count`, `p50_seconds` и `p95_seconds`. При пус�
 | PUT | `/api/model/night` | те же поля; сохраняется в runtime |
 | POST | `/api/model/test` | Playground: всегда main-клиент, `max_retries=1` |
 
-`tool_choice` — runtime-only; пайплайн принудительно использует `auto` для
-main-пайплайна. Ночные процессы читают `night_llm.tool_choice`.
+Для дневной модели можно выбрать `auto` или `none`. Если в конфигурации осталось
+`required`, дневной пайплайн применяет `auto`. Для ночной модели доступны все три
+значения `night_llm.tool_choice`, включая обязательный вызов инструмента.
 
 `reasoning_effort` — «think effort» (`none/minimal/low/medium/high/xhigh/max`,
 по умолчанию `none`); `extra_body` — JSON-объект провайдерских полей. Оба
@@ -271,19 +272,36 @@ React SPA на TypeScript + Vite. В dev-режиме проксирует API �
 `OBSERVATORY_HOST:OBSERVATORY_PORT`; по умолчанию `127.0.0.1:8080`.
 В проде сервится FastAPI из `frontend/dist/`.
 
+В меню три группы: «Наблюдение», «Общение» и «Настройки». На телефоне разделы
+открываются кнопкой «Меню». Журнал переключается на карточки с кнопкой
+«Открыть», когда таблице не хватает места. В таблице у служебных колонок
+фиксированная ширина, превью сообщения занимает до двух строк.
+Остальные широкие таблицы прокручиваются внутри страницы.
+
+Обзор опрашивает сервер каждые 5 секунд. В карточке состояния видны фаза сна
+или присутствие Милы, доступность и время работы сервера Observatory, модель
+и версия конфигурации. При сбое обновления обзор сохраняет последние полученные
+значения и время их получения до восстановления связи.
+
+В «Последних ходах» можно открыть лог по времени, типу запуска и результату.
+Сводка использует те же файлы, что и расчёт p50/p95. Ход без замера времени
+тоже попадает в список. API возвращает только имя файла, время, тип, результат и
+длительность. В «Событиях панели» отдельно показаны действия, зарегистрированные
+самой Observatory с момента её запуска.
+
 ### Маршруты (12)
 
 | Путь | Компонент | Описание |
 |------|-----------|----------|
-| `/` | Dashboard | Статус, presence, модель, сообщения, события (refresh 5s) |
-| `/pipeline` | PipelineViewer | Логи, фильтр по чатам, модалка деталей (включая блок Mila's reasoning), deep-link `?log=` |
+| `/` | Dashboard | Состояние Милы, счётчики, длительность и последние ходы, события панели |
+| `/pipeline` | PipelineViewer | Журнал ходов, фильтры по чату и результату, подробности и прямая ссылка `?log=` |
 | `/users` | UsersList | Список пользователей, поиск, сортировка, sentiment |
 | `/users/:user_id` | UserDetail | Отношение, профиль, портрет, память, история, логи |
 | `/model` | ModelControl | main/night формы, `tool_choice`, `reasoning_effort`, `extra_body`, playground |
 | `/sleep` | SleepControl | Запуск, фаза сна, статусы задач рефлексии, пробуждение с сохранением результатов, настройки и очередь |
 | `/memory` | MemoryEditor | CRUD, поиск, FAISS rebuild |
 | `/config` | ConfigPage | Runtime State JSON + reload |
-| `/tools` | ToolsControl | 7 тумблеров |
+| `/tools` | ToolsControl | Список инструментов и переключатели доступности |
 | `/personality` | PersonalityEditor | `custom_text` + слайдеры parameters |
 | `/state-agent` | StateAgentControl | Потребности, инференс, trigger/dry-run |
 | `/test-chat` | TestChat | Sandbox-диалог: имя/алиас, состояние, тестовый дневник, память, debug |
@@ -292,7 +310,7 @@ React SPA на TypeScript + Vite. В dev-режиме проксирует API �
 
 ```bash
 cd Mila_observatory/frontend
-npm test         # компонентные проверки тестового чата
+npm test         # компонентные проверки обзора, журнала и тестового чата
 npm run build    # tsc -b && vite build → dist/
 ```
 

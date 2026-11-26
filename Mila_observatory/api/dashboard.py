@@ -14,12 +14,12 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from fastapi import APIRouter
-from Mila_observatory.models import StatusResponse, DashboardResponse, TurnLatency, PresenceInfo
+from Mila_observatory.models import StatusResponse, DashboardResponse, TurnLatency, RecentTurn, PresenceInfo
 from Mila_observatory.runtime import runtime_config
 from Mila_observatory.llm_manager import llm_manager
 from core.db import get_conn as get_mila_conn
 from config import settings
-from core.local_time import now_local
+from core.local_time import local_iso, now_local
 from core.pipeline_logs import PIPELINE_LOG_LIMIT, pipeline_log_files
 
 router = APIRouter(tags=["dashboard"])
@@ -141,46 +141,58 @@ async def get_events(limit: int = 10):
     return _recent_events[-limit:]
 
 
-@lru_cache(maxsize=PIPELINE_LOG_LIMIT * 2)
-def _duration_seconds(path: Path, mtime_ns: int) -> float | None:
-    # Cache only the duration. Dashboard polling must not retain prompts or
-    # repeatedly deserialize the same logs. mtime_ns invalidates edited files.
-    try:
-        with path.open(encoding="utf-8") as file:
-            data = json.load(file)
-        timing = data.get("timing") if isinstance(data, dict) else None
-        if not isinstance(timing, dict):
-            return None
-        for key in ("proactive_total_ms", "total_ms", "total"):
-            raw = timing.get(key)
-            if isinstance(raw, str) and key == "total":
-                raw = raw.removesuffix("s")
-            if isinstance(raw, bool) or raw is None:
-                continue
-            try:
-                seconds = float(raw)
-            except (TypeError, ValueError, OverflowError):
-                continue
-            if math.isfinite(seconds) and seconds >= 0:
-                return seconds if key == "total" else seconds / 1000
-    except (OSError, ValueError):
-        pass
+def _duration_seconds(timing: dict) -> float | None:
+    for key in ("proactive_total_ms", "total_ms", "total"):
+        raw = timing.get(key)
+        if isinstance(raw, str) and key == "total":
+            raw = raw.removesuffix("s")
+        if isinstance(raw, bool) or raw is None:
+            continue
+        try:
+            seconds = float(raw)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if math.isfinite(seconds) and seconds >= 0:
+            return seconds if key == "total" else seconds / 1000
     return None
 
 
-def _turn_latency() -> TurnLatency:
+@lru_cache(maxsize=PIPELINE_LOG_LIMIT * 2)
+def _turn_summary(path: Path, mtime_ns: int) -> RecentTurn | None:
+    # Keep only display metadata across polls. Changing a file invalidates its entry.
+    try:
+        with path.open(encoding="utf-8") as file:
+            data = json.load(file)
+        if not isinstance(data, dict):
+            return None
+        trigger = data.get("trigger")
+        kind = trigger.get("kind") if isinstance(trigger, dict) else None
+        if kind not in ("message", "notification", "proactive"):
+            kind = "proactive" if data.get("proactive") else "turn"
+        timing = data.get("timing")
+        return RecentTurn(
+            filename=path.name, timestamp=local_iso(str(data.get("timestamp") or ""), naive_utc=False),
+            kind=kind, success=data.get("success", True),
+            duration_seconds=_duration_seconds(timing) if isinstance(timing, dict) else None,
+        )
+    except (OSError, ValueError):
+        return None
+
+
+def _turn_overview() -> tuple[TurnLatency, list[RecentTurn]]:
     files = pipeline_log_files(settings.LOG_DIR)[:PIPELINE_LOG_LIMIT]
-    samples = sorted(seconds for mtime, path in files
-                     if (seconds := _duration_seconds(path, mtime)) is not None)
+    turns = [turn for mtime, path in files if (turn := _turn_summary(path, mtime)) is not None]
+    samples = sorted(turn.duration_seconds for turn in turns if turn.duration_seconds is not None)
+    recent = turns[:5]
     if not samples:
-        return TurnLatency()
+        return TurnLatency(), recent
 
     def percentile(fraction):
         index = (len(samples) - 1) * fraction
         lower = math.floor(index)
         return samples[lower] + (samples[math.ceil(index)] - samples[lower]) * (index - lower)
 
-    return TurnLatency(count=len(samples), p50_seconds=percentile(.50), p95_seconds=percentile(.95))
+    return TurnLatency(count=len(samples), p50_seconds=percentile(.50), p95_seconds=percentile(.95)), recent
 
 
 @router.get("/api/dashboard", response_model=DashboardResponse)
@@ -188,8 +200,10 @@ async def get_dashboard():
     """Get full dashboard data."""
     status = await get_status()
     events = _recent_events[-10:]
+    latency, turns = await asyncio.to_thread(_turn_overview)
     return DashboardResponse(
         status=status,
         recent_events=events,
-        turn_latency=await asyncio.to_thread(_turn_latency),
+        turn_latency=latency,
+        recent_turns=turns,
     )

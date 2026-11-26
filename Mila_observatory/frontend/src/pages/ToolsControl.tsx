@@ -17,25 +17,33 @@ const styles: Record<string, React.CSSProperties> = {
 
 export default function ToolsControl() {
   const [tools, setTools] = useState<ToolItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [pending, setPending] = useState<string[]>([]);
   const [msg, setMsg] = useState('');
 
   useEffect(() => {
-    getTools().then(r => setTools(r.tools));
+    getTools().then(r => setTools(r.tools))
+      .catch(e => setMsg(`Ошибка: ${String(e)}`))
+      .finally(() => setLoading(false));
   }, []);
 
   const handleToggle = async (name: string, enabled: boolean) => {
+    setPending(prev => [...prev, name]);
     try {
       const updated = await updateTool(name, enabled);
       setTools(prev => prev.map(t => t.name === name ? updated : t));
-      setMsg(`Tool '${name}' ${enabled ? 'enabled' : 'disabled'}`);
-    } catch (e: unknown) { setMsg(`Error: ${e instanceof Error ? e.message : e}`); }
+      setMsg(`${name} · ${enabled ? 'включён' : 'выключен'}`);
+    } catch (e: unknown) { setMsg(`Ошибка: ${e instanceof Error ? e.message : e}`); }
+    finally { setPending(prev => prev.filter(id => id !== name)); }
   };
 
   return (
     <div style={styles.page}>
-      <h1 style={styles.title}>Tools Control</h1>
-      {msg && <div style={{ color: 'var(--success)', marginBottom: '12px', fontSize: '13px' }}>{msg}</div>}
+      <h1 style={styles.title}>Инструменты</h1>
+      {msg && <div role="status" style={{ color: msg.startsWith('Ошибка') ? 'var(--error)' : 'var(--success)', marginBottom: '12px', fontSize: '13px' }}>{msg}</div>}
 
+      {loading && <p className="list-status" role="status">Загружаем инструменты…</p>}
+      {!loading && !tools.length && !msg && <p className="list-status">Список инструментов пуст.</p>}
       <div style={styles.list}>
         {tools.map(tool => (
           <div key={tool.name} style={styles.card}>
@@ -45,6 +53,7 @@ export default function ToolsControl() {
             </div>
             <button
               style={{ ...styles.toggle, ...(tool.enabled ? styles.toggleOn : styles.toggleOff) }}
+              role="switch" aria-label={tool.name} aria-checked={tool.enabled} disabled={pending.includes(tool.name)}
               onClick={() => handleToggle(tool.name, !tool.enabled)}
             >
               <div style={{ ...styles.toggleDot, left: tool.enabled ? '23px' : '3px' }} />

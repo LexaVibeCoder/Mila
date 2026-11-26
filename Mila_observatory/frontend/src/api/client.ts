@@ -43,6 +43,13 @@ export interface EventItem {
 export interface DashboardData {
   status: StatusData;
   recent_events: EventItem[];
+  recent_turns: {
+    filename: string;
+    timestamp: string;
+    kind: string;
+    success: boolean;
+    duration_seconds: number | null;
+  }[];
   turn_latency: { count: number; p50_seconds: number | null; p95_seconds: number | null };
 }
 

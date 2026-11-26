@@ -10,10 +10,10 @@ const styles: Record<string, React.CSSProperties> = {
   page: { maxWidth: '1100px' },
   back: { background: 'none', border: 'none', color: 'var(--accent)', cursor: 'pointer', fontSize: '13px', marginBottom: '12px', padding: 0 },
   header: { display: 'flex', alignItems: 'center', gap: '16px', marginBottom: '20px', flexWrap: 'wrap' as const },
-  avatar: { width: '56px', height: '56px', borderRadius: '50%', background: 'var(--accent)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '22px', fontWeight: 700, flexShrink: 0 },
+  avatar: { width: '56px', height: '56px', borderRadius: '50%', background: 'var(--accent-fill)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '22px', fontWeight: 700, flexShrink: 0 },
   title: { fontSize: '24px', fontWeight: 700, color: 'var(--text-primary)' },
   sub: { fontSize: '12px', color: 'var(--text-secondary)', fontFamily: 'monospace' },
-  grid: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', marginBottom: '16px' },
+  grid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 290px), 1fr))', gap: '16px', marginBottom: '16px' },
   card: { background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: '12px', padding: '20px' },
   cardFull: { background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: '12px', padding: '20px', marginBottom: '16px' },
   cardTitle: { fontSize: '13px', fontWeight: 700, color: 'var(--accent)', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: '16px' },
@@ -25,9 +25,9 @@ const styles: Record<string, React.CSSProperties> = {
   label: { display: 'block', fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '4px' },
   input: { width: '100%', boxSizing: 'border-box' as const, padding: '8px 12px', background: 'var(--bg-secondary)', border: '1px solid var(--border)', borderRadius: '6px', color: 'var(--text-primary)', fontSize: '14px' },
   textarea: { width: '100%', boxSizing: 'border-box' as const, padding: '8px 12px', background: 'var(--bg-secondary)', border: '1px solid var(--border)', borderRadius: '6px', color: 'var(--text-primary)', fontSize: '13px', minHeight: '70px', fontFamily: 'inherit' },
-  btn: { padding: '8px 16px', background: 'var(--accent)', color: '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '13px', fontWeight: 600 },
+  btn: { padding: '8px 16px', background: 'var(--accent-fill)', color: '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '13px', fontWeight: 600 },
   btnSecondary: { padding: '6px 12px', background: 'var(--bg-hover)', color: 'var(--text-primary)', border: '1px solid var(--border)', borderRadius: '6px', cursor: 'pointer', fontSize: '12px' },
-  btnDanger: { padding: '4px 10px', background: 'var(--error)', color: '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '12px' },
+  btnDanger: { padding: '4px 10px', background: '#a34248', color: '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '12px' },
   presetRow: { display: 'flex', gap: '8px', flexWrap: 'wrap' as const, marginBottom: '12px' },
   slider: { width: '100%', accentColor: 'var(--accent)' },
   memItem: { background: 'var(--bg-secondary)', borderRadius: '8px', padding: '10px 12px', marginBottom: '8px', border: '1px solid var(--border)', fontSize: '13px' },
@@ -148,7 +148,7 @@ export default function UserDetailPage() {
       setUserName(u.user_name || '');
       setAppearance(u.appearance_description || '');
     } catch (e: unknown) {
-      setMsg(`Error: ${e instanceof Error ? e.message : e}`);
+      setMsg(`Ошибка: ${e instanceof Error ? e.message : e}`);
     }
   }, [user_id]);
 
@@ -159,7 +159,7 @@ export default function UserDetailPage() {
       setMemories(r.items);
       setMemTotal(r.total);
     } catch (e: unknown) {
-      setMsg(`Error: ${e instanceof Error ? e.message : e}`);
+      setMsg(`Ошибка: ${e instanceof Error ? e.message : e}`);
     }
   }, [user_id, memSearch, memPage]);
 
@@ -200,7 +200,7 @@ export default function UserDetailPage() {
   if (!user) {
     return (
       <div>
-        <button style={styles.back} onClick={() => navigate('/users')}>← Все пользователи</button>
+        <button style={styles.back} onClick={() => navigate('/users')}>← Собеседники</button>
         {msg ? <div style={{ color: 'var(--error)' }}>{msg}</div> : <div style={{ color: 'var(--text-secondary)' }}>Загрузка...</div>}
       </div>
     );
@@ -222,7 +222,7 @@ export default function UserDetailPage() {
       loadHistory();
       setMsg(`Отношение обновлено: ${u.closeness_label} (${u.sentiment.toFixed(2)})`);
     } catch (e: unknown) {
-      setMsg(`Error: ${e instanceof Error ? e.message : e}`);
+      setMsg(`Ошибка: ${e instanceof Error ? e.message : e}`);
     } finally {
       setSaving(false);
     }
@@ -240,7 +240,7 @@ export default function UserDetailPage() {
       setUser(u);
       setMsg('Профиль обновлён');
     } catch (e: unknown) {
-      setMsg(`Error: ${e instanceof Error ? e.message : e}`);
+      setMsg(`Ошибка: ${e instanceof Error ? e.message : e}`);
     } finally {
       setSaving(false);
     }
@@ -256,7 +256,7 @@ export default function UserDetailPage() {
       loadUser();
       setMsg('Память добавлена');
     } catch (e: unknown) {
-      setMsg(`Error: ${e instanceof Error ? e.message : e}`);
+      setMsg(`Ошибка: ${e instanceof Error ? e.message : e}`);
     }
   };
 
@@ -267,7 +267,7 @@ export default function UserDetailPage() {
       loadMemories();
       loadUser();
     } catch (e: unknown) {
-      setMsg(`Error: ${e instanceof Error ? e.message : e}`);
+      setMsg(`Ошибка: ${e instanceof Error ? e.message : e}`);
     }
   };
 
@@ -279,7 +279,7 @@ export default function UserDetailPage() {
       loadMemories();
       setMsg('Память обновлена');
     } catch (e: unknown) {
-      setMsg(`Error: ${e instanceof Error ? e.message : e}`);
+      setMsg(`Ошибка: ${e instanceof Error ? e.message : e}`);
     }
   };
 
@@ -292,7 +292,7 @@ export default function UserDetailPage() {
       setPortraitMeta(`${r.model}${r.timing ? ` · ${r.timing}` : ''}`);
       setMsg('');
     } catch (e: unknown) {
-      setMsg(`Портрет не сгенерировался: ${e instanceof Error ? e.message : e}`);
+      setMsg(`Ошибка при создании портрета: ${e instanceof Error ? e.message : e}`);
     } finally {
       setPortraitLoading(false);
     }
@@ -304,12 +304,12 @@ export default function UserDetailPage() {
 
   return (
     <div style={styles.page}>
-      <button style={styles.back} onClick={() => navigate('/users')}>← Все пользователи</button>
+      <button style={styles.back} onClick={() => navigate('/users')}>← Собеседники</button>
 
       <div style={styles.header}>
         <div style={styles.avatar}>{initial}</div>
         <div>
-          <div style={styles.title}>{user.display_name}</div>
+          <h1 style={styles.title}>{user.display_name}</h1>
           <div style={styles.sub}>{user.user_id}</div>
         </div>
         <span style={styles.badge}>{user.relationship_type}</span>
@@ -318,7 +318,7 @@ export default function UserDetailPage() {
         </span>
       </div>
 
-      {msg && <div style={{ color: 'var(--success)', marginBottom: '12px', fontSize: '13px' }}>{msg}</div>}
+      {msg && <div role="status" style={{ color: msg.startsWith('Ошибка') ? 'var(--error)' : 'var(--success)', marginBottom: '12px', fontSize: '13px' }}>{msg}</div>}
 
       <div style={styles.stats}>
         <div style={styles.stat}><div style={styles.statNum}>{user.messages_count}</div><div style={styles.statLabel}>сообщений</div></div>

@@ -44,10 +44,19 @@ class TurnLatency(BaseModel):
     p95_seconds: Optional[float] = None
 
 
+class RecentTurn(BaseModel):
+    filename: str
+    timestamp: str
+    kind: str
+    success: bool
+    duration_seconds: Optional[float] = None
+
+
 class DashboardResponse(BaseModel):
     status: StatusResponse
     recent_events: List[EventItem] = []
     turn_latency: TurnLatency = Field(default_factory=TurnLatency)
+    recent_turns: List[RecentTurn] = Field(default_factory=list)
 
 
 # ─── Model ───────────────────────────────────────────────────

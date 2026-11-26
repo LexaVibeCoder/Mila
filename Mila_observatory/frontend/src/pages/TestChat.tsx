@@ -33,12 +33,10 @@ const styles: Record<string, React.CSSProperties> = {
   page: {
     display: 'flex',
     gap: '16px',
-    height: 'calc(100vh - 48px)',
     minHeight: 0,
     boxSizing: 'border-box' as const,
   },
   sidebar: {
-    width: '300px',
     flexShrink: 0,
     display: 'flex',
     flexDirection: 'column',
@@ -80,7 +78,7 @@ const styles: Record<string, React.CSSProperties> = {
   },
   btn: {
     padding: '7px 12px',
-    background: 'var(--accent)',
+    background: 'var(--accent-fill)',
     color: '#fff',
     border: 'none',
     borderRadius: '6px',
@@ -227,7 +225,7 @@ const styles: Record<string, React.CSSProperties> = {
     wordBreak: 'break-word' as const,
     border: '1px solid var(--border)',
   },
-  bubbleUser: { background: 'var(--accent)', color: '#fff', borderColor: 'transparent' },
+  bubbleUser: { background: 'var(--accent-fill)', color: '#fff', borderColor: 'transparent' },
   note: { alignSelf: 'center', fontSize: '11px', color: 'var(--text-secondary)', fontStyle: 'italic' },
   noteError: { alignSelf: 'center', fontSize: '12px', color: 'var(--error)' },
   thinking: { alignSelf: 'flex-start', fontSize: '12px', color: 'var(--text-secondary)', padding: '6px 12px' },
@@ -484,19 +482,20 @@ export default function TestChat() {
   const states = meta?.states?.length ? meta.states : ['dialog', 'rest', 'working'];
 
   return (
-    <div style={styles.page}>
-      <aside style={styles.sidebar}>
+    <div className="test-chat" style={styles.page}>
+      <aside className="session-list" style={styles.sidebar}>
+        <h1 style={{ fontSize: 24 }}>Тестовый чат</h1>
         <div style={{ ...styles.panel, ...styles.newBox }}>
           <input
             style={styles.input}
-            placeholder="Сценарий (необязательно)"
+            aria-label="Название сценария" placeholder="Сценарий (необязательно)"
             value={newTitle}
             onChange={e => setNewTitle(e.target.value)}
             maxLength={120}
           />
           <input
             style={styles.input}
-            placeholder="Имя собеседника"
+            aria-label="Имя собеседника" placeholder="Имя собеседника"
             value={newName}
             onChange={e => setNewName(e.target.value)}
             maxLength={80}
@@ -510,11 +509,11 @@ export default function TestChat() {
             >
               {states.map(s => <option key={s} value={s}>{s}</option>)}
             </select>
-            <button style={styles.btn} onClick={createSession}>+</button>
+            <button style={styles.btn} onClick={createSession}>Создать диалог</button>
           </div>
         </div>
 
-        <div style={{ ...styles.panel, ...styles.sidebarList }}>
+        <div className="session-items" style={{ ...styles.panel, ...styles.sidebarList }}>
           {sessions.length === 0 && (
             <div style={{ fontSize: '12px', color: 'var(--text-secondary)', padding: '8px' }}>
               Пока нет тестовых диалогов.
@@ -555,7 +554,7 @@ export default function TestChat() {
           loadSessions={loadSessions} pendingTurns={pendingTurns.current} />
       ) : (
         <section style={styles.chat}>
-          <div style={styles.empty}>Создай тестовый диалог слева.</div>
+          <div style={styles.empty}>Создайте тестовый диалог, чтобы начать переписку.</div>
         </section>
       )}
     </div>

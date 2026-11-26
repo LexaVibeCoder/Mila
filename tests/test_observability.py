@@ -165,3 +165,25 @@ async def test_night_retries_only_report_terminal_failure(sleep_env, monkeypatch
     ok, _ = await processes._retry_generation(llm, [], "alpha", [], executor, 2, session, "diary_analysis")
     assert ok == recovers
     assert report.await_count == (0 if recovers else 1)
+
+
+async def test_dashboard_recent_turns_link_to_newest_readable_logs(tmp_path, monkeypatch):
+    monkeypatch.setattr(config.settings, "LOG_DIR", str(tmp_path))
+    monkeypatch.setattr(pipeline, "LOG_DIR", str(tmp_path))
+    for i in range(7):
+        path = tmp_path / f"pipeline_{i}.json"
+        data = {"success": i != 5, "user_message": "alpha message"}
+        if i == 5:
+            data.update(trigger={"kind": "notification"}, timing={"total_ms": 0})
+        path.write_text(json.dumps(data) if i < 6 else "{", encoding="utf-8")
+        os.utime(path, (i + 1, i + 1))
+
+    overview = await dashboard.get_dashboard()
+    assert [turn.filename for turn in overview.recent_turns] == [
+        f"pipeline_{i}.json" for i in (5, 4, 3, 2, 1)
+    ]
+    first = overview.recent_turns[0]
+    assert first.kind == "notification" and not first.success and first.duration_seconds == 0
+    assert overview.recent_turns[1].duration_seconds is None
+    assert "alpha message" not in overview.model_dump_json()
+    assert (await pipeline.get_pipeline_log(first.filename)).filename == first.filename

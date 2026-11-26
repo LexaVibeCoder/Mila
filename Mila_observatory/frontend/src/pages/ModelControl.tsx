@@ -10,12 +10,10 @@ const styles: Record<string, React.CSSProperties> = {
   label: { display: 'block', fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '4px' },
   input: { width: '100%', padding: '8px 12px', background: 'var(--bg-secondary)', border: '1px solid var(--border)', borderRadius: '6px', color: 'var(--text-primary)', fontSize: '14px' },
   textarea: { width: '100%', padding: '8px 12px', background: 'var(--bg-secondary)', border: '1px solid var(--border)', borderRadius: '6px', color: 'var(--text-primary)', fontSize: '14px', minHeight: '80px', fontFamily: 'monospace' },
-  btn: { padding: '8px 16px', background: 'var(--accent)', color: '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '13px', fontWeight: 600 },
+  btn: { padding: '8px 16px', background: 'var(--accent-fill)', color: '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '13px', fontWeight: 600 },
   btnSecondary: { padding: '8px 16px', background: 'var(--bg-hover)', color: 'var(--text-primary)', border: '1px solid var(--border)', borderRadius: '6px', cursor: 'pointer', fontSize: '13px' },
   resultBox: { background: 'var(--bg-secondary)', borderRadius: '8px', padding: '12px', marginTop: '12px', fontSize: '13px', fontFamily: 'monospace', whiteSpace: 'pre-wrap', maxHeight: '300px', overflow: 'auto' },
   row: { display: 'flex', gap: '12px', alignItems: 'center', marginBottom: '12px' },
-  toggleRow: { display: 'flex', gap: '12px', alignItems: 'center', marginBottom: '12px', marginTop: '4px' },
-  toggle: { position: 'relative', width: '44px', height: '24px', borderRadius: '12px', border: '1px solid var(--border)', cursor: 'pointer', transition: 'background 0.15s', flexShrink: 0 },
   toggleHint: { fontSize: '12px', color: 'var(--text-secondary)' },
 };
 
@@ -38,7 +36,7 @@ export default function ModelControl() {
         api_base: String(m.api_base || ''),
         temperature: String(m.temperature ?? ''),
         max_tokens: String(m.max_tokens ?? ''),
-        tool_choice: String(m.tool_choice || 'required'),
+        tool_choice: String(m.tool_choice || 'auto'),
         reasoning_effort: String(m.reasoning_effort ?? 'none'),
         extra_body: JSON.stringify(m.extra_body ?? {}, null, 2),
       });
@@ -51,7 +49,7 @@ export default function ModelControl() {
         reasoning_effort: String(n.reasoning_effort ?? 'none'),
         extra_body: JSON.stringify(n.extra_body ?? {}, null, 2),
       });
-    });
+    }).catch(e => setMsg(`Ошибка: ${String(e)}`));
   }, []);
 
   const parseExtraBody = (raw: string): Record<string, unknown> | null => {
@@ -59,12 +57,12 @@ export default function ModelControl() {
     try {
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        setMsg('Extra Body must be a JSON object');
+        setMsg('Ошибка: extra_body должен быть объектом JSON');
         return null;
       }
       return parsed as Record<string, unknown>;
     } catch (e: unknown) {
-      setMsg(`Invalid Extra Body JSON: ${e instanceof Error ? e.message : e}`);
+      setMsg(`Ошибка в JSON extra_body: ${e instanceof Error ? e.message : e}`);
       return null;
     }
   };
@@ -82,8 +80,8 @@ export default function ModelControl() {
       if (mainForm.reasoning_effort) params.reasoning_effort = mainForm.reasoning_effort;
       params.extra_body = extraBody;
       await updateMainModel(params);
-      setMsg('Main LLM updated');
-    } catch (e: unknown) { setMsg(`Error: ${e instanceof Error ? e.message : e}`); }
+      setMsg('Дневная модель обновлена');
+    } catch (e: unknown) { setMsg(`Ошибка: ${e instanceof Error ? e.message : e}`); }
   };
 
   const saveNight = async () => {
@@ -99,8 +97,8 @@ export default function ModelControl() {
       if (nightForm.reasoning_effort) params.reasoning_effort = nightForm.reasoning_effort;
       params.extra_body = extraBody;
       await updateNightModel(params);
-      setMsg('Night LLM updated');
-    } catch (e: unknown) { setMsg(`Error: ${e instanceof Error ? e.message : e}`); }
+      setMsg('Ночная модель обновлена');
+    } catch (e: unknown) { setMsg(`Ошибка: ${e instanceof Error ? e.message : e}`); }
   };
 
   const runTest = async () => {
@@ -109,51 +107,24 @@ export default function ModelControl() {
     try {
       const r = await testModel(testPrompt, 'main');
       setTestResult(r);
-    } catch (e: unknown) { setMsg(`Test error: ${e instanceof Error ? e.message : e}`); }
+    } catch (e: unknown) { setMsg(`Ошибка: ${e instanceof Error ? e.message : e}`); }
     setTestLoading(false);
   };
 
-  const renderToolChoiceToggle = (
-    value: string,
-    onChange: (v: string) => void,
-  ) => {
-    const isRequired = (value || 'required') === 'required';
-    return (
-      <div style={styles.toggleRow}>
-        <div
-          style={{
-            ...styles.toggle,
-            background: isRequired ? 'var(--accent)' : 'var(--bg-secondary)',
-          }}
-          onClick={() => onChange(isRequired ? 'auto' : 'required')}
-          title={isRequired ? 'tool_choice=required — модель обязана вызвать think()' : 'tool_choice=auto — модель сама решает вызывать ли think()'}
-        >
-          <div style={{
-            position: 'absolute',
-            top: '2px',
-            left: isRequired ? '22px' : '2px',
-            width: '18px',
-            height: '18px',
-            borderRadius: '50%',
-            background: '#fff',
-            transition: 'left 0.15s',
-          }} />
-        </div>
-        <div>
-          <div style={{ fontSize: '13px', color: 'var(--text-primary)', fontWeight: 600 }}>
-            Принудительный вызов think() (tool_choice={isRequired ? 'required' : 'auto'})
-          </div>
-          <div style={styles.toggleHint}>
-            {isRequired
-              ? 'Вкл: модель обязана вызвать think(). Некоторые модели падают с ошибкой — тогда выключите.'
-              : 'Выкл (auto): модель сама решает. Если перестала вызывать think() — включите обратно.'}
-          </div>
-        </div>
-      </div>
-    );
-  };
+  const renderToolChoice = (value: string, night: boolean, onChange: (choice: string) => void) => (
+    <label style={styles.label}>Вызов инструментов
+      <select style={styles.input} value={value} onChange={event => onChange(event.target.value)}>
+        <option value="auto">auto · модель решает</option>
+        <option value="none">none · отключён</option>
+        {(night || value === 'required') && <option value="required">
+          {night ? 'required · обязательный вызов' : 'required · дневной пайплайн использует auto'}
+        </option>}
+      </select>
+    </label>
+  );
 
   const renderReasoning = (
+    id: string,
     effort: string,
     extraBody: string,
     onEffortChange: (v: string) => void,
@@ -161,8 +132,8 @@ export default function ModelControl() {
   ) => (
     <>
       <div style={styles.field}>
-        <label style={styles.label}>Think effort (reasoning_effort)</label>
-        <select
+        <label htmlFor={id + "-effort"} style={styles.label}>Глубина рассуждений (reasoning_effort)</label>
+        <select id={id + "-effort"}
           style={styles.input}
           value={effort || 'none'}
           onChange={e => onEffortChange(e.target.value)}
@@ -182,8 +153,8 @@ export default function ModelControl() {
         </div>
       </div>
       <div style={styles.field}>
-        <label style={styles.label}>Extra Body (JSON, опционально)</label>
-        <textarea
+        <label htmlFor={id + "-extra"} style={styles.label}>Extra Body (JSON, опционально)</label>
+        <textarea id={id + "-extra"}
           style={styles.textarea}
           value={extraBody}
           onChange={e => onExtraBodyChange(e.target.value)}
@@ -199,82 +170,84 @@ export default function ModelControl() {
 
   return (
     <div style={styles.page}>
-      <h1 style={styles.title}>Model Control</h1>
-      {msg && <div style={{ color: 'var(--success)', marginBottom: '12px', fontSize: '13px' }}>{msg}</div>}
+      <h1 style={styles.title}>Модели</h1>
+      {msg && <div role="status" style={{ color: msg.startsWith('Ошибка') ? 'var(--error)' : 'var(--success)', marginBottom: '12px', fontSize: '13px' }}>{msg}</div>}
 
       <div style={styles.section}>
-        <h2 style={styles.sectionTitle}>Main LLM (Daytime)</h2>
+        <h2 style={styles.sectionTitle}>Дневная модель</h2>
         <div style={styles.field}>
-          <label style={styles.label}>Model</label>
-          <input style={styles.input} value={mainForm.model || ''} onChange={e => setMainForm({...mainForm, model: e.target.value})} />
+          <label htmlFor="main-model" style={styles.label}>Модель</label>
+          <input id="main-model" style={styles.input} value={mainForm.model || ''} onChange={e => setMainForm({...mainForm, model: e.target.value})} />
         </div>
         <div style={styles.field}>
-          <label style={styles.label}>API Base</label>
-          <input style={styles.input} value={mainForm.api_base || ''} onChange={e => setMainForm({...mainForm, api_base: e.target.value})} />
+          <label htmlFor="main-api_base" style={styles.label}>Адрес API</label>
+          <input id="main-api_base" style={styles.input} value={mainForm.api_base || ''} onChange={e => setMainForm({...mainForm, api_base: e.target.value})} />
         </div>
         <div style={{ ...styles.row, gap: '12px' }}>
           <div style={{ flex: 1 }}>
-            <label style={styles.label}>Temperature</label>
-            <input style={styles.input} type="number" step="0.1" min="0" max="2" value={mainForm.temperature || ''} onChange={e => setMainForm({...mainForm, temperature: e.target.value})} />
+            <label htmlFor="main-temperature" style={styles.label}>Температура</label>
+            <input id="main-temperature" style={styles.input} type="number" step="0.1" min="0" max="2" value={mainForm.temperature || ''} onChange={e => setMainForm({...mainForm, temperature: e.target.value})} />
           </div>
           <div style={{ flex: 1 }}>
-            <label style={styles.label}>Max Tokens</label>
-            <input style={styles.input} type="number" step="100" min="100" max="32000" value={mainForm.max_tokens || ''} onChange={e => setMainForm({...mainForm, max_tokens: e.target.value})} />
+            <label htmlFor="main-max_tokens" style={styles.label}>Лимит токенов</label>
+            <input id="main-max_tokens" style={styles.input} type="number" step="100" min="100" max="32000" value={mainForm.max_tokens || ''} onChange={e => setMainForm({...mainForm, max_tokens: e.target.value})} />
           </div>
         </div>
-        {renderToolChoiceToggle(mainForm.tool_choice || 'required', v => setMainForm({...mainForm, tool_choice: v}))}
+        {renderToolChoice(mainForm.tool_choice || 'auto', false, v => setMainForm({...mainForm, tool_choice: v}))}
         {renderReasoning(
+          'main',
           mainForm.reasoning_effort || 'none',
           mainForm.extra_body || '{}',
           v => setMainForm({...mainForm, reasoning_effort: v}),
           v => setMainForm({...mainForm, extra_body: v}),
         )}
-        <button style={styles.btn} onClick={saveMain}>Apply Changes</button>
+        <button style={styles.btn} disabled={!config} onClick={saveMain}>Сохранить изменения</button>
       </div>
 
       <div style={styles.section}>
-        <h2 style={styles.sectionTitle}>Night LLM (Memory Worker)</h2>
+        <h2 style={styles.sectionTitle}>Ночная модель</h2>
         <div style={styles.field}>
-          <label style={styles.label}>Model</label>
-          <input style={styles.input} value={nightForm.model || ''} onChange={e => setNightForm({...nightForm, model: e.target.value})} />
+          <label htmlFor="night-model" style={styles.label}>Модель</label>
+          <input id="night-model" style={styles.input} value={nightForm.model || ''} onChange={e => setNightForm({...nightForm, model: e.target.value})} />
         </div>
         <div style={styles.field}>
-          <label style={styles.label}>API Base</label>
-          <input style={styles.input} value={nightForm.api_base || ''} onChange={e => setNightForm({...nightForm, api_base: e.target.value})} />
+          <label htmlFor="night-api_base" style={styles.label}>Адрес API</label>
+          <input id="night-api_base" style={styles.input} value={nightForm.api_base || ''} onChange={e => setNightForm({...nightForm, api_base: e.target.value})} />
         </div>
         <div style={{ ...styles.row, gap: '12px' }}>
           <div style={{ flex: 1 }}>
-            <label style={styles.label}>Temperature</label>
-            <input style={styles.input} type="number" step="0.1" min="0" max="2" value={nightForm.temperature || ''} onChange={e => setNightForm({...nightForm, temperature: e.target.value})} />
+            <label htmlFor="night-temperature" style={styles.label}>Температура</label>
+            <input id="night-temperature" style={styles.input} type="number" step="0.1" min="0" max="2" value={nightForm.temperature || ''} onChange={e => setNightForm({...nightForm, temperature: e.target.value})} />
           </div>
           <div style={{ flex: 1 }}>
-            <label style={styles.label}>Max Tokens</label>
-            <input style={styles.input} type="number" step="100" min="100" max="32000" value={nightForm.max_tokens || ''} onChange={e => setNightForm({...nightForm, max_tokens: e.target.value})} />
+            <label htmlFor="night-max_tokens" style={styles.label}>Лимит токенов</label>
+            <input id="night-max_tokens" style={styles.input} type="number" step="100" min="100" max="32000" value={nightForm.max_tokens || ''} onChange={e => setNightForm({...nightForm, max_tokens: e.target.value})} />
           </div>
         </div>
-        {renderToolChoiceToggle(nightForm.tool_choice || 'required', v => setNightForm({...nightForm, tool_choice: v}))}
+        {renderToolChoice(nightForm.tool_choice || 'required', true, v => setNightForm({...nightForm, tool_choice: v}))}
         {renderReasoning(
+          'night',
           nightForm.reasoning_effort || 'none',
           nightForm.extra_body || '{}',
           v => setNightForm({...nightForm, reasoning_effort: v}),
           v => setNightForm({...nightForm, extra_body: v}),
         )}
-        <button style={styles.btn} onClick={saveNight}>Apply Changes</button>
+        <button style={styles.btn} disabled={!config} onClick={saveNight}>Сохранить изменения</button>
       </div>
 
       <div style={styles.section}>
-        <h2 style={styles.sectionTitle}>Model Playground</h2>
+        <h2 style={styles.sectionTitle}>Проверка дневной модели</h2>
         <div style={styles.field}>
-          <label style={styles.label}>Test Prompt</label>
-          <textarea style={styles.textarea} value={testPrompt} onChange={e => setTestPrompt(e.target.value)} />
+          <label htmlFor="test-prompt" style={styles.label}>Тестовый запрос</label>
+          <textarea id="test-prompt" style={styles.textarea} value={testPrompt} onChange={e => setTestPrompt(e.target.value)} />
         </div>
-        <button style={styles.btn} onClick={runTest} disabled={testLoading}>
-          {testLoading ? 'Sending...' : 'Send Test Query'}
+        <button style={styles.btn} onClick={runTest} disabled={testLoading || !testPrompt.trim()}>
+          {testLoading ? 'Отправка…' : 'Отправить запрос'}
         </button>
         {testResult && (
           <div style={styles.resultBox}>
             <div style={{ color: 'var(--text-secondary)', marginBottom: '8px' }}>
-              Model: {testResult.model} | Time: {testResult.timing} | Success: {String(testResult.success)}
+              {testResult.model} · {testResult.timing} · {testResult.success ? 'Успешно' : 'Ошибка'}
             </div>
             {testResult.success ? testResult.response : <span style={{ color: 'var(--error)' }}>{testResult.error}</span>}
           </div>

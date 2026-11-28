@@ -4,21 +4,23 @@ Sleep API — control Mila's sleep/reflection cycle.
 
 import sys
 import os
-from typing import Literal, Optional
+from datetime import datetime, timezone
+from typing import Annotated, Literal, Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, NaiveDatetime
 
 from Mila_observatory.models import LocalTimestamp
 from Mila_observatory.runtime import runtime_config
 from Mila_observatory.api.dashboard import add_event
+from core.local_time import local_zone
 from core.sleep.manager import (
     start_sleep, wake_up, get_sleep_status, is_sleeping, get_pending_messages_count
 )
 from core.diary.manager import get_diary_entry_count
-from core.sleep.state import get_active_dialogs_detail
+from core.sleep.state import get_active_dialogs_detail, reschedule_wake
 
 router = APIRouter(tags=["sleep"])
 
@@ -26,7 +28,7 @@ router = APIRouter(tags=["sleep"])
 # ─── Request Models ────────────────────────────────────────────
 
 class SleepStartRequest(BaseModel):
-    duration_minutes: Optional[int] = Field(None, description="Duration in minutes. None = sleep until manually woken")
+    duration_minutes: Optional[int] = Field(None, ge=0, description="Duration in minutes. None = sleep until manually woken")
     triggered_by: str = Field("manual", description="manual or automatic")
 
 
@@ -40,6 +42,11 @@ class SleepResponse(BaseModel):
 class SleepWakeRequest(BaseModel):
     session_id: str
     mode: Literal["keep", "rollback"]
+
+
+class SleepDeadlineRequest(BaseModel):
+    session_id: str
+    scheduled_end_at: NaiveDatetime | None = Field(description="Wake time in Mila's timezone, or null")
 
 
 class SleepStatusResponse(BaseModel):
@@ -69,9 +76,11 @@ class SleepEstimateResponse(BaseModel):
     breakdown: dict = Field(default_factory=dict)
 
 
-class SleepConfigResponse(BaseModel):
-    start_hour: Optional[int] = None
-    end_hour: Optional[int] = None
+class SleepConfig(BaseModel):
+    start_hour: Annotated[int, Field(ge=0, le=23, strict=True)] | None = None
+    start_minute: int = Field(0, ge=0, le=59, strict=True)
+    end_hour: Annotated[int, Field(ge=0, le=23, strict=True)] | None = None
+    end_minute: int = Field(0, ge=0, le=59, strict=True)
     forced_awake: bool = False
     save_processed: bool = False
 
@@ -117,6 +126,24 @@ async def api_wake_up(request: SleepWakeRequest | None = None):
 @router.get("/api/sleep/status", response_model=SleepStatusResponse)
 async def api_sleep_status():
     """Get current sleep status."""
+    return SleepStatusResponse(**get_sleep_status())
+
+
+@router.put("/api/sleep/deadline", response_model=SleepStatusResponse)
+async def api_reschedule_wake(request: SleepDeadlineRequest):
+    """Set the current session's planned wake time or wait for manual wake."""
+    deadline = None
+    if request.scheduled_end_at is not None:
+        zone = local_zone()
+        wall_time = request.scheduled_end_at
+        local_time = wall_time.replace(tzinfo=zone)
+        deadline = local_time.astimezone(timezone.utc)
+        if deadline.astimezone(zone).replace(tzinfo=None) != wall_time:
+            raise HTTPException(422, "Это время пропущено при переводе часов")
+        if deadline <= datetime.now(timezone.utc):
+            raise HTTPException(422, "Плановое пробуждение должно быть в будущем")
+    if not reschedule_wake(request.session_id, deadline):
+        raise HTTPException(409, "Сеанс или фаза сна изменились")
     return SleepStatusResponse(**get_sleep_status())
 
 
@@ -171,15 +198,11 @@ async def api_sleep_estimate():
     )
 
 
-@router.get("/api/sleep/config", response_model=SleepConfigResponse)
+@router.get("/api/sleep/config", response_model=SleepConfig)
 async def api_get_sleep_config():
     """Get current sleep configuration from runtime."""
-    return SleepConfigResponse(
-        start_hour=runtime_config.get("sleep.start_hour"),
-        end_hour=runtime_config.get("sleep.end_hour"),
-        forced_awake=runtime_config.get("sleep.forced_awake", False),
-        save_processed=runtime_config.get("diary.save_processed", False),
-    )
+    config = runtime_config.get("sleep", {})
+    return SleepConfig(**{**config, "save_processed": runtime_config.get("diary.save_processed", False)})
 
 
 @router.get("/api/sleep/queue-count")
@@ -189,19 +212,16 @@ async def api_queue_count():
 
 
 @router.post("/api/sleep/config")
-async def api_sleep_config(data: dict):
+async def api_sleep_config(request: SleepConfig):
     """Update sleep configuration."""
-    valid_keys = {"start_hour", "end_hour", "forced_awake", "save_processed"}
-    
-    updates = {}
-    for key, value in data.items():
-        if key in valid_keys:
-            if key == "save_processed":
-                updates["diary.save_processed"] = bool(value)
-            elif key == "forced_awake":
-                updates["sleep.forced_awake"] = bool(value)
-            else:
-                updates[f"sleep.{key}"] = value
+    data = request.model_dump(exclude_unset=True)
+    for boundary in ("start", "end"):
+        if f"{boundary}_hour" in data:
+            data.setdefault(f"{boundary}_minute", 0)
+    updates = {
+        ("diary" if key == "save_processed" else "sleep") + f".{key}": value
+        for key, value in data.items()
+    }
     if updates:
         runtime_config.update(updates)
     

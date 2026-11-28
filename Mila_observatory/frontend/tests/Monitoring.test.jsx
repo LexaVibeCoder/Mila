@@ -4,6 +4,8 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import Dashboard from '../src/pages/Dashboard';
 import PipelineViewer from '../src/pages/PipelineViewer';
+import SleepControl from '../src/pages/SleepControl';
+import StateAgentControl from '../src/pages/StateAgentControl';
 import * as api from '../src/api/client';
 
 vi.mock('../src/api/client');
@@ -77,4 +79,54 @@ it('shows reflection progress and links to sleep even with an older presence sta
   expect(tree()).toContain('Рефлексирует');
   expect(tree()).toContain('Завершено задач: 1 из 2');
   expect(view.root.findAllByType('a').map(a => a.props.href)).toContain('/sleep');
+});
+
+it('saves schedule minutes and reschedules the active sleep session separately', async () => {
+  const active = {
+    state: 'sleeping', current_stage: 'dormant', session_id: 'session-1',
+    scheduled_end_at: '2030-01-02T07:10:00+05:00',
+  };
+  api.getSleepStatus.mockResolvedValue(active);
+  api.getSleepConfig.mockResolvedValue({ start_hour: 22, end_hour: 7, start_minute: 45, end_minute: 10 });
+  api.getSleepEstimate.mockResolvedValue(null);
+  api.updateSleepConfig.mockResolvedValue({ success: true });
+  api.rescheduleWake.mockResolvedValue(active);
+  await act(async () => { view = create(<SleepControl />); });
+
+  expect(view.root.findByProps({ id: 'sleep-start-time' }).props.value).toBe('22:45');
+  act(() => view.root.findByProps({ id: 'sleep-end-time' }).props.onChange({ target: { value: '00:30' } }));
+  await act(async () => { await view.root.findAllByType('form')[1].props.onSubmit({ preventDefault() {} }); });
+  expect(api.updateSleepConfig).toHaveBeenCalledWith(expect.objectContaining({ end_hour: 0, end_minute: 30 }));
+
+  expect(view.root.findByProps({ id: 'wake-time' }).props.value).toBe('2030-01-02T07:10');
+  act(() => view.root.findByProps({ id: 'wake-time' }).props.onChange({ target: { value: '2030-01-02T08:15' } }));
+  await act(async () => { await view.root.findAllByType('form')[0].props.onSubmit({ preventDefault() {} }); });
+  expect(api.rescheduleWake).toHaveBeenCalledWith('session-1', '2030-01-02T08:15');
+});
+
+it('edits individual live needs and restores their automatic values', async () => {
+  const initial = {
+    model: { actions: [], num_features: 6 },
+    needs: { fatigue: 0.4, need_social: 0.2, boredom: 0.6, timestamp: '', current_hour: 10, seconds_since_last_msg: 600 },
+    manual_needs: {},
+  };
+  api.getStateAgentStatus.mockResolvedValue(initial);
+  api.getTriggerState.mockResolvedValue(null);
+  api.updateManualNeeds.mockResolvedValueOnce({ ...initial, needs: { ...initial.needs, fatigue: 0 }, manual_needs: { fatigue: 0 } })
+    .mockResolvedValueOnce(initial);
+  await act(async () => { view = create(<StateAgentControl />); });
+
+  const edit = () => view.root.findAllByType('button').find(button => button.props.children === 'Изменить потребности').props.onClick();
+  act(edit);
+  act(() => view.root.findByProps({ id: 'live-fatigue' }).props.onChange({ target: { value: '0' } }));
+  await act(async () => view.root.findByType('form').props.onSubmit({ preventDefault() {} }));
+  expect(api.updateManualNeeds).toHaveBeenLastCalledWith({ fatigue: 0 });
+  expect(tree()).toContain('Потребности сохранены');
+  expect(tree()).toContain('Вручную');
+
+  act(edit);
+  act(() => view.root.findByProps({ 'aria-label': 'Вернуть авто для поля «Усталость»' }).props.onClick());
+  await act(async () => view.root.findByType('form').props.onSubmit({ preventDefault() {} }));
+  expect(api.updateManualNeeds).toHaveBeenLastCalledWith({ fatigue: null });
+  expect(tree()).not.toContain('Вручную');
 });

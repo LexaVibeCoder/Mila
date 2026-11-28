@@ -145,19 +145,22 @@ def test_only_one_waiter_can_claim_commit(sleep_env):
     assert not state.set_state(state.SleepState.COMMITTING, session_id=session)
 
 
-async def test_auto_sleep_waits_for_next_window_after_wake(sleep_env, monkeypatch):
+@pytest.mark.parametrize("minute", [None, 35])
+async def test_auto_sleep_waits_for_next_window_after_wake(sleep_env, monkeypatch, minute):
     from Mila_observatory.runtime import runtime_config
 
-    now = datetime(2025, 1, 2, 2, tzinfo=timezone.utc)
+    now = datetime(2025, 1, 2, 2, 0, 15, tzinfo=timezone.utc)
     completed = (now - timedelta(minutes=30)).isoformat()
 
-    config = {"sleep.start_hour": 22, "sleep.end_hour": 7}
+    config = {"start_hour": 22, "end_hour": 7}
+    if minute is not None:
+        config.update(start_minute=25, end_minute=minute)
     calls = []
 
     async def start_sleep(**kwargs):
         calls.append(kwargs)
 
-    monkeypatch.setattr(runtime_config, "get", config.get)
+    monkeypatch.setattr(runtime_config, "get", {"sleep": config}.get)
     monkeypatch.setattr(manager, "now_local", lambda: now)
     monkeypatch.setattr(manager, "start_sleep", start_sleep)
     monkeypatch.setattr(manager, "get_current_state", lambda: {
@@ -169,7 +172,86 @@ async def test_auto_sleep_waits_for_next_window_after_wake(sleep_env, monkeypatc
 
     now += timedelta(days=1)
     await manager._check_auto_sleep()
-    assert calls == [{"duration_minutes": 300, "triggered_by": "automatic"}]
+    assert calls == [{
+        "duration_minutes": 300 + (minute or 0), "triggered_by": "automatic",
+        "scheduled_end_at": now.replace(hour=7, minute=minute or 0, second=0),
+    }]
+
+
+async def test_auto_sleep_respects_start_minute(sleep_env, monkeypatch):
+    from Mila_observatory.runtime import runtime_config
+
+    now = datetime(2025, 1, 2, 22, 29, tzinfo=timezone.utc)
+    config = {"sleep": {"start_hour": 22, "start_minute": 30, "end_hour": 7, "end_minute": 15}}
+    calls = []
+
+    async def start_sleep(**kwargs):
+        calls.append(kwargs)
+
+    monkeypatch.setattr(runtime_config, "get", config.get)
+    monkeypatch.setattr(manager, "now_local", lambda: now)
+    monkeypatch.setattr(manager, "start_sleep", start_sleep)
+    await manager._check_auto_sleep()
+    assert not calls
+    now += timedelta(minutes=1)
+    await manager._check_auto_sleep()
+    assert calls[0]["scheduled_end_at"] == datetime(2025, 1, 3, 7, 15, tzinfo=timezone.utc)
+
+
+async def test_rescheduling_wake_invalidates_stale_timer(sleep_env, monkeypatch):
+    from zoneinfo import ZoneInfo
+
+    import httpx
+    from Mila_observatory.api import sleep as api
+    from Mila_observatory.server import create_app
+
+    zone = ZoneInfo("Asia/Yekaterinburg")
+    monkeypatch.setattr(api, "local_zone", lambda: zone)
+    session = sleep_env.begin_sleep()
+    assert state.finish_reflection(session)
+    due = state.get_current_state()
+    future = (datetime.now(zone) + timedelta(hours=1)).replace(second=0, microsecond=0)
+    data = {"scheduled_end_at": future.replace(tzinfo=None).isoformat()}
+
+    transport = httpx.ASGITransport(app=create_app())
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        stale = await client.put("/api/sleep/deadline", json={"session_id": "previous-session", **data})
+        assert stale.status_code == 409
+        updated = await client.put("/api/sleep/deadline", json={"session_id": session, **data})
+        assert updated.status_code == 200
+        assert datetime.fromisoformat(updated.json()["scheduled_end_at"]) == future
+        assert state.get_current_state()["started_at"] == due["started_at"]
+        assert not manager._wake_when_due(due)
+        assert manager.get_sleep_status()["remaining_seconds"] > 0
+
+        indefinite = {"session_id": session, "scheduled_end_at": None}
+        updated = await client.put("/api/sleep/deadline", json=indefinite)
+        assert updated.status_code == 200
+        assert updated.json()["scheduled_end_at"] is None
+        assert (await manager.wake_up(session, "keep"))["success"]
+        assert (await client.put("/api/sleep/deadline", json=indefinite)).status_code == 409
+
+
+async def test_reflection_uses_the_updated_deadline(sleep_env, monkeypatch):
+    session = sleep_env.begin_sleep(duration_minutes=None)
+    started = asyncio.Event()
+
+    async def work(session_id):
+        started.set()
+        await asyncio.Event().wait()
+
+    sleep_env.use_processes(monkeypatch, work)
+    monkeypatch.setattr(manager, "_WAKE_POLL_SECONDS", 0.01)
+    task = asyncio.create_task(manager.execute_sleep(session))
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        elapsed_deadline = datetime.now(timezone.utc) - timedelta(minutes=6)
+        assert state.reschedule_wake(session, elapsed_deadline)
+        assert not await asyncio.wait_for(task, 2)
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    assert state.get_state() == state.SleepState.AWAKE
 
 
 async def test_recover_committed_session_restores_presence(sleep_env):

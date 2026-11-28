@@ -6,10 +6,9 @@ import asyncio
 import json
 import sqlite3
 import math
-import time
 import os
 from contextlib import ExitStack
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from typing import List, Dict, Any
 
 from filelock import FileLock, Timeout
@@ -85,6 +84,15 @@ def _seconds_until_deadline(deadline_iso: str | None) -> float | None:
     return (dt - datetime.now(timezone.utc)).total_seconds()
 
 
+def _wake_when_due(current: dict, grace_seconds: int = 0) -> bool:
+    if current.get("wake_requested"):
+        return True
+    remaining = _seconds_until_deadline(current.get("scheduled_end_at"))
+    return remaining is not None and remaining <= -grace_seconds and request_wake(
+        current["session_id"], current["current_stage"], version=current["version"],
+    )
+
+
 def _presence_to_rest(note: str) -> None:
     """Best-effort presence sync on wake: sleep ended → back to rest.
 
@@ -148,11 +156,9 @@ async def _wait_for_wake(session_id: str) -> bool:
         current = get_current_state()
         if current.get("session_id") != session_id or get_sleep_stage(current) != SleepStage.DORMANT:
             return False
-        remaining = _seconds_until_deadline(current.get("scheduled_end_at"))
-        if current.get("wake_requested") or (remaining is not None and remaining <= 0):
+        if _wake_when_due(current):
             return await _finish_sleep(session_id)
-        delay = _WAKE_POLL_SECONDS if remaining is None else min(_WAKE_POLL_SECONDS, remaining)
-        await asyncio.sleep(delay)
+        await asyncio.sleep(_WAKE_POLL_SECONDS)
 
 
 async def recover_from_crash() -> bool:
@@ -180,8 +186,7 @@ async def _recover_owned_sleep(owner: ExitStack) -> bool:
 
     if state == "sleeping":
         if stage == SleepStage.DORMANT and session_id:
-            remaining = _seconds_until_deadline(current.get("scheduled_end_at"))
-            if current.get("wake_requested") or (remaining is not None and remaining <= 0):
+            if _wake_when_due(current):
                 await _finish_sleep(session_id)
             else:
                 _ensure_presence_sleep(f"resumed {session_id[:8]}")
@@ -570,17 +575,16 @@ async def commit_all(session_id: str) -> bool:
     return True
 
 
-async def execute_sleep(session_id: str, duration_minutes: int = None) -> bool:
+async def execute_sleep(session_id: str) -> bool:
     """Run the reflection workers and own all wake and rollback transitions."""
     reflection = asyncio.create_task(run_all_processes(session_id))
-    timeout = time.monotonic() + duration_minutes * 60 + 300 if duration_minutes else None
     try:
         try:
             while not reflection.done():
                 current = get_current_state()
                 if current.get("session_id") != session_id:
                     return False
-                if current.get("wake_requested") or (timeout is not None and time.monotonic() >= timeout):
+                if _wake_when_due(current, grace_seconds=300):
                     break
                 await asyncio.wait({reflection}, timeout=_WAKE_POLL_SECONDS)
 
@@ -606,15 +610,16 @@ async def execute_sleep(session_id: str, duration_minutes: int = None) -> bool:
 
 
 async def start_sleep(duration_minutes: int = None, triggered_by: str = "manual",
-                      note: str = "") -> Dict[str, Any]:
+                      note: str = "", *, scheduled_end_at: datetime | None = None) -> Dict[str, Any]:
     """Start reflection if neither process already owns the sleep cycle."""
     with ExitStack() as owner:
         if not _claim_sleep_owner(owner):
             return {"success": False, "message": "A sleep session is already active or needs recovery"}
-        return _start_owned_sleep(duration_minutes, triggered_by, note, owner)
+        return _start_owned_sleep(duration_minutes, triggered_by, note, owner, scheduled_end_at)
 
 
-def _start_owned_sleep(duration_minutes, triggered_by, note, owner: ExitStack) -> Dict[str, Any]:
+def _start_owned_sleep(duration_minutes, triggered_by, note, owner: ExitStack,
+                       scheduled_end_at: datetime | None) -> Dict[str, Any]:
     # Snapshot BEFORE presence is switched to sleep: the journal needs to know
     # where Mila was (rest/working/dialog) and for how long.
     prev_presence = _presence_snapshot()
@@ -634,7 +639,7 @@ def _start_owned_sleep(duration_minutes, triggered_by, note, owner: ExitStack) -
     import uuid
     session_id = str(uuid.uuid4())
     if not set_state(SleepState.SLEEPING, session_id=session_id, triggered_by=triggered_by,
-                     duration_minutes=duration_minutes):
+                     duration_minutes=duration_minutes, scheduled_end_at=scheduled_end_at):
         return {"success": False, "message": "A sleep session is already active or needs recovery"}
     # Single source of truth for "Mila sleeps": sleep_state row + presence.
     # Centralized here so manual (/sleep API), auto and tool paths agree.
@@ -667,7 +672,7 @@ def _start_owned_sleep(duration_minutes, triggered_by, note, owner: ExitStack) -
     except ImportError:
         pass
 
-    _start_sleep_task(execute_sleep(session_id, duration_minutes), owner)
+    _start_sleep_task(execute_sleep(session_id), owner)
 
     return {
         "success": True,
@@ -750,29 +755,27 @@ async def _check_auto_sleep():
     try:
         from Mila_observatory.runtime import runtime_config
 
-        start_hour = runtime_config.get("sleep.start_hour")
-        end_hour = runtime_config.get("sleep.end_hour")
-        forced_awake = runtime_config.get("sleep.forced_awake", False)
+        config = runtime_config.get("sleep", {})
     except ImportError:
         return
 
-    if forced_awake:
+    if config.get("forced_awake") or config.get("start_hour") is None or config.get("end_hour") is None:
         return
 
-    if start_hour is None or end_hour is None:
+    start_time = time(config["start_hour"], config.get("start_minute", 0))
+    end_time = time(config["end_hour"], config.get("end_minute", 0))
+    if start_time == end_time:
         return
-
     now = now_local()
     zone = local_zone()
-    start = datetime.combine(now.date(), datetime.min.time(), tzinfo=zone).replace(hour=start_hour)
-    if start_hour > now.hour:
-        start -= timedelta(days=1)
-    end = start.replace(hour=end_hour)
-    if end < start:
-        end += timedelta(days=1)
     # Resolve each wall-clock boundary separately across a DST change.
-    start = start.astimezone(timezone.utc)
-    end = end.astimezone(timezone.utc)
+    start_date = now.date()
+    start = datetime.combine(start_date, start_time, zone).astimezone(timezone.utc)
+    if start > now:
+        start_date -= timedelta(days=1)
+        start = datetime.combine(start_date, start_time, zone).astimezone(timezone.utc)
+    end_date = start_date + timedelta(days=int(end_time < start_time))
+    end = datetime.combine(end_date, end_time, zone).astimezone(timezone.utc)
     if not start <= now < end:
         return
 
@@ -781,7 +784,7 @@ async def _check_auto_sleep():
     if current.get("state") == SleepState.AWAKE and (completed is None or completed < start):
         minutes = math.ceil((end - now.astimezone(timezone.utc)).total_seconds() / 60)
         print(f"[AutoSleep] Time to sleep (hour {now.hour})")
-        await start_sleep(duration_minutes=minutes, triggered_by="automatic")
+        await start_sleep(duration_minutes=minutes, triggered_by="automatic", scheduled_end_at=end)
 
 
 def start_auto_sleep_scheduler():

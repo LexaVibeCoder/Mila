@@ -3,6 +3,7 @@ import {
   getSleepStatus,
   startSleep,
   wakeUp,
+  rescheduleWake,
   updateSleepConfig,
   getSleepEstimate,
   getSleepConfig,
@@ -91,6 +92,10 @@ const DURATION_PRESETS = [
   { label: 'Indefinite', value: 0 },
 ];
 
+function scheduleTime(hour: number | null, minute: number) {
+  return hour == null ? '' : `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+}
+
 // ─── Component ─────────────────────────────────────────────────
 
 export default function SleepControl() {
@@ -101,14 +106,18 @@ export default function SleepControl() {
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [loading, setLoading] = useState(false);
+  const [savingConfig, setSavingConfig] = useState(false);
+  const [configReady, setConfigReady] = useState(false);
+  const [configError, setConfigError] = useState(false);
 
   // Form state
   const [durationMode, setDurationMode] = useState<string>('auto');
   const [customDuration, setCustomDuration] = useState('30');
   const [saveDiary, setSaveDiary] = useState(false);
-  const [startHour, setStartHour] = useState('');
-  const [endHour, setEndHour] = useState('');
+  const [startTime, setStartTime] = useState('');
+  const [endTime, setEndTime] = useState('');
   const [forcedAwake, setForcedAwake] = useState(false);
+  const [wakeDraft, setWakeDraft] = useState<{ sessionId: string; value: string } | null>(null);
 
   // ─── Data Fetching ───────────────────────────────────────
 
@@ -138,11 +147,13 @@ export default function SleepControl() {
     try {
       const c = await getSleepConfig();
       setSaveDiary(c.save_processed);
-      setStartHour(c.start_hour?.toString() ?? '');
-      setEndHour(c.end_hour?.toString() ?? '');
+      setStartTime(scheduleTime(c.start_hour, c.start_minute ?? 0));
+      setEndTime(scheduleTime(c.end_hour, c.end_minute ?? 0));
       setForcedAwake(c.forced_awake);
+      setConfigReady(true);
+      setConfigError(false);
     } catch {
-      // silent
+      setConfigError(true);
     }
   }, []);
 
@@ -193,8 +204,7 @@ export default function SleepControl() {
   };
 
   const handleStartWithCustomDuration = async () => {
-    const dur = customDuration ? parseInt(customDuration) : undefined;
-    await handleStartSleep(dur || undefined);
+    await handleStartSleep(customDuration ? Number(customDuration) : undefined);
   };
 
   const handleWakeUp = async (sessionId: string, mode: 'keep' | 'rollback') => {
@@ -212,20 +222,43 @@ export default function SleepControl() {
     }
   };
 
-  const handleSaveConfig = async () => {
+  const handleRescheduleWake = async (sessionId: string, deadline: string | null) => {
     try {
       setError('');
       setSuccessMsg('');
+      setLoading(true);
+      await rescheduleWake(sessionId, deadline);
+      setWakeDraft(null);
+      showSuccess(deadline ? 'Время пробуждения обновлено' : 'Мила будет спать до ручного пробуждения');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Не удалось изменить время пробуждения');
+    } finally {
+      await fetchStatus();
+      setLoading(false);
+    }
+  };
+
+  const handleSaveConfig = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    try {
+      setError('');
+      setSuccessMsg('');
+      setSavingConfig(true);
+      const [startHour, startMinute] = startTime.split(':').map(Number);
+      const [endHour, endMinute] = endTime.split(':').map(Number);
       await updateSleepConfig({
         save_processed: saveDiary,
-        start_hour: startHour ? parseInt(startHour) : null,
-        end_hour: endHour ? parseInt(endHour) : null,
+        start_hour: startTime ? startHour : null,
+        start_minute: startTime ? startMinute : 0,
+        end_hour: endTime ? endHour : null,
+        end_minute: endTime ? endMinute : 0,
         forced_awake: forcedAwake,
       });
       showSuccess('Настройки сохранены');
-      await fetchConfig();
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : 'Не удалось сохранить настройки');
+    } finally {
+      setSavingConfig(false);
     }
   };
 
@@ -240,9 +273,14 @@ export default function SleepControl() {
   const isDormant = status.current_stage === 'dormant';
   const isCommitting = status.current_stage === 'committing';
   const isRollingBack = status.current_stage === 'rolling_back';
-  const canStartSleep = isAwake && !loading;
+  const minutes = Number(customDuration);
+  const invalidDuration = durationMode === 'custom' && customDuration !== '' &&
+    (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440);
+  const canStartSleep = isAwake && !loading && !invalidDuration;
   const canWakeUp = !loading && !status.wake_requested;
   const sessionId = status.session_id;
+  const savedWakeTime = status.scheduled_end_at?.slice(0, 16) ?? '';
+  const wakeTime = wakeDraft && wakeDraft.sessionId === sessionId ? wakeDraft.value : savedWakeTime;
 
   const elapsedStr = status.elapsed_seconds != null
     ? `${Math.floor(status.elapsed_seconds / 60)} мин ${Math.floor(status.elapsed_seconds % 60)} с`
@@ -274,12 +312,12 @@ export default function SleepControl() {
 
       {/* Messages */}
       {error && (
-        <div style={{ color: 'var(--error)', marginBottom: '16px', fontSize: '13px', padding: '10px 16px', background: 'rgba(214,48,49,0.1)', borderRadius: '8px' }}>
+        <div role="alert" style={{ color: 'var(--error)', marginBottom: '16px', fontSize: '13px', padding: '10px 16px', background: 'rgba(214,48,49,0.1)', borderRadius: '8px' }}>
           {error}
         </div>
       )}
       {successMsg && (
-        <div style={{ color: 'var(--success)', marginBottom: '16px', fontSize: '13px', padding: '10px 16px', background: 'rgba(0,184,148,0.1)', borderRadius: '8px' }}>
+        <div role="status" style={{ color: 'var(--success)', marginBottom: '16px', fontSize: '13px', padding: '10px 16px', background: 'rgba(0,184,148,0.1)', borderRadius: '8px' }}>
           {successMsg}
         </div>
       )}
@@ -448,19 +486,37 @@ export default function SleepControl() {
         )}
 
         {(isReflecting || isDormant) && sessionId && (
-          <div style={styles.row}>
-            <button
-              style={{
-                ...styles.btn,
-                ...(isDormant ? styles.btnPrimary : styles.btnDanger),
-                ...(!canWakeUp ? styles.btnDisabled : {}),
-              }}
-              disabled={!canWakeUp}
-              onClick={() => handleWakeUp(sessionId, isDormant ? 'keep' : 'rollback')}
-            >
-              {isDormant ? 'Разбудить и сохранить результаты' : 'Прервать рефлексию и откатить изменения'}
-            </button>
-          </div>
+          <>
+            <form onSubmit={event => { event.preventDefault(); handleRescheduleWake(sessionId, wakeTime); }}>
+              <label htmlFor="wake-time" style={styles.label}>Плановое пробуждение</label>
+              <div style={{ ...styles.hint, marginBottom: '8px' }}>По местному времени Милы</div>
+              <div style={{ ...styles.row, marginBottom: '16px' }}>
+                <input id="wake-time" type="datetime-local" required value={wakeTime} disabled={!canWakeUp}
+                  style={{ ...styles.input, width: 'auto', maxWidth: '100%', marginBottom: 0 }}
+                  onChange={event => setWakeDraft({ sessionId, value: event.target.value })} />
+                <button style={{ ...styles.btn, ...styles.btnOutline }} disabled={!canWakeUp || !wakeTime || wakeTime === savedWakeTime}>
+                  Сохранить время
+                </button>
+                {status.scheduled_end_at && <button type="button" style={{ ...styles.btn, ...styles.btnOutline }}
+                  disabled={!canWakeUp} onClick={() => handleRescheduleWake(sessionId, null)}>
+                  Спать до ручного пробуждения
+                </button>}
+              </div>
+            </form>
+            <div style={styles.row}>
+              <button
+                style={{
+                  ...styles.btn,
+                  ...(isDormant ? styles.btnPrimary : styles.btnDanger),
+                  ...(!canWakeUp ? styles.btnDisabled : {}),
+                }}
+                disabled={!canWakeUp}
+                onClick={() => handleWakeUp(sessionId, isDormant ? 'keep' : 'rollback')}
+              >
+                {isDormant ? 'Разбудить и сохранить результаты' : 'Прервать рефлексию и откатить изменения'}
+              </button>
+            </div>
+          </>
         )}
       </div>}
 
@@ -496,72 +552,76 @@ export default function SleepControl() {
       )}
 
       {/* ── Configuration ─────────────────────────────────── */}
-      <div style={styles.section}>
+      <form style={styles.section} onSubmit={handleSaveConfig}>
         <h2 style={styles.sectionTitle}>Настройки сна</h2>
 
-        {/* Forced awake toggle */}
-        <label className="check-label">
-          <input type="checkbox" checked={forcedAwake} onChange={event => setForcedAwake(event.target.checked)} />
-          Отключить сон по расписанию и вручную
-        </label>
+        {configError && <div role="alert" style={styles.row}>
+          Не удалось загрузить настройки сна
+          <button type="button" className="btn-subtle" onClick={fetchConfig}>Повторить</button>
+        </div>}
 
-        <div style={styles.divider} />
+        <fieldset disabled={!configReady || savingConfig} style={{ border: 0, padding: 0, minWidth: 0 }}>
 
-        {/* Auto-sleep schedule */}
-        <div style={{ marginBottom: '16px' }}>
-          <div style={{ ...styles.label, fontWeight: 600 }}>Расписание</div>
-          <div style={styles.hint}>Пустые поля отключают сон по расписанию.</div>
-        </div>
+          {/* Forced awake toggle */}
+          <label className="check-label">
+            <input type="checkbox" checked={forcedAwake} onChange={event => setForcedAwake(event.target.checked)} />
+            Отключить сон по расписанию и вручную
+          </label>
 
-        <div style={styles.inputRow}>
-          <div style={{ flex: 1 }}>
-            <div style={styles.label}>Начало (0–23 ч)</div>
-            <input
-              style={styles.input}
-              type="number"
-              min="0"
-              max="23"
-              value={startHour}
-              onChange={e => setStartHour(e.target.value)}
-              placeholder="Например, 22"
-            />
+          <div style={styles.divider} />
+
+          {/* Auto-sleep schedule */}
+          <div style={{ marginBottom: '16px' }}>
+            <div style={{ ...styles.label, fontWeight: 600 }}>Расписание</div>
+            <div style={styles.hint}>По местному времени Милы. Пустое поле или одинаковое время в двух полях отключают расписание.</div>
           </div>
-          <div style={{ flex: 1 }}>
-            <div style={styles.label}>Пробуждение (0–23 ч)</div>
-            <input
-              style={styles.input}
-              type="number"
-              min="0"
-              max="23"
-              value={endHour}
-              onChange={e => setEndHour(e.target.value)}
-              placeholder="Например, 7"
-            />
+
+          <div style={styles.inputRow}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <label htmlFor="sleep-start-time" style={styles.label}>Начало сна</label>
+              <input
+                id="sleep-start-time"
+                style={styles.input}
+                type="time"
+                value={startTime}
+                onChange={e => setStartTime(e.target.value)}
+              />
+            </div>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <label htmlFor="sleep-end-time" style={styles.label}>Пробуждение</label>
+              <input
+                id="sleep-end-time"
+                style={styles.input}
+                type="time"
+                value={endTime}
+                onChange={e => setEndTime(e.target.value)}
+              />
+            </div>
           </div>
-        </div>
 
-        <div style={styles.divider} />
+          <div style={styles.divider} />
 
-        {/* Diary saving */}
-        <div style={{ marginBottom: '16px' }}>
-          <div style={styles.label}>Копия дневника в логах</div>
-          <select
-            style={styles.select}
-            value={saveDiary ? 'true' : 'false'}
-            onChange={e => setSaveDiary(e.target.value === 'true')}
+          {/* Diary saving */}
+          <div style={{ marginBottom: '16px' }}>
+            <label htmlFor="sleep-save-diary" style={styles.label}>Копия дневника в логах</label>
+            <select
+              id="sleep-save-diary"
+              style={styles.select}
+              value={saveDiary ? 'true' : 'false'}
+              onChange={e => setSaveDiary(e.target.value === 'true')}
+            >
+              <option value="false">Очищать дневник после сна</option>
+              <option value="true">Сохранять копию перед очисткой</option>
+            </select>
+          </div>
+
+          <button
+            style={{ ...styles.btn, ...styles.btnPrimary }}
           >
-            <option value="false">Очищать дневник после сна</option>
-            <option value="true">Сохранять копию перед очисткой</option>
-          </select>
-        </div>
-
-        <button
-          style={{ ...styles.btn, ...styles.btnPrimary }}
-          onClick={handleSaveConfig}
-        >
-          Сохранить настройки
-        </button>
-      </div>
+            {savingConfig ? 'Сохранение…' : 'Сохранить настройки'}
+          </button>
+        </fieldset>
+      </form>
     </div>
   );
 }

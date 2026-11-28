@@ -1,11 +1,15 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
   getStateAgentStatus,
   runStateAgent,
   overrideNeeds,
+  updateManualNeeds,
   triggerProactive,
   getTriggerState,
   StateAgentStatus,
+  StateAgentInference,
+  ManualNeedsUpdate,
+  NeedName,
   ProactiveTriggerState,
 } from '../api/client';
 
@@ -83,6 +87,77 @@ const NEED_COLORS: Record<string, string> = {
   boredom: '#ff9ff3',
 };
 
+const NEED_LABELS: Record<NeedName, string> = {
+  fatigue: 'Усталость',
+  need_social: 'Потребность в общении',
+  boredom: 'Скука',
+};
+const NEED_FIELDS = Object.keys(NEED_LABELS) as NeedName[];
+
+function CurrentNeeds({ status, onSaved }: {
+  status: StateAgentStatus;
+  onSaved: (next: StateAgentStatus) => void;
+}) {
+  const [draft, setDraft] = useState<ManualNeedsUpdate | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [saved, setSaved] = useState(false);
+
+  const save = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!draft || saving || Object.keys(draft).length === 0) return;
+    setSaving(true);
+    setError('');
+    try {
+      onSaved(await updateManualNeeds(draft));
+      setDraft(null);
+      setSaved(true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Не удалось сохранить потребности');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return <form style={{ marginTop: '8px' }} onSubmit={save}>
+    {draft && <p style={{ ...styles.label, marginBottom: '12px' }}>
+      Ручное значение действует, пока вы не вернёте автоматический расчёт.
+    </p>}
+    {NEED_FIELDS.map(name => {
+      const savedManually = status.manual_needs?.[name] != null;
+      const manuallySet = draft?.[name] === undefined ? savedManually : draft[name] !== null;
+      const value = draft?.[name] ?? status.needs[name];
+      return <div key={name} style={styles.sliderRow}>
+        <div style={{ ...styles.row, justifyContent: 'space-between', gap: '6px 12px', marginBottom: '4px' }}>
+          {draft ? <label htmlFor={`live-${name}`} style={styles.label}>{NEED_LABELS[name]}</label> :
+            <span style={styles.label}>{NEED_LABELS[name]}</span>}
+          <div style={{ ...styles.row, gap: '8px' }}>
+            <span style={styles.label}>{draft?.[name] === null ? 'Авто после сохранения' : manuallySet ? 'Вручную' : 'Авто'}</span>
+            {draft?.[name] !== null && <strong style={{ fontSize: '13px', color: NEED_COLORS[name] }}>{Math.round(value * 100)}%</strong>}
+            {draft && manuallySet && <button type="button" className="btn-subtle" disabled={saving}
+              aria-label={`Вернуть авто для поля «${NEED_LABELS[name]}»`}
+              onClick={() => setDraft({ ...draft, [name]: null })}>Вернуть авто</button>}
+          </div>
+        </div>
+        {draft ? <input id={`live-${name}`} type="range" min="0" max="1" step="0.01" value={value}
+          disabled={saving} style={{ width: '100%', accentColor: NEED_COLORS[name] }}
+          onChange={event => setDraft({ ...draft, [name]: Number(event.target.value) })} /> :
+          <div style={styles.meterBar}><div style={styles.meterFill(value, NEED_COLORS[name])} /></div>}
+      </div>;
+    })}
+    {error && <p className="notice" role="alert">{error}</p>}
+    {saved && <p role="status" style={styles.label}>Потребности сохранены</p>}
+    {draft ? <div style={styles.row}>
+      <button style={{ ...styles.btn, ...styles.btnPrimary }} disabled={saving || Object.keys(draft).length === 0}>
+        {saving ? 'Сохранение…' : 'Сохранить потребности'}
+      </button>
+      <button type="button" className="btn-subtle" disabled={saving} onClick={() => { setDraft(null); setError(''); }}>Отмена</button>
+    </div> : <button type="button" className="btn-subtle" onClick={() => { setDraft({}); setSaved(false); }}>
+      Изменить потребности
+    </button>}
+  </form>;
+}
+
 function formatTime(seconds: number): string {
   if (seconds < 60) return `${Math.round(seconds)}s`;
   if (seconds < 3600) return `${Math.floor(seconds / 60)}m ${Math.round(seconds % 60)}s`;
@@ -97,6 +172,8 @@ export default function StateAgentControl() {
   const [statusError, setStatusError] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
   const [loading, setLoading] = useState(false);
+  const [preview, setPreview] = useState<StateAgentInference | null>(null);
+  const statusRequest = useRef(0);
 
   const [overrideFatigue, setOverrideFatigue] = useState<number | null>(null);
   const [overrideSocial, setOverrideSocial] = useState<number | null>(null);
@@ -111,12 +188,15 @@ export default function StateAgentControl() {
   const [triggerLoading, setTriggerLoading] = useState(false);
 
   const fetchStatus = useCallback(async () => {
+    const request = ++statusRequest.current;
     try {
       const s = await getStateAgentStatus();
-      setStatus(s);
-      setStatusError(false);
+      if (request === statusRequest.current) {
+        setStatus(s);
+        setStatusError(false);
+      }
     } catch {
-      setStatusError(true);
+      if (request === statusRequest.current) setStatusError(true);
     }
   }, []);
 
@@ -133,7 +213,7 @@ export default function StateAgentControl() {
     fetchStatus();
     fetchTrigger();
     const interval = setInterval(() => { fetchStatus(); fetchTrigger(); }, 5000);
-    return () => clearInterval(interval);
+    return () => { clearInterval(interval); statusRequest.current += 1; };
   }, [fetchStatus, fetchTrigger]);
 
   const showSuccess = (msg: string) => {
@@ -179,13 +259,13 @@ export default function StateAgentControl() {
       if (useOverrides) {
         const data = buildOverrideData() || {};
         const result = await overrideNeeds(data);
-        setStatus(result);
+        setPreview(result.inference);
       } else {
         const result = await runStateAgent();
         setStatus(prev => prev ? { ...prev, inference: result } : prev);
+        await fetchStatus();
       }
       showSuccess('Прогноз рассчитан');
-      await fetchStatus();
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : 'Failed to run inference');
     } finally {
@@ -195,7 +275,8 @@ export default function StateAgentControl() {
 
   const isModelLoaded = status?.model?.loaded;
   const needs = status?.needs;
-  const inference = status?.inference;
+  const shownPreview = useOverrides ? preview : null;
+  const inference = shownPreview ?? status?.inference;
 
   return (
     <div style={styles.page}>
@@ -238,7 +319,7 @@ export default function StateAgentControl() {
       </div>
 
       {/* ── Current Needs ──────────────────────────────────── */}
-      {needs && (
+      {status && needs && (
         <div style={styles.section}>
           <h2 style={styles.sectionTitle}>Текущее состояние</h2>
           <div style={styles.grid}>
@@ -264,31 +345,19 @@ export default function StateAgentControl() {
             </div>
           </div>
 
-          {/* Need meters */}
-          <div style={{ marginTop: '8px' }}>
-            {[
-              { key: 'fatigue', label: 'Усталость', value: needs.fatigue, color: NEED_COLORS.fatigue },
-              { key: 'need_social', label: 'Потребность в общении', value: needs.need_social, color: NEED_COLORS.need_social },
-              { key: 'boredom', label: 'Скука', value: needs.boredom, color: NEED_COLORS.boredom },
-            ].map(n => (
-              <div key={n.key} style={{ marginBottom: '12px' }}>
-                <div style={styles.sliderHeader}>
-                  <span style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>{n.label}</span>
-                  <span style={{ fontSize: '13px', fontWeight: 600, color: n.color }}>{(n.value * 100).toFixed(0)}%</span>
-                </div>
-                <div style={styles.meterBar}>
-                  <div style={styles.meterFill(n.value, n.color)}></div>
-                </div>
-              </div>
-            ))}
-          </div>
+          <CurrentNeeds status={status} onSaved={next => {
+            statusRequest.current += 1;
+            setStatus(next);
+            setStatusError(false);
+            setPreview(null);
+          }} />
         </div>
       )}
 
       {/* ── Inference Result ────────────────────────────────── */}
       {inference && (
         <div style={styles.section}>
-          <h2 style={styles.sectionTitle}>Прогноз действия</h2>
+          <h2 style={styles.sectionTitle}>{shownPreview ? 'Прогноз с ручными параметрами' : 'Прогноз действия'}</h2>
 
           {/* Action badge */}
           <div style={{ textAlign: 'center', marginBottom: '20px' }}>
@@ -421,7 +490,7 @@ export default function StateAgentControl() {
 
       {/* ── Controls ────────────────────────────────────────── */}
       <div style={styles.section}>
-        <h2 style={styles.sectionTitle}>Параметры расчёта</h2>
+        <h2 style={styles.sectionTitle}>Параметры прогноза</h2>
 
         {/* Use overrides toggle */}
         <label className="check-label">

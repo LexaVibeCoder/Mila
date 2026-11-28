@@ -2,26 +2,35 @@
 Memory API — CRUD for memories, search, FAISS rebuild/health.
 """
 
+import asyncio
 import sys
 import os
 import uuid
+from contextlib import ExitStack, closing
 from typing import Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from fastapi import APIRouter, HTTPException, Query
 from Mila_observatory.models import (
-    MemoryItem, MemoryListResponse, MemoryCreateRequest, MemoryUpdateRequest
+    MemoryItem, MemoryListResponse, MemoryCreateRequest, MemoryUpdateRequest,
+    MemoryReviewStatus, MemoryUserGroup,
 )
 from Mila_observatory.api.dashboard import add_event
 from core.db import (
     get_conn as get_mila_conn,
     get_memory as db_get_memory,
-    update_memory_faiss_id,
 )
 from core.memory.indexer import get_indexer
+from core.llm.alerts import report_llm_failure
+from core.memory.fact_review import review_stored_facts
+from core.sleep.manager import claim_sleep_owner
+from core.sleep.processes import _create_verifier_llm
+from core.sleep.state import SleepState, get_state
 
 router = APIRouter(tags=["memory"])
+_review_status = MemoryReviewStatus()
+_review_task: asyncio.Task | None = None
 
 
 def _to_item(d: dict) -> MemoryItem:
@@ -30,7 +39,7 @@ def _to_item(d: dict) -> MemoryItem:
         mem_id=d.get("mem_id", ""),
         user_id=str(d.get("user_id", "")),
         content=d.get("content", "") or "",
-        type=d.get("type", "fact"),
+        type=d.get("type") or "fact",
         tag=d.get("tag"),
         importance=d.get("importance", 0.5),
         confidence=d.get("confidence", 0.5),
@@ -49,6 +58,7 @@ async def list_memories(
     page: int = Query(1, ge=1),
     limit: int = Query(50, ge=1, le=200),
     category: Optional[str] = Query(None, description="Filter by type/tag"),
+    user_id: Optional[str] = Query(None, description="Filter by memory owner"),
 ):
     """List memories with optional search and filtering."""
     conn = get_mila_conn()
@@ -63,6 +73,9 @@ async def list_memories(
     if category:
         conditions.append("(type = ? OR tag LIKE ?)")
         params.extend([category, f"%{category}%"])
+    if user_id is not None:
+        conditions.append("user_id = ?")
+        params.append(user_id)
 
     where = "WHERE " + " AND ".join(conditions) if conditions else ""
 
@@ -71,7 +84,7 @@ async def list_memories(
 
     offset = (page - 1) * limit
     cur.execute(
-        f"SELECT * FROM memories {where} ORDER BY time DESC LIMIT ? OFFSET ?",
+        f"SELECT * FROM memories {where} ORDER BY time DESC, mem_id LIMIT ? OFFSET ?",
         params + [limit, offset]
     )
     rows = cur.fetchall()
@@ -81,6 +94,64 @@ async def list_memories(
         items=[_to_item(dict(r)) for r in rows],
         total=total, page=page, limit=limit,
     )
+
+
+@router.get("/api/memory/users", response_model=list[MemoryUserGroup])
+async def list_memory_users():
+    """List owners and counts across the complete memory, before pagination."""
+    with closing(get_mila_conn()) as conn:
+        rows = conn.execute("""
+            SELECT m.user_id,
+                   coalesce(nullif(u.preferred_name, ''), nullif(u.user_name, ''),
+                            CASE WHEN m.user_id='user' THEN 'Общая память' ELSE m.user_id END)
+                       AS display_name,
+                   count(*) AS count
+            FROM memories m LEFT JOIN users u ON u.user_id=m.user_id
+            GROUP BY m.user_id
+            ORDER BY display_name COLLATE NOCASE, m.user_id
+        """).fetchall()
+    return [MemoryUserGroup(**dict(row)) for row in rows]
+
+
+async def _run_memory_review(verifier):
+    global _review_status
+    try:
+        result = await review_stored_facts(verifier)
+    except Exception as exc:
+        _review_status = MemoryReviewStatus(
+            status="failed", error="Ревизия прервана. Проверьте журнал Observatory и настройки ночной модели.",
+        )
+        await report_llm_failure("Ревизия фактов из Observatory", exc)
+    else:
+        _review_status = MemoryReviewStatus(status="completed", **result)
+        add_event("memory_review", f"Facts reviewed: {result['reviewed']}, "
+                  f"removed: {result['removed']}, shortened: {result['shortened']}")
+
+
+@router.get("/api/memory/review", response_model=MemoryReviewStatus)
+async def get_memory_review():
+    """Return the current or last manual review in this Observatory process."""
+    return _review_status
+
+
+@router.post("/api/memory/review", response_model=MemoryReviewStatus, status_code=202)
+async def start_memory_review():
+    """Start one background review of stored facts with the night verifier."""
+    global _review_status, _review_task
+    if _review_task is not None and not _review_task.done():
+        raise HTTPException(status_code=409, detail="Ревизия памяти уже идёт.")
+    with ExitStack() as owner:
+        if not claim_sleep_owner(owner) or get_state() != SleepState.AWAKE:
+            raise HTTPException(status_code=409, detail="Ревизия недоступна, пока идёт сон или другая ревизия.")
+        try:
+            verifier = _create_verifier_llm()
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail="Проверьте подключение ночной модели.") from exc
+        _review_status = MemoryReviewStatus(status="running")
+        _review_task = asyncio.create_task(_run_memory_review(verifier))
+        lock = owner.pop_all()
+        _review_task.add_done_callback(lambda _: lock.close())
+    return _review_status
 
 
 @router.get("/api/memory/health")
@@ -105,54 +176,14 @@ async def get_memory(mem_id: str):
 @router.put("/api/memory/{mem_id}", response_model=MemoryItem)
 async def update_memory(mem_id: str, req: MemoryUpdateRequest):
     """Update a memory; content changes are re-embedded and re-indexed."""
-    old = db_get_memory(mem_id)
-    if not old:
-        raise HTTPException(status_code=404, detail="Memory not found")
-
     update_dict = req.model_dump(exclude_none=True)
     if not update_dict:
+        if not db_get_memory(mem_id):
+            raise HTTPException(status_code=404, detail="Memory not found")
         raise HTTPException(status_code=400, detail="No fields to update")
 
-    set_parts = []
-    params = []
-    for key, value in update_dict.items():
-        if key == "tag":
-            set_parts.append("tag = ?")
-        elif key == "content":
-            set_parts.append("content = ?")
-        elif key == "type":
-            set_parts.append("type = ?")
-        elif key == "importance":
-            set_parts.append("importance = ?")
-        else:
-            continue
-        params.append(value)
-
-    if not set_parts:
-        raise HTTPException(status_code=400, detail="No valid fields to update")
-
-    content_changed = (
-        "content" in update_dict
-        and (update_dict.get("content") or "") != (old.get("content") or "")
-    )
-
-    params.append(mem_id)
-    conn = get_mila_conn()
-    try:
-        conn.execute(f"UPDATE memories SET {', '.join(set_parts)} WHERE mem_id = ?", params)
-        conn.commit()
-    finally:
-        conn.close()
-
-    if content_changed:
-        indexer = get_indexer()
-        # Drop the stale vector first; NULL means "please reindex" if the
-        # embedding backend is down right now.
-        await indexer.remove_memory(mem_id, old.get("faiss_id"))
-        update_memory_faiss_id(mem_id, None)
-        indexed = await indexer.index_memory(mem_id, force=True)
-        if not indexed:
-            print(f"[Memory API] memory {mem_id[:8]}... updated but not indexed — queued")
+    if not await get_indexer().update_memory(mem_id, update_dict):
+        raise HTTPException(status_code=404, detail="Memory not found")
 
     add_event("memory_update", f"Memory {mem_id[:8]}... updated")
     return await get_memory(mem_id)

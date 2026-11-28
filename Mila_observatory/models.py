@@ -2,7 +2,7 @@
 Pydantic models for Mila Observatory API.
 """
 
-from typing import Annotated, Any, Dict, List, Optional
+from typing import Annotated, Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field, PlainSerializer
 
 from core.local_time import local_iso
@@ -150,6 +150,22 @@ class MemoryListResponse(BaseModel):
     total: int
     page: int
     limit: int
+
+
+class MemoryUserGroup(BaseModel):
+    user_id: str
+    display_name: str
+    count: int
+
+
+class MemoryReviewStatus(BaseModel):
+    status: Literal["idle", "running", "completed", "failed"] = "idle"
+    reviewed: int = 0
+    removed: int = 0
+    shortened: int = 0
+    skipped: int = 0
+    pending_index: int = 0
+    error: Optional[str] = None
 
 
 class MemoryCreateRequest(BaseModel):

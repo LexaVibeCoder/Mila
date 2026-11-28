@@ -127,19 +127,39 @@ export interface MemoryList {
   limit: number;
 }
 
-export const getMemories = (query?: string, page = 1, limit = 50, category?: string) => {
+export interface MemoryUserGroup {
+  user_id: string;
+  display_name: string;
+  count: number;
+}
+
+export interface MemoryReviewStatus {
+  status: 'idle' | 'running' | 'completed' | 'failed';
+  reviewed: number;
+  removed: number;
+  shortened: number;
+  skipped: number;
+  pending_index: number;
+  error: string | null;
+}
+
+export const getMemories = (query?: string, page = 1, limit = 50, category?: string, userId?: string) => {
   const params = new URLSearchParams({ page: String(page), limit: String(limit) });
   if (query) params.set('query', query);
   if (category) params.set('category', category);
+  if (userId !== undefined) params.set('user_id', userId);
   return request<MemoryList>(`/memory?${params}`);
 };
 
+export const getMemoryUsers = () => request<MemoryUserGroup[]>('/memory/users');
+export const getMemoryReview = () => request<MemoryReviewStatus>('/memory/review');
+export const startMemoryReview = () => request<MemoryReviewStatus>('/memory/review', { method: 'POST' });
 export const getMemory = (id: string) => request<MemoryItem>(`/memory/${id}`);
 export const updateMemory = (id: string, data: Record<string, unknown>) =>
   request<MemoryItem>(`/memory/${id}`, { method: 'PUT', body: JSON.stringify(data) });
 export const deleteMemory = (id: string) =>
   request<{ success: boolean }>(`/memory/${id}`, { method: 'DELETE' });
-export const createMemory = (data: { content: string; type?: string; tag?: string; importance?: number }) =>
+export const createMemory = (data: { content: string; user_id?: string; type?: string; tag?: string; importance?: number }) =>
   request<MemoryItem>('/memory', { method: 'POST', body: JSON.stringify(data) });
 export const rebuildFaiss = () =>
   request<{ success: boolean; message: string; count: number }>('/memory/rebuild-faiss', { method: 'POST' });

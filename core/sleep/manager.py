@@ -38,8 +38,8 @@ _sleep_tasks: set[asyncio.Task] = set()
 _WAKE_POLL_SECONDS = 1.0
 
 
-def _claim_sleep_owner(owner: ExitStack) -> bool:
-    """A running owner also excludes crash recovery in the other process."""
+def claim_sleep_owner(owner: ExitStack) -> bool:
+    """Exclude other sleep owners and manual memory review across processes."""
     from core.db import DB_PATH
 
     os.makedirs(os.path.dirname(os.path.abspath(DB_PATH)), exist_ok=True)
@@ -164,7 +164,7 @@ async def _wait_for_wake(session_id: str) -> bool:
 async def recover_from_crash() -> bool:
     """Resume dormant sleep or recover a previously interrupted transaction."""
     with ExitStack() as owner:
-        if not _claim_sleep_owner(owner):
+        if not claim_sleep_owner(owner):
             return False
         return await _recover_owned_sleep(owner)
 
@@ -613,8 +613,8 @@ async def start_sleep(duration_minutes: int = None, triggered_by: str = "manual"
                       note: str = "", *, scheduled_end_at: datetime | None = None) -> Dict[str, Any]:
     """Start reflection if neither process already owns the sleep cycle."""
     with ExitStack() as owner:
-        if not _claim_sleep_owner(owner):
-            return {"success": False, "message": "A sleep session is already active or needs recovery"}
+        if not claim_sleep_owner(owner):
+            return {"success": False, "message": "A sleep session or manual memory review is already active, or sleep needs recovery"}
         return _start_owned_sleep(duration_minutes, triggered_by, note, owner, scheduled_end_at)
 
 

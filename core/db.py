@@ -773,6 +773,19 @@ def get_memory(mem_id: str) -> dict | None:
         conn.close()
 
 
+def get_fact_rows(conn, user_id: str | None = None) -> list[dict]:
+    """Read facts in a stable order, including legacy rows without a type."""
+    sql = (
+        "SELECT mem_id, user_id, content, importance, time FROM memories "
+        "WHERE (type='fact' OR type IS NULL)"
+    )
+    params = ()
+    if user_id is not None:
+        sql += " AND user_id=?"
+        params = (user_id,)
+    return [dict(row) for row in conn.execute(sql + " ORDER BY user_id, rowid", params)]
+
+
 def get_chunk(chunk_id: str) -> dict | None:
     conn = get_conn()
     try:

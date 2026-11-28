@@ -172,9 +172,12 @@ class RuntimeConfig:
             # Sleep
             "sleep": {
                 "start_hour": None,
+                "start_minute": 0,
                 "end_hour": None,
+                "end_minute": 0,
                 "forced_awake": False,
             },
+            "needs": {"manual": {}},
             # Proactive (state_agent every N min of global silence)
             "proactive": {
                 "enabled": True,

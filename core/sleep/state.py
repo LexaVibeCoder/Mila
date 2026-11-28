@@ -119,7 +119,8 @@ def get_state() -> SleepState:
 
 
 def set_state(state: SleepState, session_id: str = None, triggered_by: str = "manual",
-              duration_minutes: int = None, error_message: str = None) -> bool:
+              duration_minutes: int = None, error_message: str = None, *,
+              scheduled_end_at: datetime | None = None) -> bool:
     _ensure_sleep_tables()
     conn = get_conn()
     try:
@@ -129,7 +130,9 @@ def set_state(state: SleepState, session_id: str = None, triggered_by: str = "ma
             if not session_id:
                 session_id = str(uuid.uuid4())
             scheduled_end = None
-            if duration_minutes:
+            if scheduled_end_at is not None:
+                scheduled_end = scheduled_end_at.astimezone(timezone.utc).isoformat()
+            elif duration_minutes:
                 scheduled_end = (datetime.now(timezone.utc) + timedelta(minutes=duration_minutes)).isoformat()
 
             cur = conn.execute(
@@ -223,14 +226,33 @@ def finish_reflection(session_id: str) -> bool:
         conn.close()
 
 
-def request_wake(session_id: str, stage: str) -> bool:
-    """Hand off wake to the session owner, guarded against a phase change."""
+def request_wake(session_id: str, stage: str, *, version: int | None = None) -> bool:
+    """Guard wake against a phase change and timer wake against rescheduling."""
     conn = get_conn()
     try:
         cur = conn.execute(
             """UPDATE sleep_state SET wake_requested=1
-               WHERE id=1 AND session_id=? AND state='sleeping' AND current_stage=?""",
-            (session_id, stage),
+               WHERE id=1 AND session_id=? AND state='sleeping' AND current_stage=?
+                 AND (? IS NULL OR version=?)""",
+            (session_id, stage, version, version),
+        )
+        conn.commit()
+        return cur.rowcount == 1
+    finally:
+        conn.close()
+
+
+def reschedule_wake(session_id: str, scheduled_end_at: datetime | None) -> bool:
+    """Change the deadline only while this session is still available for wake."""
+    _ensure_sleep_tables()
+    deadline = scheduled_end_at.astimezone(timezone.utc).isoformat() if scheduled_end_at else None
+    conn = get_conn()
+    try:
+        cur = conn.execute(
+            """UPDATE sleep_state SET scheduled_end_at=?, version=version+1
+               WHERE id=1 AND session_id=? AND state='sleeping' AND wake_requested=0
+                 AND current_stage<>'rolling_back'""",
+            (deadline, session_id),
         )
         conn.commit()
         return cur.rowcount == 1

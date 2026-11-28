@@ -127,9 +127,14 @@ export default function Dashboard() {
               <p className="eyebrow">Состояние Милы</p>
               <h2>{state}</h2>
               {detail && <p className="presence-detail">{detail}</p>}
-              <Link className="text-link" to={showSleep ? '/sleep' : '/state-agent'}>
-                {showSleep ? 'Подробности сна' : 'Потребности Милы'} <span aria-hidden="true">→</span>
-              </Link>
+              <div className="presence-actions">
+                <Link className="text-link" to="/state-agent">
+                  Изменить потребности <span aria-hidden="true">→</span>
+                </Link>
+                <Link className="text-link" to="/sleep">
+                  {showSleep ? 'Подробности сна' : 'Управление сном'} <span aria-hidden="true">→</span>
+                </Link>
+              </div>
             </div>
             <div className="signal-map" aria-hidden="true">
               <div className="signal-rings"><img src="/icons/android-chrome-192x192.png" alt="" /></div>

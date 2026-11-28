@@ -43,12 +43,16 @@ class StateAgentStatus(BaseModel):
     model: ModelInfo
     needs: NeedsState
     inference: Optional[InferenceResult] = None
+    manual_needs: dict[str, float] = Field(default_factory=dict)
 
 
-class NeedsOverride(BaseModel):
+class NeedsLevels(BaseModel):
     fatigue: Optional[float] = Field(None, ge=0, le=1)
     need_social: Optional[float] = Field(None, ge=0, le=1)
     boredom: Optional[float] = Field(None, ge=0, le=1)
+
+
+class NeedsOverride(NeedsLevels):
     seconds_since_last_msg: Optional[float] = Field(None, ge=0)
     current_hour: Optional[int] = Field(None, ge=0, le=23)
     in_active_dialog: Optional[bool] = None
@@ -56,15 +60,16 @@ class NeedsOverride(BaseModel):
 
 @router.get("/api/state-agent", response_model=StateAgentStatus)
 async def get_state_agent_status():
+    """Report the needs used by the bot and the current forecast."""
     tracker = get_tracker()
-    model_info = tracker.get_model_info()
-    needs = tracker.get_needs()
+    needs, manual = tracker.get_needs_with_manual()
     inference = tracker.run_inference(needs)
 
     return StateAgentStatus(
-        model=ModelInfo(**model_info),
+        model=ModelInfo(**tracker.get_model_info()),
         needs=NeedsState(**needs),
         inference=InferenceResult(**inference),
+        manual_needs=manual,
     )
 
 
@@ -144,22 +149,10 @@ async def get_trigger_state():
 
 @router.post("/api/state-agent/needs", response_model=StateAgentStatus)
 async def override_needs(override: NeedsOverride):
+    """Preview inference for supplied inputs."""
     tracker = get_tracker()
-    current = tracker.get_needs(force=True)
-
-    if override.fatigue is not None:
-        current["fatigue"] = override.fatigue
-    if override.need_social is not None:
-        current["need_social"] = override.need_social
-    if override.boredom is not None:
-        current["boredom"] = override.boredom
-    if override.seconds_since_last_msg is not None:
-        current["seconds_since_last_msg"] = override.seconds_since_last_msg
-    if override.current_hour is not None:
-        current["current_hour"] = override.current_hour
-    if override.in_active_dialog is not None:
-        current["in_active_dialog"] = override.in_active_dialog
-    current["timestamp"] = now_local().isoformat()
+    needs, manual = tracker.get_needs_with_manual(force=True)
+    current = {**needs, **override.model_dump(exclude_none=True)}
 
     inference = tracker.run_inference(current)
 
@@ -167,4 +160,16 @@ async def override_needs(override: NeedsOverride):
         model=ModelInfo(**tracker.get_model_info()),
         needs=NeedsState(**current),
         inference=InferenceResult(**inference),
+        manual_needs=manual,
     )
+
+
+@router.put("/api/state-agent/needs", response_model=StateAgentStatus)
+async def set_manual_needs(levels: NeedsLevels):
+    """Set selected live needs. A null value restores automatic calculation."""
+    from Mila_observatory.runtime import runtime_config
+
+    updates = levels.model_dump(exclude_unset=True)
+    if updates:
+        runtime_config.update(updates, prefix="needs.manual")
+    return await get_state_agent_status()

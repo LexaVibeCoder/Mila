@@ -6,8 +6,15 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
     ...options,
   });
   if (!res.ok) {
-    const err = await res.text();
-    throw new Error(`API Error ${res.status}: ${err}`);
+    const body = await res.text();
+    let message = `API Error ${res.status}: ${body}`;
+    try {
+      const { detail } = JSON.parse(body);
+      if (typeof detail === 'string') message = detail;
+    } catch {
+      // The server can return a plain-text error.
+    }
+    throw new Error(message);
   }
   return res.json();
 }
@@ -442,8 +449,13 @@ export const wakeUp = (session_id: string, mode: 'keep' | 'rollback') =>
     method: 'POST',
     body: JSON.stringify({ session_id, mode }),
   });
+export const rescheduleWake = (session_id: string, scheduled_end_at: string | null) =>
+  request<SleepStatus>('/sleep/deadline', {
+    method: 'PUT',
+    body: JSON.stringify({ session_id, scheduled_end_at }),
+  });
 export const getQueueCount = () => request<{ count: number }>('/sleep/queue-count');
-export const updateSleepConfig = (data: Record<string, unknown>) =>
+export const updateSleepConfig = (data: SleepConfigData) =>
   request<{ success: boolean; message: string }>('/sleep/config', {
     method: 'POST',
     body: JSON.stringify(data),
@@ -467,7 +479,9 @@ export interface SleepEstimate {
 
 export interface SleepConfigData {
   start_hour: number | null;
+  start_minute: number;
   end_hour: number | null;
+  end_minute: number;
   forced_awake: boolean;
   save_processed: boolean;
 }
@@ -507,7 +521,11 @@ export interface StateAgentStatus {
   model: StateAgentModelInfo;
   needs: StateAgentNeeds;
   inference: StateAgentInference | null;
+  manual_needs: Partial<Record<NeedName, number>>;
 }
+
+export type NeedName = 'fatigue' | 'need_social' | 'boredom';
+export type ManualNeedsUpdate = Partial<Record<NeedName, number | null>>;
 
 export interface NeedsOverride {
   fatigue?: number;
@@ -522,6 +540,8 @@ export const getStateAgentStatus = () => request<StateAgentStatus>('/state-agent
 export const runStateAgent = () => request<StateAgentInference>('/state-agent/run', { method: 'POST' });
 export const overrideNeeds = (data: NeedsOverride) =>
   request<StateAgentStatus>('/state-agent/needs', { method: 'POST', body: JSON.stringify(data) });
+export const updateManualNeeds = (data: ManualNeedsUpdate) =>
+  request<StateAgentStatus>('/state-agent/needs', { method: 'PUT', body: JSON.stringify(data) });
 
 export interface ProactiveTriggerRequest {
   dry_run: boolean;

@@ -51,3 +51,29 @@ async def test_spa_serves_only_public_build_files(tmp_path, monkeypatch):
         assert (await client.get("/dashboard")).text == "app shell"
         assert (await client.get("/")).text == "app shell"
         assert (await client.get("/api/unknown")).status_code == 404
+
+
+async def test_observatory_persists_sleep_schedule_minutes(tmp_path, monkeypatch):
+    import httpx
+    from Mila_observatory import runtime
+    from Mila_observatory.api import sleep
+    from Mila_observatory.server import create_app
+
+    path = tmp_path / "runtime_config.json"
+    path.write_text('{"sleep": {"start_hour": 22, "end_hour": 7}}')
+    monkeypatch.setattr(runtime, "RUNTIME_CONFIG_PATH", str(path))
+    monkeypatch.setattr(runtime.RuntimeConfig, "_instance", None)
+    config = runtime.RuntimeConfig()
+    monkeypatch.setattr(sleep, "runtime_config", config)
+
+    transport = httpx.ASGITransport(app=create_app())
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        original = (await client.get("/api/sleep/config")).json()
+        assert original["start_minute"] == original["end_minute"] == 0
+        update = {"start_hour": 23, "start_minute": 45, "end_hour": 0, "end_minute": 30}
+        assert (await client.post("/api/sleep/config", json=update)).status_code == 200
+        monkeypatch.setattr(runtime.RuntimeConfig, "_instance", None)
+        reloaded = runtime.RuntimeConfig().get("sleep")
+        assert {key: reloaded[key] for key in update} == update
+        assert (await client.post("/api/sleep/config", json={"end_minute": 60})).status_code == 422
+        assert (await client.get("/api/sleep/config")).json()["end_minute"] == 30

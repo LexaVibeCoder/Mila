@@ -223,7 +223,9 @@ OpenRouter с `/v1` не меняется.
   },
   "sleep": {
     "start_hour": null,
+    "start_minute": 0,
     "end_hour": null,
+    "end_minute": 0,
     "forced_awake": false
   },
   "proactive": {
@@ -273,8 +275,11 @@ OpenRouter с `/v1` не меняется.
   **не инжектятся**. Текст персоны собирается из `core/llm/prompts/*/*.md`.
 - **`proactive.command`** — одноразовая команда от Observatory к bot-процессу;
   bot сбрасывает `run_now`, выполняет и пишет `proactive.last_run`.
-- **`sleep.start_hour/end_hour = null`** — автосон выключен; `forced_awake = true`
-  запрещает и ручной сон.
+- **`sleep.start_hour/end_hour`** и **`sleep.start_minute/end_minute`** задают
+  ежедневное расписание в местном времени Милы. Если любой час равен `null`,
+  автосон выключен. `forced_awake = true` запрещает и ручной сон.
+- **`needs.manual`** хранит уровни потребностей, сохранённые через Observatory.
+  Число от 0 до 1 задаёт уровень, `null` включает автоматический расчёт.
 - **`diary.save_processed`** больше не управляет резервным копированием: дневник
   всегда сохраняется в `logs/diary_logs/` перед очисткой.
 

@@ -18,6 +18,7 @@ MODEL_PATH = os.path.join(STATE_AGENT_DIR, "state_agent.pt")
 
 ACTIONS = ["wait", "sleep", "write_to_user", "plan_day"]
 NUM_FEATURES = 6
+NEED_FIELDS = ("fatigue", "need_social", "boredom")
 
 
 class NeedsTracker:
@@ -30,7 +31,7 @@ class NeedsTracker:
 
         #  cache for get_needs
         self._cached_needs = None
-        self._cache_time = 0.0
+        self._cache_key = None
         self._cache_ttl = 2.0
 
         # LLM offsets (apply_action_effect)
@@ -74,17 +75,34 @@ class NeedsTracker:
         }
 
     def get_needs(self, force: bool = False, chat_id: str | None = None) -> dict:
+        """Read the effective needs used by the bot and State Agent."""
+        needs, _ = self.get_needs_with_manual(force=force, chat_id=chat_id)
+        return needs
+
+    def get_needs_with_manual(self, force: bool = False, chat_id: str | None = None) -> tuple[dict, dict[str, float]]:
+        """Return current needs and the manual values used in that calculation."""
+        from Mila_observatory.runtime import runtime_config
+
         # Per-chat cache key: activity in chat A must not mask fatigue/social
         # for chat B. Offsets stay global (Mila has one body), but
         # seconds_since_last_msg / in_active_dialog are per-chat when chat_id given.
         now = time.time()
         cache_key = (chat_id or "", now // self._cache_ttl)
-        if not force and self._cached_needs and getattr(self, "_cache_key", None) == cache_key and (now - self._cache_time) < self._cache_ttl:
-            return self._cached_needs
-        self._cached_needs = self._compute_needs(chat_id=chat_id)
-        self._cache_time = now
-        self._cache_key = cache_key
-        return self._cached_needs
+        automatic = self._cached_needs
+        if force or automatic is None or self._cache_key != cache_key:
+            automatic = self._compute_needs(chat_id=chat_id)
+            self._cached_needs = automatic
+            self._cache_key = cache_key
+
+        # Read shared settings on every call so UI changes bypass the local cache.
+        configured = runtime_config.get("needs.manual", {})
+        manual = {}
+        if isinstance(configured, dict):
+            for name in NEED_FIELDS:
+                value = configured.get(name)
+                if type(value) in (int, float) and 0 <= value <= 1:
+                    manual[name] = float(value)
+        return {**automatic, **manual}, manual
 
     def get_needs_summary(self, force: bool = False) -> str:
         needs = self.get_needs(force=force)
@@ -171,7 +189,7 @@ class NeedsTracker:
             self.load_model()
 
         if needs is None:
-            needs = self._compute_needs()
+            needs = self.get_needs(force=True)
 
         features = [
             needs["seconds_since_last_msg"],

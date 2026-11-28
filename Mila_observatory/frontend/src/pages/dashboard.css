@@ -12,7 +12,7 @@
 .presence-detail { color: #d3ccdb; font-size: 14px; white-space: pre-line; }
 .text-link { display: inline-flex; align-items: center; gap: 7px; color: var(--accent); font-size: 13px; font-weight: 550; text-decoration: none; }
 .text-link:hover, .presence-footer a:hover { text-decoration: underline; }
-.presence-copy .text-link { margin-top: 16px; }
+.presence-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 16px; }
 .signal-map {
   min-height: 196px; display: grid; place-items: center; position: relative;
   background: radial-gradient(ellipse at center, #5c397448, transparent 70%);

@@ -76,9 +76,38 @@ class ModelParams(BaseModel):
     extra_body: Optional[Dict[str, Any]] = None
 
 
+class NativeMediaParams(BaseModel):
+    photo: Optional[bool] = None
+    voice: Optional[bool] = None
+    audio: Optional[bool] = None
+    video: Optional[bool] = None
+    video_note: Optional[bool] = None
+    animation: Optional[bool] = None
+    sticker: Optional[bool] = None
+    document: Optional[bool] = None
+
+
+class MainModelParams(ModelParams):
+    native_media: Optional[NativeMediaParams] = None
+
+
+class DecisionModelParams(BaseModel):
+    model: Optional[str] = None
+    api_base: Optional[str] = None
+
+
+class MediaModelParams(DecisionModelParams):
+    visual_model: Optional[str] = None
+    visual_api_base: Optional[str] = None
+    audio_model: Optional[str] = None
+    audio_api_base: Optional[str] = None
+
+
 class ModelResponse(BaseModel):
     main: Dict[str, Any]
     night: Dict[str, Any] = Field(default_factory=dict)
+    media: Dict[str, Any] = Field(default_factory=dict)
+    decision: Dict[str, Any] = Field(default_factory=dict)
 
 
 class TestQueryRequest(BaseModel):

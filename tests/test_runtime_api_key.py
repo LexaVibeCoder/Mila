@@ -116,3 +116,59 @@ def test_concurrent_runtime_writers_keep_both_edits(monkeypatch, tmp_path):
         assert a.result(timeout=5) and b.result(timeout=5)
     assert first.get("sleep.end_hour") == 7
     assert second.get("sleep.start_hour") == 22
+
+
+def test_media_and_decision_model_runtime_override_env_without_storing_keys(monkeypatch, tmp_path):
+    cfg, path = _fresh_runtime(monkeypatch, tmp_path, {
+        "decision_llm": {"model": "decision-override", "api_key": "discard"},
+        "media_llm": {"model": "media-override", "visual_api_key": "discard"},
+    })
+    monkeypatch.setattr(settings, "MEDIA_AUDIO_MODEL", "audio-default")
+    monkeypatch.setattr(settings, "DECISION_API_BASE", "https://example.invalid")
+    cfg.update({"model": "audio-override", "audio_api_key": "discard"}, prefix="media_llm")
+
+    assert cfg.get_model_section("media_llm")["model"] == "audio-override"
+    assert cfg.get_model_section("media_llm")["audio_model"] == "audio-default"
+    assert cfg.get_model_section("decision_llm") == {
+        "model": "decision-override", "api_base": "https://example.invalid",
+    }
+    assert "discard" not in path.read_text(encoding="utf-8")
+
+
+async def test_analyzer_assignment_can_move_after_release(monkeypatch, tmp_path):
+    import httpx
+    from Mila_observatory.api import model as api
+    from core.media_models import EnvironmentAnalyzer, MEDIA_KINDS, analyzer_api_key
+
+    cfg, path = _fresh_runtime(monkeypatch, tmp_path, {})
+    monkeypatch.setattr(api, "runtime_config", cfg)
+    monkeypatch.setattr(settings, "MEDIA_ANALYZERS", [
+        EnvironmentAnalyzer(id="alpha", model="alpha-model", kinds=list(MEDIA_KINDS),
+                            api_key="test-analyzer-secret"),
+    ])
+    from fastapi import FastAPI
+    app = FastAPI()
+    app.include_router(api.router)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        path_api = "/api/model/media"
+        current = await client.get("/api/model")
+        assert current.json()["media"]["analyzers"][0]["id"] == "alpha"
+        assert "test-analyzer-secret" not in current.text
+        conflict = await client.post(path_api, json={"model": "beta-model", "kinds": ["voice"]})
+        assert conflict.status_code == 409
+        response = await client.put(f"{path_api}/alpha", json={
+            "model": "alpha-model", "kinds": [kind for kind in MEDIA_KINDS if kind != "voice"],
+        })
+        assert response.status_code == 200
+        response = await client.post(path_api, json={
+            "model": "beta-model", "kinds": ["voice"], "temperature": 0,
+            "max_tokens": 700, "reasoning_effort": "low", "extra_body": {"alpha": True},
+        })
+        assert response.status_code == 200
+    cfg.reload()
+    alpha, beta = cfg.get_media_analyzers()
+    assert analyzer_api_key(alpha) == "test-analyzer-secret"
+    assert "test-analyzer-secret" not in path.read_text()
+    assert (beta.kinds, beta.temperature, beta.max_tokens, beta.reasoning_effort, beta.extra_body) == (
+        ["voice"], 0, 700, "low", {"alpha": True},
+    )

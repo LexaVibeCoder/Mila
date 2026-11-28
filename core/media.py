@@ -1,29 +1,20 @@
-"""Media helpers for native vision/audio LLM input (v1: photo + voice).
-
-History-aware: recent photos/audios are re-attached to their messages,
-not only the last one. Audio is normalized to wav/mp3 (Muse Spark
-officially understands only wav/mp3, Telegram sends ogg/opus).
-"""
+"""Encode cached Telegram media for multimodal Chat Completions requests."""
 
 from __future__ import annotations
 
 import base64
 import io
+import mimetypes
 import os
 import shutil
 import subprocess
 import time
 import uuid
 from typing import Optional
+from pathlib import Path
 
 
 MAX_IMAGE_SIDE = 1568
-
-# How many recent media items stay natively visible in history
-# (total including the current event).
-MAX_HISTORY_IMAGES = 3
-MAX_HISTORY_AUDIOS = 2
-
 
 def encode_image_for_llm(path: str) -> Optional[str]:
     """Resize + JPEG-encode a photo, return data_url. None on failure."""
@@ -119,16 +110,11 @@ def encode_audio_for_llm(path: str,
         return None
 
 
-def persist_media_file(src_path: str, chat_id: str, kind: str) -> Optional[str]:
-    """Copy a downloaded TDLib file into MEDIA_DIR for long-lived history.
-
-    TDLib paths may be GC'd; chunks.media_path must survive restarts so
-    recent photos/audios can be re-attached to history on later turns.
-    Returns persistent path or None.
-    """
+def persist_media_file(src_path: str, chat_id: str, kind: str, *, directory=None) -> Optional[str]:
+    """Copy a downloaded TDLib file to the bot's independent media cache."""
     try:
         from config import settings
-        media_dir = getattr(settings, "MEDIA_DIR", "data/media")
+        media_dir = directory or settings.MEDIA_DIR
         os.makedirs(media_dir, exist_ok=True)
         if not src_path or not os.path.isfile(src_path):
             return None
@@ -137,12 +123,6 @@ def persist_media_file(src_path: str, chat_id: str, kind: str) -> Optional[str]:
         name = f"{safe_chat}_{int(time.time())}_{uuid.uuid4().hex[:8]}{ext}"
         dst = os.path.join(media_dir, name)
         shutil.copy2(src_path, dst)
-        # If audio, also keep a converted wav next to it for fast re-encode.
-        if kind == "voice":
-            try:
-                convert_audio_to_wav(dst)
-            except Exception:
-                pass
         return dst
     except Exception as e:
         print(f"[Media] persist failed: {e}")
@@ -182,6 +162,81 @@ def build_multimodal_parts(text: str, image_data_urls: list[str] | None = None,
     return parts
 
 
+def _data_url(data: bytes, mime: str) -> str:
+    return f"data:{mime};base64," + base64.b64encode(data).decode("ascii")
+
+
+def encode_media_part(path: str, kind: str, name: str = "") -> dict | None:
+    """Build a Chat Completions content part from a cached Telegram file."""
+    from config import settings
+
+    try:
+        if os.path.getsize(path) > settings.MAX_MEDIA_MB * 1024 * 1024:
+            return None
+        suffix = Path(path).suffix.lower()
+        if kind == "photo" or (kind == "sticker" and suffix not in (".webm", ".mp4", ".tgs")):
+            url = encode_image_for_llm(path)
+            return {"type": "image_url", "image_url": {"url": url}} if url else None
+        if kind in ("voice", "audio"):
+            audio = encode_audio_for_llm(path)
+            if audio:
+                return {"type": "input_audio", "input_audio": {"data": audio[0], "format": audio[1]}}
+            return None
+        if kind in ("video", "video_note", "animation", "sticker"):
+            mime = mimetypes.guess_type(path)[0]
+            if mime in ("video/mp4", "video/webm", "video/mpeg", "video/quicktime"):
+                data = Path(path).read_bytes()
+            else:
+                mime = "video/mp4"
+                data = _ffmpeg_bytes(path, "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                                     "-c:a", "aac", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags",
+                                     "frag_keyframe+empty_moov", "-fs", str(settings.MAX_MEDIA_MB * 1024**2),
+                                     "-f", "mp4")
+            return {"type": "video_url", "video_url": {"url": _data_url(data, mime)}} if data else None
+        filename = Path(name or path).name
+        mime = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        return {"type": "file", "file": {"filename": filename,
+                                       "file_data": _data_url(Path(path).read_bytes(), mime)}}
+    except (OSError, ValueError):
+        return None
+
+
+def _ffmpeg_bytes(path: str, *args: str) -> bytes:
+    try:
+        return subprocess.run(
+            ["ffmpeg", "-nostdin", "-v", "error", "-i", path, *args, "pipe:1"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, timeout=20,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return b""
+
+
+def video_preview_parts(path: str) -> list[dict]:
+    """Extract a bounded sequence of frames for image-only analysis endpoints."""
+    try:
+        duration = float(subprocess.check_output(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
+            stderr=subprocess.DEVNULL, timeout=5,
+        ))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        duration = 0
+    step = max(duration / 8, 0.5)
+    frames = _ffmpeg_bytes(path, "-vf", f"fps=1/{step}:start_time=0,scale='min(768,iw)':-2",
+                           "-frames:v", "8", "-c:v", "mjpeg", "-f", "image2pipe")
+    return [{"type": "image_url", "image_url": {"url": _data_url(b"\xff\xd8" + frame, "image/jpeg")}}
+            for frame in frames.split(b"\xff\xd8")[1:] if frame.endswith(b"\xff\xd9")]
+
+
+def video_audio_part(path: str) -> dict | None:
+    """Extract the soundtrack for a separate audio analyzer."""
+    data = _ffmpeg_bytes(path, "-map", "0:a:0", "-vn", "-c:a", "libmp3lame", "-b:a", "64k",
+                         "-fs", str(10 * 1024**2), "-f", "mp3")
+    if not data:
+        return None
+    return {"type": "input_audio", "input_audio": {"format": "mp3",
+                                                     "data": base64.b64encode(data).decode("ascii")}}
+
+
 def describe_message_content(content):
     """Keep text and describe attachments with short labels for pipeline logs.
     """
@@ -206,6 +261,10 @@ def describe_message_content(content):
                 parts.append("[фото]")
             elif t == "input_audio":
                 parts.append("[голосовое сообщение]")
+            elif t == "video_url":
+                parts.append("[видео]")
+            elif t == "file":
+                parts.append("[файл]")
             elif t:
                 parts.append(f"[{t}]")
         return "\n".join(x for x in parts if x)

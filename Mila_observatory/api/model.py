@@ -4,16 +4,20 @@ Model API — view and control LLM configuration.
 
 import sys
 import os
-from typing import Optional
+from uuid import uuid4
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Path
+from typing import Annotated
 from Mila_observatory.models import (
-    ModelParams, ModelResponse, TestQueryRequest, TestQueryResponse
+    DecisionModelParams, MainModelParams, MediaModelParams, ModelParams, ModelResponse,
+    TestQueryRequest, TestQueryResponse,
 )
 from Mila_observatory.llm_manager import llm_manager
 from Mila_observatory.api.dashboard import add_event
+from Mila_observatory.runtime import runtime_config
+from core.media_models import AnalyzerSettings, MediaAnalyzer
 
 router = APIRouter(tags=["model"])
 
@@ -23,11 +27,14 @@ async def get_model_config():
     """Get current LLM model configuration."""
     main_params = llm_manager.get_main_params()
     night_params = llm_manager.get_night_params()
-    return ModelResponse(main=main_params, night=night_params)
+    return ModelResponse(main=main_params, night=night_params,
+                         media={**runtime_config.get_model_section("media_llm"),
+                                "analyzers": [row.model_dump() for row in runtime_config.get_media_analyzers()]},
+                         decision=runtime_config.get_model_section("decision_llm"))
 
 
 @router.put("/api/model/main", response_model=ModelResponse)
-async def update_main_model(params: ModelParams):
+async def update_main_model(params: MainModelParams):
     """Update main LLM configuration (applies immediately)."""
     update_dict = params.model_dump(exclude_none=True)
     if not update_dict:
@@ -38,9 +45,7 @@ async def update_main_model(params: ModelParams):
     changed = ", ".join(update_dict.keys())
     add_event("model_change", f"Main LLM updated: {changed}")
 
-    main_params = llm_manager.get_main_params()
-    night_params = llm_manager.get_night_params()
-    return ModelResponse(main=main_params, night=night_params)
+    return await get_model_config()
 
 
 @router.put("/api/model/night", response_model=ModelResponse)
@@ -55,9 +60,48 @@ async def update_night_model(params: ModelParams):
     changed = ", ".join(update_dict.keys())
     add_event("model_change", f"Night LLM updated: {changed}")
 
-    main_params = llm_manager.get_main_params()
-    night_params = llm_manager.get_night_params()
-    return ModelResponse(main=main_params, night=night_params)
+    return await get_model_config()
+
+
+async def _update_model_section(section: str, params: DecisionModelParams):
+    updates = params.model_dump(exclude_none=True)
+    if not updates:
+        raise HTTPException(status_code=400, detail="No parameters to update")
+    runtime_config.update(updates, prefix=section)
+    add_event("model_change", f"{section} updated: {', '.join(updates)}")
+    return await get_model_config()
+
+
+@router.put("/api/model/media", response_model=ModelResponse)
+async def update_media_model(params: MediaModelParams):
+    """Update the shared media model and its visual/audio overrides."""
+    return await _update_model_section("media_llm", params)
+
+
+async def _save_analyzer(model_id: str, params: AnalyzerSettings, *, create: bool):
+    analyzer = MediaAnalyzer(id=model_id, **params.model_dump())
+    try:
+        runtime_config.save_media_analyzer(analyzer, create=create)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return await get_model_config()
+
+
+@router.post("/api/model/media", response_model=ModelResponse)
+async def create_media_analyzer(params: AnalyzerSettings):
+    return await _save_analyzer(uuid4().hex, params, create=True)
+
+
+@router.put("/api/model/media/{model_id}", response_model=ModelResponse)
+async def update_media_analyzer(model_id: Annotated[str, Path(pattern=r"^[a-zA-Z0-9_-]{1,64}$")],
+                                params: AnalyzerSettings):
+    return await _save_analyzer(model_id, params, create=False)
+
+
+@router.put("/api/model/decision", response_model=ModelResponse)
+async def update_decision_model(params: DecisionModelParams):
+    """Update the OpenRouter Decisions endpoint and model."""
+    return await _update_model_section("decision_llm", params)
 
 
 @router.post("/api/model/test", response_model=TestQueryResponse)

@@ -952,7 +952,8 @@ async def process_dialog_summarization(session_id: str) -> Tuple[bool, str]:
             continue
 
         from core.context.buffer import get_context
-        context = get_context(chat_id, limit=200)
+        from core.media_context import add_saved_descriptions
+        context = add_saved_descriptions(get_context(chat_id, limit=200))
         # Stored timestamps are UTC (S12); the model reasons about dates in the
         # user's local day, so the prompt gets the converted date.
         messages_text = "\n".join(

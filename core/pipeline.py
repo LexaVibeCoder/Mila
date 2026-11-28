@@ -34,7 +34,8 @@ from core.llm.client import LLMClient, LLMRequestError
 from core.tools.executor import ToolExecutor, get_tool_definitions
 from core.llm.persona import build_main_llm_system_prompt
 from core.llm.embeddings import EmbeddingClient
-from core.media import describe_message_content
+from core.media import build_multimodal_parts, describe_message_content
+from core.media_context import MEDIA_REJECTION, MediaContext
 from core.memory.vector import VectorMemory
 from core.needs.tracker import get_tracker as get_needs_tracker
 
@@ -240,6 +241,7 @@ class ThinkPipeline:
         self.user_id = user_id
         self.chat_id = chat_id
         self.my_user_id = my_user_id
+        self.media_context: MediaContext | None = None
 
         if not HAS_OBSERVATORY:
             self._fallback_llm = LLMClient()
@@ -344,160 +346,21 @@ class ThinkPipeline:
     @staticmethod
     def _attach_media(messages: List[Dict], media: Dict[str, Any],
                       default_chat_id: str = "") -> List[Dict]:
-        """Attach native photo/audio to history + current event.
-
-        - Current batch bytes go to the LAST user message (as before).
-        - Recent history bytes (last 3 photos + last 2 audios from
-          chunks.media_path) are re-attached ONLY to their own user
-          messages (matched by placeholder). If the native message is
-          no longer in context (summarized away), its bytes are dropped —
-          never folded into the current message as fresh info.
-        Falls back to text-only if nothing usable.
-        """
-        try:
-            from core.media import (
-                build_multimodal_parts,
-                encode_image_for_llm,
-                encode_audio_for_llm,
-                MAX_HISTORY_IMAGES,
-                MAX_HISTORY_AUDIOS,
-            )
-            media = media or {}
-            image_urls = list(media.get("image_data_urls") or [])
-            audios: list = list(media.get("audios") or [])
-            if media.get("audio"):
-                audios.append(media.get("audio"))
-            event_line = media.get("event_line", "")
-            chat_id = str(media.get("chat_id") or default_chat_id or "")
-
-            current_image_paths = list(media.get("image_paths") or [])
-            current_audio_paths = list(media.get("audio_paths") or [])
-
-            # --- History re-attach -------------------------------------
-            hist_image_urls: list[tuple] = []  # (url, path)
-            hist_audios: list[tuple] = []  # ((b64,fmt), path)
-            if chat_id:
-                try:
-                    from core.db import get_recent_media
-                    recent = get_recent_media(
-                        chat_id, kinds=("photo", "voice"),
-                        limit=MAX_HISTORY_IMAGES + MAX_HISTORY_AUDIOS)
-                    cur_img = set(current_image_paths)
-                    cur_aud = set(current_audio_paths)
-                    need_img = max(0, MAX_HISTORY_IMAGES - len(image_urls))
-                    need_aud = max(0, MAX_HISTORY_AUDIOS - len(audios))
-                    for r in reversed(recent):
-                        kind = r.get("kind")
-                        mp = r.get("media_path") or ""
-                        if not mp or mp in cur_img or mp in cur_aud:
-                            continue
-                        if kind == "photo" and need_img > 0:
-                            url = encode_image_for_llm(mp)
-                            if url:
-                                hist_image_urls.append((url, mp))
-                                need_img -= 1
-                        elif kind == "voice" and need_aud > 0:
-                            au = encode_audio_for_llm(mp)
-                            if au:
-                                hist_audios.append((au, mp))
-                                need_aud -= 1
-                        if need_img <= 0 and need_aud <= 0:
-                            break
-                except Exception as e:
-                    print(f"[Pipeline] history media lookup failed: {e}")
-
-            if not image_urls and not audios and not hist_image_urls and not hist_audios:
-                if event_line:
-                    messages = list(messages)
-                    messages.append({"role": "system", "content": event_line})
-                return messages
-
-            messages = list(messages)
-
-            # Attach history media to their own messages: walk from the end,
-            # find text-only user messages with matching placeholders.
-            # Last message is reserved for current-batch media.
-            hist_img_rev = list(reversed(hist_image_urls))
-            hist_aud_rev = list(reversed(hist_audios))
-            last_user_idx = None
-            for i in range(len(messages) - 1, -1, -1):
-                if messages[i].get("role") == "user":
-                    last_user_idx = i
+        """Keep explicit media payloads for callers without a Telegram history."""
+        media = media or {}
+        images = media.get("image_data_urls") or []
+        audios = list(media.get("audios") or [])
+        if media.get("audio"):
+            audios.append(media["audio"])
+        messages = [{k: v for k, v in msg.items() if k != "_chunk_id"} for msg in messages]
+        if images or audios:
+            for msg in reversed(messages):
+                if msg.get("role") == "user" and isinstance(msg.get("content"), str):
+                    msg["content"] = build_multimodal_parts(msg["content"], images, audios)
                     break
-            for i in range(len(messages) - 1, -1, -1):
-                if not hist_img_rev and not hist_aud_rev:
-                    break
-                if i == last_user_idx:
-                    continue
-                m = messages[i]
-                if m.get("role") != "user":
-                    continue
-                base = m.get("content", "")
-                if isinstance(base, list):
-                    continue
-                txt = str(base)
-                want_img = "[фото" in txt and hist_img_rev
-                want_aud = ("[голосовое" in txt or "[аудио" in txt) and hist_aud_rev
-                if not want_img and not want_aud:
-                    continue
-                imgs: list = []
-                auds: list = []
-                if want_img:
-                    url, _p = hist_img_rev.pop(0)
-                    imgs.append(url)
-                if want_aud:
-                    (au, _p) = hist_aud_rev.pop(0)
-                    auds.append(au)
-                parts = build_multimodal_parts(txt, imgs or None, auds or None)
-                messages[i] = {"role": "user", "content": parts}
-
-            # History media whose placeholder wasn't found (summarized away):
-            # drop the bytes — they stay in history as plain-text placeholders
-            # only. Folding them into the last user message would present
-            # stale photos/audios as fresh info for the current turn.
-            if hist_img_rev or hist_aud_rev:
-                print(f"[Pipeline] history media without native message dropped: "
-                      f"{len(hist_img_rev)} img + {len(hist_aud_rev)} audio")
-
-            # Enrich last user message with current-batch media
-            for i in range(len(messages) - 1, -1, -1):
-                if messages[i].get("role") == "user":
-                    base = messages[i].get("content", "")
-                    if isinstance(base, list):
-                        try:
-                            for url in image_urls:
-                                base.append({"type": "image_url",
-                                             "image_url": {"url": url}})
-                            for b64, fmt in audios:
-                                base.append({"type": "input_audio",
-                                             "input_audio": {"data": b64, "format": fmt}})
-                            messages[i] = {"role": "user", "content": base}
-                        except Exception:
-                            pass
-                        break
-                    parts = build_multimodal_parts(str(base), image_urls or None,
-                                                   audios or None)
-                    messages[i] = {"role": "user", "content": parts}
-                    break
-            if event_line:
-                messages.append({"role": "system", "content": event_line})
-            n_dropped_img = len(hist_img_rev)
-            n_dropped_aud = len(hist_aud_rev)
-            n_img = len(image_urls) + len(hist_image_urls) - n_dropped_img
-            n_aud = len(audios) + len(hist_audios) - n_dropped_aud
-            if n_img or n_aud or n_dropped_img or n_dropped_aud:
-                print(f"[Pipeline] media attached: {n_img} img + {n_aud} audio "
-                      f"(current {len(image_urls)}+{len(audios)}, history "
-                      f"{len(hist_image_urls) - n_dropped_img}+{len(hist_audios) - n_dropped_aud}, "
-                      f"dropped {n_dropped_img}+{n_dropped_aud})")
-            return messages
-        except Exception as e:
-            print(f"[Pipeline] media attach failed, text-only: {e}")
-            return messages
-
-    # ------------------------------------------------------------------
-    # Core loop (shared by stream / non-stream)
-    # ------------------------------------------------------------------
+        if media.get("event_line"):
+            messages.append({"role": "system", "content": media["event_line"]})
+        return messages
 
     async def _run_stream(
         self,
@@ -568,30 +431,45 @@ class ThinkPipeline:
 
         if sandbox:
             session_incoming_count = sum(m.get("role") == "user" for m in agent_internal_history)
-        messages = list(agent_internal_history)
-        if focus_chat and focus_chat != req_chat:
-            messages = history_for(focus_chat)
+        service = self.media_context if not sandbox else None
+        fresh_ids = set((media or {}).get("fresh_ids") or [])
+        prepared = {}
+        retirements: dict[str, set[str]] = {}
+        text_fallbacks: dict[tuple, str] = {}
+
+        async def prepare(target, history, *, notification_only=False):
+            if not service:
+                return self._attach_media(history, media or {}, default_chat_id=target)
+            cache_key = (target, notification_only)
+            if cache_key not in prepared:
+                prepared[cache_key], retire = await service.prepare(
+                    target, history, fresh_ids if target == req_chat else (),
+                    notification_only=notification_only,
+                )
+                retirements.setdefault(target, set()).update(retire)
+            return list(prepared[cache_key])
+
+        messages = await prepare(focus_chat or req_chat, (
+            history_for(focus_chat) if focus_chat and focus_chat != req_chat
+            else list(agent_internal_history)
+        ))
         notif_block = None
         if proactive_block:
-            # Proactive turn: instructions + chat list on top, no fake notification.
             messages.append({"role": "system", "content": proactive_block})
         else:
             notif_block = self._build_notification_block(user_message or "", chat_id=req_chat,
                                                          presence=presence)
             if notif_block:
                 messages.append({"role": "system", "content": notif_block})
-        # Always attach: history media (last 3 photos + 2 audios) must load
-        # even on text-only turns (media=None). chat_id fallback = req_chat.
         if focus_chat and focus_chat != req_chat and not proactive_block:
-            # Attach notification media to its own marked message, never to a
-            # user message in the focused chat's history.
-            notification_media = self._attach_media(
-                [{"role": "user", "content": "[Медиа уведомления из другого чата]"}],
-                media or {}, default_chat_id=req_chat)
-            if media and (media.get("image_data_urls") or media.get("audios") or media.get("audio")):
-                messages.extend(notification_media)
-        else:
-            messages = self._attach_media(messages, media or {}, default_chat_id=req_chat)
+            if service and fresh_ids:
+                incoming = [msg for msg in agent_internal_history if msg.get("_chunk_id") in fresh_ids]
+                messages.extend(await prepare(req_chat, incoming, notification_only=True))
+            elif not service and media and (media.get("image_data_urls") or media.get("audios") or media.get("audio")):
+                messages.extend(self._attach_media(
+                    [{"role": "user", "content": "[Медиа уведомления из другого чата]"}],
+                    media, default_chat_id=req_chat,
+                ))
 
         if sandbox_context is not None:
             # The sandbox has exactly one chat; showing real aliases would only
@@ -687,15 +565,46 @@ class ThinkPipeline:
                 "is_notification": bool(notif_block or (media or {}).get("event_line")),
             }
             request_start = time.monotonic()
+            options = dict(
+                system_prompt=main_system_prompt,
+                tools=tool_definitions if tool_definitions else None,
+                tool_choice=tool_choice, max_tokens=max_tokens, temperature=temperature,
+            )
+            targets = set()
+            for message in messages:
+                if message.get("_media_target") and isinstance(message.get("content"), list):
+                    targets.add((*message["_media_target"], message.get("_media_question", "")))
+            if targets - text_fallbacks.keys():
+                options["allow_audio_fallback"] = False
+
+            def provider_messages():
+                seen = set()
+                outgoing = []
+                for message in messages:
+                    content = message.get("content")
+                    if message.get("_media_target") and isinstance(content, list):
+                        target = (*message["_media_target"], message.get("_media_question", ""))
+                        if target in text_fallbacks:
+                            content = content[0]["text"]
+                            if target not in seen:
+                                seen.add(target)
+                                content += "\n[Описание медиа] " + text_fallbacks[target]
+                    outgoing.append({"role": message["role"], "content": content})
+                return outgoing
+
             try:
-                response = await llm.generate(
-                    messages=messages,
-                    system_prompt=main_system_prompt,
-                    tools=tool_definitions if tool_definitions else None,
-                    tool_choice=tool_choice,
-                    max_tokens=max_tokens,
-                    temperature=temperature,
-                )
+                try:
+                    response = await llm.generate(messages=provider_messages(), **options)
+                except LLMRequestError as exc:
+                    native_targets = targets - text_fallbacks.keys()
+                    if not service or not native_targets or exc.status_code not in MEDIA_REJECTION:
+                        raise
+                    text_fallbacks.update(await service.fallback(native_targets))
+                    request["media_fallback"] = len(native_targets)
+                    response = await llm.generate(messages=provider_messages(), **options)
+                if service and retirements:
+                    service.finish_turn(retirements)
+                    retirements.clear()
             except LLMRequestError as exc:
                 request["provider"] = exc.diagnostics
                 raise
@@ -752,6 +661,7 @@ class ThinkPipeline:
                 messages.append({"role": "assistant", "content": content})
 
             has_search = False
+            has_media = False
             has_peek = False
             presence_switched = False
             send_tool_reply = None
@@ -776,6 +686,30 @@ class ThinkPipeline:
                     )})
                     continue
                 seen_calls.add(signature)
+
+                if name == "inspect_media":
+                    has_media = True
+                    params = action.get("params", {})
+                    key = str(params.get("media_id") or "")[:128]
+                    question = str(params.get("question") or "").strip()[:1000]
+                    target = active_chat
+                    if active_chat != req_chat and any(
+                        item.get("_media_target") == (req_chat, key) for item in messages
+                    ):
+                        target = req_chat
+                    if service and key and any(tool["function"]["name"] == name for tool in tool_definitions):
+                        answer, parts = await service.inspect(target, key, question)
+                    else:
+                        answer, parts = "Медиа пока не открылось.", []
+                    if parts:
+                        messages.append({"role": "user", "content": [{"type": "text", "text": answer}, *parts],
+                                         "_media_target": (target, key), "_media_question": question})
+                    else:
+                        messages.append({"role": "user", "content": f"[Результат просмотра медиа] {answer}"})
+                    yield {"kind": "action", "action": {
+                        "type": name, "status": "inspected", "media_id": key, "native": bool(parts),
+                    }}
+                    continue
 
                 if (not sandbox and state == "dialog"
                         and action.get("action_type") == "send_message"
@@ -830,8 +764,11 @@ class ThinkPipeline:
                         # with the entered chat's own history. Only the
                         # explicit reason carries across the transition.
                         if history_loader:
-                            messages = history_for(focus_chat)
-                            messages = self._attach_media(messages, {"chat_id": focus_chat}, default_chat_id=focus_chat)
+                            if service:
+                                messages = await prepare(focus_chat, history_for(focus_chat))
+                            else:
+                                messages = self._attach_media(history_for(focus_chat), {"chat_id": focus_chat},
+                                                              default_chat_id=focus_chat)
                         elif focus_chat != req_chat:
                             # Legacy callers without a loader must not carry a
                             # foreign chat's history into the new dialog.
@@ -883,8 +820,14 @@ class ThinkPipeline:
                     has_search = True
                     if status == "searched":
                         context_addon = executed.get("context_addon", "[No results found]")
-                        # The addon already carries its own header.
-                        messages.append({"role": "system", "content": context_addon})
+                        if executed.get("results"):
+                            messages.append({"role": "system", "content": (
+                                "Далее идут результаты поиска в памяти. Используй их как "
+                                "справочные данные с учётом указанного автора и чата."
+                            )})
+                            messages.append({"role": "user", "content": context_addon})
+                        else:
+                            messages.append({"role": "system", "content": context_addon})
                         print("  [Search results → re-calling]")
                     else:
                         messages.append({"role": "system", "content": (
@@ -935,7 +878,7 @@ class ThinkPipeline:
                 yield {"kind": "silence", "reason": "sleep started"}
                 return
 
-            if send_tool_reply is not None and not has_search and not has_peek \
+            if send_tool_reply is not None and not has_search and not has_peek and not has_media \
                     and not presence_switched:
                 # Single note — final, without changing the dialog focus.
                 if turn is not None:
@@ -943,7 +886,7 @@ class ThinkPipeline:
                 yield {"kind": "reply_tool", "action": send_tool_reply}
                 return
 
-            if has_search or has_peek or presence_switched:
+            if has_search or has_peek or has_media or presence_switched:
                 continue
 
             # Diary-only turn with no verdict yet: re-call.

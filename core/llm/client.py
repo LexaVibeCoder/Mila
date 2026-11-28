@@ -141,6 +141,7 @@ class LLMClient:
         system_prompt: Optional[str] = None,
         max_retries: int = 3,
         retry_delay: float = 2.0,
+        allow_audio_fallback: bool = True,
     ) -> dict:
         import time
         import asyncio
@@ -199,7 +200,7 @@ class LLMClient:
                 can_retry = attempt < max_retries
                 # Fallback: if the model/gateway rejects native audio, retry
                 # text-only (placeholder stays in history) instead of failing.
-                if (can_retry and status in (400, 415, 422) and not audio_stripped
+                if (allow_audio_fallback and can_retry and status in (400, 415, 422) and not audio_stripped
                         and _contains_audio_part(kwargs.get("messages"))):
                     print(f"  [LLM] Audio rejected (HTTP {status}), retrying text-only...")
                     audio_stripped = True

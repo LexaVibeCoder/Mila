@@ -119,6 +119,10 @@ def init_db():
     _init_relationship_tracking()
     _migrate_indexes()
     _backfill_chat_aliases()
+    from core.memory.message_archive import init_archive
+    init_archive()
+    from core.media_context import init_media
+    init_media()
     print("Database initialized.")
 
 
@@ -394,8 +398,19 @@ def resolve_chat_alias(value: str) -> Optional[str]:
     finally:
         conn.close()
 
-def add_chunk(chat_id: str, user_id: str, content: str, token_count: int = 0, type: str = 'raw', llm_full_response: str = None, kind: str = "text", media_path: str = None) -> str | None:
+def add_chunk(chat_id: str, user_id: str, content: str, token_count: int = 0,
+              type: str = 'raw', llm_full_response: str = None, kind: str = "text",
+              media_path: str = None, *, telegram_message_id: int | str | None = None,
+              role: str | None = None, created_at: str | int | float | datetime | None = None) -> str | None:
     """Store a conversation chunk. Empty plain text has no history entry."""
+    if type == 'raw' and telegram_message_id:
+        from core.memory.message_archive import record_message
+        return record_message(
+            chat_id, content, role=role, kind=kind, user_id=user_id,
+            created_at=created_at, telegram_message_id=telegram_message_id,
+            llm_full_response=llm_full_response, media_path=media_path,
+            token_count=token_count,
+        )
     kind = (kind or "text").strip().lower() or "text"
     content = content or ""
     if kind == "text" and not content.strip():
@@ -1004,8 +1019,24 @@ def get_memories_by_faiss_ids(faiss_ids: list[int]) -> list[dict]:
         conn.close()
 
 
+_MEMORY_SEARCH_ROWS = """
+    SELECT memories.*,
+           COALESCE(NULLIF(users.preferred_name, ''), users.user_name) AS user_name,
+           chats.chat_name AS source_chat_name,
+           chat_aliases.alias AS source_chat_alias
+    FROM memories
+    LEFT JOIN users ON users.user_id = memories.user_id
+    LEFT JOIN chats ON chats.chat_id = memories.source_chat_id
+    LEFT JOIN chat_aliases ON chat_aliases.chat_id = memories.source_chat_id
+"""
+_LIVE_MEMORY_SCOPE = (
+    "(memories.user_id IS NULL OR "
+    "(memories.user_id != 'test-user' AND memories.user_id NOT GLOB 'test-user:*'))"
+)
+
+
 def search_memories_like(user_id: str | None, query: str,
-                        limit: int = 5) -> list[dict]:
+                        limit: int = 5, *, shared: bool = False) -> list[dict]:
     """Keyword fallback when embeddings/FAISS are unavailable (M9)."""
     query = (query or "").strip()
     if not query:
@@ -1015,17 +1046,20 @@ def search_memories_like(user_id: str | None, query: str,
     if not words:
         words = [query]
     clauses = " OR ".join("content LIKE ?" for _ in words)
-    if user_id is not None:
-        scope_sql = "user_id=?"
-        params: list = [str(user_id)]
+    if shared:
+        scope_sql = _LIVE_MEMORY_SCOPE
+        params: list = []
+    elif user_id is not None:
+        scope_sql = "memories.user_id=?"
+        params = [str(user_id)]
     else:
-        scope_sql = "user_id IS NULL"
+        scope_sql = "memories.user_id IS NULL"
         params = []
     params.extend(f"%{w}%" for w in words)
     conn = get_conn()
     try:
         rows = conn.execute(
-            f"SELECT * FROM memories WHERE ({scope_sql}) AND ({clauses}) "
+            f"{_MEMORY_SEARCH_ROWS} WHERE ({scope_sql}) AND ({clauses}) "
             f"ORDER BY importance DESC, time DESC LIMIT ?",
             (*params, limit),
         ).fetchall()
@@ -1046,26 +1080,25 @@ def search_memories_by_ids(mem_ids: list[str]) -> list[dict]:
     finally:
         conn.close()
 
-def search_memories_by_faiss_ids(faiss_ids: list[int], user_id: str | None = None) -> list[dict]:
-    """Search memories by FAISS integer IDs, optionally scoped to one user.
-
-    user_id filter is required for multi-user isolation: without it a vector
-    hit for user A can surface user B's fact in the prompt.
-    """
+def search_memories_by_faiss_ids(faiss_ids: list[int], user_id: str | None = None,
+                                *, shared: bool = False) -> list[dict]:
+    """Load FAISS hits with source metadata and optional live or per-user scope."""
     if not faiss_ids:
         return []
     conn = get_conn()
     try:
         placeholders = ','.join('?' for _ in faiss_ids)
-        cur = conn.cursor()
+        scope = ""
+        params = list(faiss_ids)
         if user_id is not None:
-            cur.execute(
-                f"SELECT * FROM memories WHERE faiss_id IN ({placeholders}) AND user_id=?",
-                (*faiss_ids, str(user_id)),
-            )
-        else:
-            cur.execute(f"SELECT * FROM memories WHERE faiss_id IN ({placeholders})", faiss_ids)
-        rows = cur.fetchall()
+            scope = " AND memories.user_id=?"
+            params.append(str(user_id))
+        elif shared:
+            scope = f" AND {_LIVE_MEMORY_SCOPE}"
+        rows = conn.execute(
+            f"{_MEMORY_SEARCH_ROWS} WHERE memories.faiss_id IN ({placeholders}){scope}",
+            params,
+        ).fetchall()
         return [dict(row) for row in rows]
     finally:
         conn.close()

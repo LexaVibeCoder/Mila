@@ -45,7 +45,7 @@ runtime_config.json (значение не null)  →  побеждает  →  
 
 ### Модель оценки отношений
 
-`DECISION_MODEL` и `DECISION_API_KEY` включают ночную оценку диалогов. `DECISION_API_BASE` указывает базовый URL Decisions API, по умолчанию `https://openrouter.ai/api/alpha`. Клиент добавляет путь `/decisions`. Пример переменных есть в `.env.example`. При пустом ключе или модели новые реплики остаются в локальной очереди до настройки подключения.
+`DECISION_MODEL` и `DECISION_API_KEY` включают ночную оценку диалогов. `DECISION_API_BASE` указывает базовый URL Decisions API, по умолчанию `https://openrouter.ai/api/alpha`. Клиент добавляет путь `/decisions`. Модель и адрес можно переопределить в карточке Decision-модели. При пустом ключе или модели новые реплики остаются в локальной очереди до настройки подключения.
 
 ### LLM реорганизации дневника
 
@@ -53,6 +53,12 @@ runtime_config.json (значение не null)  →  побеждает  →  
 `LLM_API_BASE`. По умолчанию используется настроенная ночная LLM. Разбор
 выполняется отдельным запросом каждый час при наличии новых записей
 и перед ночным анализом. Подробности в [описании дневника](diary.md).
+
+### Анализ медиа
+
+`MEDIA_ANALYZERS` принимает JSON-массив. У каждой модели должны быть постоянный `id`, имя `model` и список `kinds` с уникальными типами. Доступны `photo`, `video`, `video_note`, `voice`, `audio`, `animation`, `sticker` и `document`. Можно указать `api_base`, `api_key`, `temperature`, `max_tokens`, `reasoning_effort` и `extra_body`. Пример есть в `.env.example`.
+
+Настройки анализаторов, сохранённые в Observatory, имеют приоритет. Модели из окружения автоматически появляются для свободных типов. Прежние `MEDIA_LLM_*`, `MEDIA_VISUAL_*`, `MEDIA_AUDIO_*` и их значения в runtime используются для совместимости. Если адрес нового анализатора пуст, используется `LLM_API_BASE`. Если его ключ пуст, используются `MEDIA_LLM_API_KEY`, затем `LLM_API_KEY`. `llm.native_media` управляет прямой отправкой вложений основной модели. По умолчанию включены фото и голосовые.
 
 ### Эмбеддинги
 
@@ -87,7 +93,7 @@ runtime_config.json (значение не null)  →  побеждает  →  
 |------|--------------|----------|
 | `SQLITE_PATH` | `data/mila.db` | |
 | `PHOTOS_DIR` | `data/photos` | Legacy-каталог |
-| `MEDIA_DIR` | `data/media` | Персистентные фото/войсы для истории |
+| `MEDIA_DIR` | `data/media` | Локальный кэш медиа |
 | `MAX_MEDIA_MB` | `20` | Лимит скачивания одного файла |
 | `DAILY_REPORTS` | `data/daily reports` | Относительно корня проекта. Путь с пробелом нужно квотировать |
 | `MAX_CONTEXT_TOKENS` | `10000` | Сидирует `pipeline.max_context_tokens` |
@@ -162,10 +168,7 @@ OpenRouter с `/v1` не меняется.
 оставшиеся `None` из `.env`. `night_llm.model/api_base` наследуются от
 `llm.*`; `night_llm.temperature/max_tokens` по умолчанию `0.3/4096`.
 
-API-ключи в runtime config **не хранятся**: `llm.api_key` и `night_llm.api_key`
-всегда берутся из `.env` (`LLM_API_KEY`, `NIGHT_LLM_API_KEY` с fallback на
-`LLM_API_KEY`), значения из старого `runtime_config.json` игнорируются и
-вырезаются из памяти при загрузке; запись через `set()/update()` невозможна.
+Ключи основной, ночной, медиа- и Decision-моделей загружаются из окружения. Старые поля ключей игнорируются при чтении runtime config и при попытке записи через `set()` или `update()`.
 
 ### Актуальная структура
 

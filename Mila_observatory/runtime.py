@@ -34,6 +34,19 @@ RUNTIME_CONFIG_PATH = os.environ.get("MILA_RUNTIME_CONFIG_PATH") or os.path.join
     "runtime_config.json"
 )
 
+NATIVE_MEDIA_DEFAULTS = {
+    "photo": True, "voice": True, "audio": False, "video": False,
+    "video_note": False, "animation": False, "sticker": False, "document": False,
+}
+MODEL_ENV_FIELDS = {
+    "media_llm": {
+        "model": "MEDIA_LLM_MODEL", "api_base": "MEDIA_LLM_API_BASE",
+        "visual_model": "MEDIA_VISUAL_MODEL", "visual_api_base": "MEDIA_VISUAL_API_BASE",
+        "audio_model": "MEDIA_AUDIO_MODEL", "audio_api_base": "MEDIA_AUDIO_API_BASE",
+    },
+    "decision_llm": {"model": "DECISION_MODEL", "api_base": "DECISION_API_BASE"},
+}
+
 
 class RuntimeConfigWriteError(OSError):
     """The proposed runtime configuration could not be published."""
@@ -70,7 +83,10 @@ class RuntimeConfig:
     _lock = threading.RLock()
 
     # Secrets are never stored in runtime config: they come from .env only.
-    _SECRET_KEYS = frozenset({"llm.api_key", "night_llm.api_key"})
+    _SECRET_KEYS = frozenset({
+        "llm.api_key", "night_llm.api_key", "decision_llm.api_key",
+        "media_llm.api_key", "media_llm.visual_api_key", "media_llm.audio_api_key",
+    })
 
     def __new__(cls):
         if cls._instance is None:
@@ -105,6 +121,7 @@ class RuntimeConfig:
                 # Raw extra_body for provider-specific knobs (e.g. llama.cpp
                 # chat_template_kwargs), merged with the reasoning field.
                 "extra_body": {},
+                "native_media": dict(NATIVE_MEDIA_DEFAULTS),
             },
             # Night LLM
             "night_llm": {
@@ -116,6 +133,8 @@ class RuntimeConfig:
                 "reasoning_effort": "none",
                 "extra_body": {},
             },
+            **{section: dict.fromkeys(fields) for section, fields in MODEL_ENV_FIELDS.items()},
+            "media_analyzers": {},
             # Tools (enabled/disabled)
             # silence is legacy (empty content = silence now), kept for compat.
             "tools": {
@@ -126,6 +145,7 @@ class RuntimeConfig:
                 "update_diary": True,
                 "presence": True,
                 "peek_recent": True,
+                "inspect_media": True,
             },
             # Diary
             "diary": {
@@ -214,6 +234,18 @@ class RuntimeConfig:
             self._maybe_auto_reload()
             return deepcopy(self._config)
 
+    def get_model_section(self, section: str) -> dict[str, str]:
+        """Resolve optional model settings against the environment defaults."""
+        from config import settings
+
+        with self._lock:
+            self._maybe_auto_reload()
+            configured = self._config[section]
+            return {
+                field: getattr(settings, env) if configured.get(field) is None else configured[field]
+                for field, env in MODEL_ENV_FIELDS[section].items()
+            }
+
     def get_public_copy(self) -> Dict[str, Any]:
         """Get a deep copy safe for API responses (secrets masked)."""
         from Mila_observatory.auth import mask_secrets_inplace
@@ -235,12 +267,40 @@ class RuntimeConfig:
             candidate = deepcopy(self._config)
             for key, value in self._strip_secret_updates(updates, prefix).items():
                 full_key = f"{prefix}.{key}" if prefix else key
+                if full_key.split(".", 1)[0] == "media_analyzers":
+                    continue  # Assignments require validation by save_media_analyzer().
                 self._deep_set(candidate, full_key, deepcopy(value))
-            candidate["_meta"]["last_updated"] = now_local().isoformat()
-            candidate["_meta"]["updated_by"] = updated_by
-            self._save(candidate)
-            self._config = candidate
+            self._publish(candidate, updated_by)
             return True
+
+    def _publish(self, candidate: dict, updated_by: str) -> None:
+        candidate["_meta"]["last_updated"] = now_local().isoformat()
+        candidate["_meta"]["updated_by"] = updated_by
+        self._save(candidate)
+        self._config = candidate
+
+    def get_media_analyzers(self):
+        """Return effective assignments without credentials."""
+        from core.media_models import resolve_analyzers
+
+        with self._lock:
+            legacy = self.get_model_section("media_llm")
+            return resolve_analyzers(self._config["media_analyzers"], legacy)
+
+    def save_media_analyzer(self, analyzer, *, create: bool) -> None:
+        """Validate and publish assignments under the same lock across processes."""
+        with self._lock, _config_write_lock():
+            current = {row.id: row for row in self.get_media_analyzers()}
+            if create == (analyzer.id in current):
+                raise ValueError("Модель уже существует." if create else "Модель больше не доступна.")
+            assigned = {kind for row in current.values() if row.id != analyzer.id for kind in row.kinds}
+            if assigned.intersection(analyzer.kinds):
+                raise ValueError("Один из выбранных типов уже назначен другой модели.")
+            if create and not analyzer.kinds:
+                raise ValueError("Назначьте новой модели хотя бы один свободный тип медиа.")
+            candidate = deepcopy(self._config)
+            candidate["media_analyzers"][analyzer.id] = analyzer.model_dump(exclude={"id"})
+            self._publish(candidate, "observatory")
 
     def reload(self) -> bool:
         """Reload config from disk. Returns True if successful."""
@@ -372,10 +432,11 @@ class RuntimeConfig:
         until the user removes it or the next regular config write rewrites
         the file without it.
         """
-        for section in ("llm", "night_llm"):
+        for path in self._SECRET_KEYS:
+            section, field = path.split(".")
             section_cfg = self._config.get(section)
             if isinstance(section_cfg, dict):
-                section_cfg.pop("api_key", None)
+                section_cfg.pop(field, None)
 
     @staticmethod
     def _deep_get(d: dict, key: str, default: Any = None) -> Any:

@@ -60,22 +60,17 @@ export const getEvents = (limit = 10) => request<EventItem[]>(`/events?limit=${l
 
 // ─── Model ──────────────────────────────────────────────────
 
-export interface ModelParams {
-  model?: string;
-  api_base?: string;
-  temperature?: number;
-  max_tokens?: number;
-  top_p?: number;
-  frequency_penalty?: number;
-  presence_penalty?: number;
-  tool_choice?: 'required' | 'auto' | 'none';
-  reasoning_effort?: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
-  extra_body?: Record<string, unknown>;
+export interface MediaAnalyzer extends Record<string, unknown> {
+  id: string;
+  model: string;
+  kinds: string[];
 }
 
 export interface ModelData {
   main: Record<string, unknown>;
   night: Record<string, unknown>;
+  media: { analyzers: MediaAnalyzer[] };
+  decision: Record<string, unknown>;
 }
 
 export interface TestQueryResult {
@@ -88,10 +83,12 @@ export interface TestQueryResult {
 }
 
 export const getModelConfig = () => request<ModelData>('/model');
-export const updateMainModel = (params: ModelParams) =>
-  request<ModelData>('/model/main', { method: 'PUT', body: JSON.stringify(params) });
-export const updateNightModel = (params: ModelParams) =>
-  request<ModelData>('/model/night', { method: 'PUT', body: JSON.stringify(params) });
+export const updateModelSettings = (kind: keyof ModelData, params: Record<string, unknown>) =>
+  request<ModelData>(`/model/${kind}`, { method: 'PUT', body: JSON.stringify(params) });
+export const saveMediaAnalyzer = (id: string | undefined, params: Record<string, unknown>) =>
+  request<ModelData>(id ? `/model/media/${id}` : '/model/media', {
+    method: id ? 'PUT' : 'POST', body: JSON.stringify(params),
+  });
 export const testModel = (prompt: string, clientType = 'main', temperature?: number, maxTokens?: number) =>
   request<TestQueryResult>('/model/test', {
     method: 'POST',

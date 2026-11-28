@@ -101,11 +101,17 @@ API возвращает `count`, `p50_seconds` и `p95_seconds`. При пус�
 
 ### Модель
 
+Во вкладке «Модели» четыре карточки. У каждого переключателя нативного медиа указан входной формат для основной модели. Карточка «Медиа-модель» открывает список анализаторов. У каждого свои температура, лимит токенов, глубина рассуждений, дополнительные параметры запроса и набор типов медиа. Тип закрепляется за одной моделью. Чтобы добавить анализатор, нужен хотя бы один свободный тип. Ключи берутся из окружения.
+
 | Метод | Путь | Описание |
 |-------|------|----------|
-| GET | `/api/model` | main + night, без `api_key` |
-| PUT | `/api/model/main` | model/api_base/temperature/max_tokens/top_p/.../tool_choice/reasoning_effort/extra_body |
-| PUT | `/api/model/night` | те же поля; сохраняется в runtime |
+| GET | `/api/model` | main, media, night и decision |
+| PUT | `/api/model/main` | model/api_base/temperature/max_tokens/top_p/.../tool_choice/reasoning_effort/extra_body/native_media |
+| PUT | `/api/model/night` | параметры ночной генерации |
+| POST | `/api/model/media` | добавить анализатор со свободными типами медиа |
+| PUT | `/api/model/media/{model_id}` | обновить параметры и назначения анализатора |
+| PUT | `/api/model/media` | совместимость со старой настройкой общей, визуальной и аудиомодели |
+| PUT | `/api/model/decision` | model/api_base для OpenRouter Decisions |
 | POST | `/api/model/test` | Playground: всегда main-клиент, `max_retries=1` |
 
 Для дневной модели можно выбрать `auto` или `none`. Если в конфигурации осталось

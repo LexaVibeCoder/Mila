@@ -71,7 +71,7 @@ class LLMManager:
     def get_main_params(self) -> Dict[str, Any]:
         """Get current main LLM parameters (API key is never exposed)."""
         self._update_params_from_runtime("llm", self._main_params)
-        return dict(self._main_params)
+        return {**self._main_params, "native_media": runtime_config.get("llm.native_media", {})}
 
     def get_night_params(self) -> Dict[str, Any]:
         """Get current night LLM parameters (runtime config is source of truth)."""
@@ -104,6 +104,8 @@ class LLMManager:
 
         # Store in runtime config (API keys stay in .env and are ignored here)
         updates = {key: value for key, value in params.items() if key in valid_fields}
+        updates.update({f"native_media.{kind}": enabled
+                        for kind, enabled in params.get("native_media", {}).items()})
         if updates:
             runtime_config.update(updates, prefix="llm")
 
@@ -111,9 +113,6 @@ class LLMManager:
         # field — the pipeline reads it from runtime each turn).
         self._apply_runtime_overrides(self._main_client, "llm")
         self._update_params_from_runtime("llm", self._main_params)
-        client_params = {k: v for k, v in params.items()
-                         if k not in ("tool_choice", "api_key")}
-        self._main_client.reconfigure(**client_params)
 
     # ─── Test Query ──────────────────────────────────────────
 

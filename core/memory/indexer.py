@@ -12,7 +12,7 @@ Observatory health/rebuild endpoints) indexes it later.
 
 Two indexes are used on purpose:
   * ``FAISS_TEXT_PATH``  — user facts (``memories``), searched by the model;
-  * ``FAISS_CHUNK_PATH`` — conversation chunks, kept for completeness.
+  * ``FAISS_CHUNK_PATH`` — original conversation messages, searchable across chats.
 Separate files keep the integer id spaces independent, so a chunk can never
 shadow a memory in ``search_memory``.
 """
@@ -233,7 +233,9 @@ class MemoryIndexer:
     def add_chunk(self, chat_id: str, user_id: str, content: str,
                   token_count: int = 0, type: str = "raw",
                   llm_full_response: str | None = None, kind: str = "text",
-                  media_path: str | None = None) -> str | None:
+                  media_path: str | None = None, *,
+                  telegram_message_id: int | None = None,
+                  role: str | None = None, created_at: int | None = None) -> str | None:
         """Insert a chunk (sync, call sites are sync) and index it in background.
 
         Returning immediately keeps message handling fast; if no event loop is
@@ -243,6 +245,7 @@ class MemoryIndexer:
         chunk_id = db_add_chunk(
             chat_id, user_id, content, token_count=token_count, type=type,
             llm_full_response=llm_full_response, kind=kind, media_path=media_path,
+            telegram_message_id=telegram_message_id, role=role, created_at=created_at,
         )
         if chunk_id and (content or "").strip() and (kind or "text").strip().lower() != "silence":
             self._schedule(self._safe_index_chunk(chunk_id))

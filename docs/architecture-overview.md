@@ -8,11 +8,11 @@
 |--------|------------|
 | `bot.py` | `MilaUserbot` — pytdbot/TDLib-клиент, фильтр личек, сжатие контекста, сборка историй, graceful shutdown |
 | `queue.py` | `MessageCoordinate` — per-chat воркер: wake-on-every, typing-aware ожидание/отмена, отправка «пузырями», защита от ответа во сне |
-| `tg_adapter.py` | Изоляция pytdbot: `NormalizedMessage`, `normalize_event`, `classify_message_content`, `download_notification_media`, send/resolve/parse helpers |
+| `tg_adapter.py` | Изоляция pytdbot: нормализация сообщений, идентификаторы вложений, скачивание и отправка |
 | `events.py` | `Notification` — единый формат входящего (kind/text/caption/file/local_path) + плейсхолдеры |
 | `presence.py` | `PresenceManager` — состояния `rest/dialog/working/sleep`, авто-выход из диалога в rest |
 | `action_journal.py` | Глобальный журнал действий: состояния, сон, `send_message`; компактный блок промпта |
-| `media.py` | Нативный vision/audio вход: ресайз фото → `image_url`, ogg/opus → wav → `input_audio`, персистентное хранение |
+| `media.py`, `media_context.py` | Кодирование вложений, привязка к сообщению, анализ, квоты, кэш и повторный просмотр |
 | `tg_auth.py` | Интерактивный auth TDLib (телефон/код/2FA/email/QR, предупреждения для Docker без TTY) |
 | `pipeline.py` | `ThinkPipeline` — direct-tools цикл: LLM → tool calls или текстовый ответ, до 7 итераций |
 | `proactive.py` | Проактивный планировщик: State Agent после глобальной тишины, ручной trigger, `peek_recent_chats` |
@@ -24,6 +24,7 @@
 | `llm/counter.py` | Подсчёт токенов через tiktoken (`cl100k_base`) |
 | `tools/executor.py` | `ToolExecutor` + `get_tool_definitions(presence_state, include_proactive)` |
 | `memory/vector.py` | `VectorMemory` — FAISS `IndexFlatL2` + `IndexIDMap`, атомарное сохранение |
+| `memory/message_archive.py` | Общий поиск по исходным сообщениям в SQLite и индексе чанков FAISS |
 | `memory/eternal.py` | Автобиографическая память `mila_memory_chunks` (ленивая таблица) |
 | `context/buffer.py` | Per-chat буфер контекста, токен-аварная выборка и сжатие |
 | `diary/manager.py` | Дневник (`diary_entries` + `data/daily reports/ДД.ММ.ГГГГ.md`) |
@@ -84,8 +85,8 @@
 ```
 1. Telegram (TDLib) → MilaUserbot: только личные чаты; свои исходящие пропускаются.
 2. MessageCoordinate.handle(): normalize_event → ensure_user/chat →
-   download photo/voice → persist в data/media → add_chunk + log_media →
-   push placeholder в context_buffer → накопление текста и медиа батча.
+   add_chunk + register_media → push placeholder в context_buffer →
+   подготовка вложений и описаний при построении хода.
 3. Если Мила спит: сообщение всё равно сохраняется в chunks/buffer,
    затем queue_incoming_message() — ответа нет.
 4. Воркер чата: wake-on-every (без debounce) → typing-wait

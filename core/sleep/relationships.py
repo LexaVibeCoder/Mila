@@ -11,6 +11,7 @@ from core.llm.alerts import report_llm_failure
 from core.llm.persona import load_prompt
 from core.local_time import now_local
 from core.sleep.state import stage_operation
+from Mila_observatory.runtime import runtime_config
 
 SIGNALS = {"closer": 0.1, "further": -0.1, "insufficient": 0.0}
 DECAY_PERIOD = timedelta(days=30)
@@ -18,14 +19,15 @@ BATCH_SIZE = 48
 
 
 async def _assess(client, messages):
-    base = settings.DECISION_API_BASE.strip().rstrip("/")
+    config = runtime_config.get_model_section("decision_llm")
+    base = config["api_base"].strip().rstrip("/")
     if not base or base == "https://openrouter.ai/api/v1":
         base = "https://openrouter.ai/api/alpha"
     response = await client.post(
         f"{base}/decisions",
         headers={"Authorization": f"Bearer {settings.DECISION_API_KEY.strip()}"},
         json={
-            "model": settings.DECISION_MODEL.strip(), "state": {"dialogue": messages},
+            "model": config["model"].strip(), "state": {"dialogue": messages},
             "questions": {"relationship": {
                 "type": "choice", "instructions": load_prompt("relationship/assessment"),
                 "criteria": {"closer": "Сближение", "further": "Отдаление",
@@ -85,7 +87,8 @@ async def process_relationships(session_id: str) -> tuple[bool, str]:
             if anchor and now - anchor >= DECAY_PERIOD:
                 stage_operation(session_id, "decay", "relationships", peer, {"as_of": now.isoformat()})
 
-        if not (own_id and settings.DECISION_MODEL.strip() and settings.DECISION_API_KEY.strip()):
+        if not (own_id and runtime_config.get_model_section("decision_llm")["model"].strip()
+                and settings.DECISION_API_KEY.strip()):
             return True, "Decision model or account identity unavailable"
         # Freeze the upper bound before waiting for any model requests.
         end = conn.execute("SELECT coalesce(max(id),0) FROM relationship_pending").fetchone()[0]

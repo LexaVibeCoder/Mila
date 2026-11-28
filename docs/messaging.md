@@ -15,21 +15,20 @@ Telegram (TDLib update) → bot.py → queue.py MessageCoordinate (per-chat work
 уведомление, после чего решает: войти в диалог и ответить, отправить одну
 короткую отписку, сменить состояние или промолчать.
 
-Принимаются текст, фото и войс нативно; остальное (видео, стикеры, файлы,
-гифки, аудио) сохраняется плейсхолдерами.
+Фото, голосовые, видео, кружки, аудиофайлы, GIF, стикеры и документы можно передавать в разговор как вложения или описания медиа-модели.
 
 ## MilaUserbot (`core/bot.py`)
 
 - Клиент `pytdbot.Client` (`user_bot=True`, `files_directory=TD_FILES_DIRECTORY`,
   шифрование `TD_DATABASE_ENCRYPTION_KEY`, `td_verbosity=TD_VERBOSITY`).
 - `register_auth_handlers(app, phone_hint)` — интерактивный логин.
-- Хендлер сообщений: пропуск `is_outgoing` → `is_private_chat()` (с одним
-  ретраем при transient-ошибке) → `messages.handle()`. Текстового фильтра нет:
-  классификация происходит в `queue.handle()` через `tg_adapter.normalize_event()`,
-  ничего не дропается.
+- `get_private_chat()` проверяет тип диалога. Входящие сообщения направляются
+  в `messages.handle()`. Подтверждённые исходящие в личных диалогах
+  записываются в [архив сообщений](memory.md#архив-сообщений) без запуска
+  ответного хода. Это включает отправку с другого клиента аккаунта.
 - Хендлер печати: `on_updateChatAction` (fallback `add_handler("updateChatAction")`)
   → `messages.handle_typing_update()`, свои экшены игнорируются по `my_id`.
-- `start()`: `recover_from_crash()` → `app.start(wait_login=False)` → ожидание
+- `start()`: `recover_from_crash()` → `backfill_archive()` → `app.start(wait_login=False)` → ожидание
   `AuthorizationStateReady` до 300с → `getMe()` → `ThinkPipeline(user_id="system",
   chat_id="system", my_user_id)` → `periodic_save()` (FAISS) → heartbeat-файл →
   `start_auto_sleep_scheduler()` → `start_auto_rest_scheduler()` →
@@ -52,19 +51,14 @@ Per-chat воркер: один `asyncio.Task` на чат. `handle()` сохр�
 
 ```
 normalize_event → ensure_user/chat
-→ download photo/voice (best-effort)
-→ persist_media_file() в data/media
-→ add_chunk(kind, media_path) + log_media()
+→ add_chunk(kind, telegram_message_id) → register_media(file_id, album_id)
 → push_message(chat_id, placeholder, kind)  [role="user"]
 → спит? queue_incoming_message() и выход
-→ _pending[chat_id] += placeholder → _chat_user[chat_id] = user_id
-→ encode current-batch media (image_url / input_audio)
+→ добавить текст и ID свежих вложений в батч
 → event.set() → ensure worker task
 ```
 
-Каноническое хранилище (`chunks`) и контекстный буфер пишутся немедленно, до
-генерации — сообщения не теряются. Медиа также сохраняется в `MEDIA_DIR`, чтобы
-его можно было повторно подключить к истории через несколько ходов.
+Каноническое сообщение, метаданные медиа и буфер сохраняются до генерации. Скачивание происходит при подготовке вложения к просмотру или анализу. Подпись привязана к ID сообщения Telegram.
 
 Во время сна сообщение **сначала** пишется в `chunks` + `context_buffer`, затем
 кладётся в `sleep_message_queue`; ответа нет. Это позволяет ночным суммаризаторам
@@ -74,8 +68,7 @@ normalize_event → ensure_user/chat
 
 ```
 loop:
-  1. _debounce(): wake-on-every — возврат на следующем тике, без окна тишины
-     (MESSAGE_DEBOUNCE_SECONDS игнорируется; решение принимает сама Мила)
+  1. _debounce(): следующий тик для обычных сообщений, 0,8 с тишины для сбора фотоальбома
   2. typing-wait (если ENABLE_TYPING_WAIT):
      печатает → ждать сообщения / конца печати + grace / max wait;
      пришло сообщение → continue
@@ -183,7 +176,7 @@ rollback → `rest`.
 - `NormalizedMessage{chat_id, user_id, text, message_id, sender_name, chat_name}`
   — legacy для текста.
 - `Notification` (`core/events.py`): `{kind, chat_id, user_id, text/caption,
-  message_id, sender_name, chat_name, file_id, local_path, extra_hint}` +
+  message_id, sender_name, chat_name, file_id, album_id, thumbnail_file_id, extra_hint}` +
   `placeholder_text()` / `llm_event_line()`.
 - `classify_message_content()` — case-insensitive разбор
   (`messageText/messagePhoto/messageVoiceNote/...`), работает и с объектами
@@ -191,26 +184,19 @@ rollback → `rest`.
   стикер — emoji + set name.
 - `normalize_event()` — строит Notification для любого приватного сообщения,
   никогда не дропает и не бросает.
-- `download_notification_media()` — `downloadFile(synchronous=True)` для
-  photo/voice, лимит `MAX_MEDIA_MB`; путь пишется в `chunks.media_path` +
-  `media_logs`.
+- `download_media_file()` использует `downloadFile(synchronous=True)` с ограничением `MAX_MEDIA_MB`. Фото, видео и аудио в виде документов распознаются по MIME или имени файла.
 - `is_text_message()` — только `MessageText` (совместимость, в hot path не
   используется).
-- `is_private_chat()` — только `ChatTypePrivate`; группы игнорируются.
+- `get_private_chat()` — только `ChatTypePrivate`; группы игнорируются.
 - `resolve_sender_name/resolve_chat_name`, `normalize_message`, `send_text`,
   `send_typing`, `parse_chat_action_update`, `is_typing_like_action`,
   `is_cancel_action`.
 
-### Медиа (`core/media.py`)
+### Медиа
 
-- `encode_image_for_llm()` — ресайз до 1568px, JPEG quality 85, `data_url`.
-- `encode_audio_for_llm()` — ogg/opus/m4a/flac → wav 16kHz mono через ffmpeg;
-  поддержаны wav/mp3; файл >10 МБ пропускается (плейсхолдер остаётся).
-- `persist_media_file()` — копия в `MEDIA_DIR` (TDLib-кэш может быть очищен).
-- `build_multimodal_parts()` — текстовый content или список
-  `{text, image_url, input_audio}`.
-- В истории нативно видны последние 3 фото и 2 аудио; более старые остаются
-  текстовыми плейсхолдерами.
+`core/media.py` готовит блоки `image_url`, `input_audio`, `video_url` и `file`. Для аудио Telegram используется WAV или MP3. Визуальный анализатор может получить кадры, если его API отклоняет видео. Звуковая дорожка анализируется отдельно в этом режиме и при настроенном отдельном аудиоанализаторе. Для TGS-стикера используется миниатюра Telegram, когда она доступна. Поддержка документов, включая PDF, зависит от API настроенной модели. [Форматы вложений в Chat Completions](https://openrouter.ai/blog/insights/every-modality-one-api/)
+
+`core/media_context.py` хранит ссылку на оригинал и текст анализа в `media_assets`. Нативные блоки собираются на один ход. Порядок, квоты и повторное открытие описаны в [pipeline.md](pipeline.md#медиа).
 
 ## tg_auth (`core/tg_auth.py`) и create_session
 

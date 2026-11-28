@@ -144,14 +144,15 @@ async def deliver_messages(
         if before_bubble is not None and not await before_bubble(i):
             return DeliveryResult(ok=False, target=target, sent=sent, error="interrupted")
         try:
-            await send_text(client, int(target), clean)
+            message = await send_text(client, int(target), clean)
         except Exception as e:
             print(f"[Send Error] {target}: {e}")
             return DeliveryResult(ok=False, target=target, sent=sent,
                                   error=str(e))
 
         sent += 1
-        sent_texts.append(clean)
+        sent_text = getattr(message, "text", None) or clean
+        sent_texts.append(sent_text)
         # The message is already delivered: record it in the SAME chat.
         # A storage failure must not trigger a re-send (that would duplicate),
         # so both writes are best-effort and independent.
@@ -159,14 +160,15 @@ async def deliver_messages(
         if indexer is not None:
             try:
                 chunk_id = indexer.add_chunk(
-                    target, my_user_id, content=clean,
+                    target, my_user_id, content=sent_text,
                     llm_full_response=full_response or clean,
-                    token_count=0, type="raw",
+                    telegram_message_id=getattr(message, "id", None),
+                    role="assistant", created_at=getattr(message, "date", None),
                 )
             except Exception as e:
                 print(f"[Delivery] chunk write failed for {target}: {e}")
         try:
-            push_message(target, clean, source_chunk_id=chunk_id,
+            push_message(target, sent_text, source_chunk_id=chunk_id,
                          role="assistant")
         except Exception as e:
             print(f"[Delivery] buffer write failed for {target}: {e}")

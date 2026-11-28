@@ -41,13 +41,14 @@ def memory_db(tmp_path, monkeypatch):
     return tmp_path
 
 
-def _executor(seen):
+def _executor(seen, *, sandbox=False):
     return ToolExecutor(
         text_memory=_BrokenVector(),
         embedding_client=_FailingEmbedder(),
         current_user_id="user-1",
         chat_id="chat-1",
         seen_memories=seen,
+        sandbox=sandbox,
     )
 
 
@@ -86,6 +87,64 @@ async def test_searches_without_shared_set_are_independent(memory_db):
 
     assert any(r["content"] == "alpha fact" for r in first["results"])
     assert any(r["content"] == "alpha fact" for r in second["results"])
+
+
+async def test_keyword_search_shares_facts_with_provenance(memory_db):
+    core_db.ensure_user_exists("user-2", "User Two")
+    core_db.ensure_user_exists("test-user:synthetic", "Synthetic")
+    core_db.ensure_user_exists("test-user", "Legacy Synthetic")
+    core_db.ensure_chat_exists("chat-2", "Chat Two")
+    alias = core_db.get_chat_alias("chat-2")
+    core_db.add_memory(
+        user_id="user-2", content="alpha fact",
+        source_chat_id="chat-2", source_message_id="message-2",
+    )
+    core_db.add_memory(user_id="test-user:synthetic", content="synthetic alpha fact")
+    core_db.add_memory(user_id="test-user", content="legacy synthetic alpha fact")
+
+    result = await _search(_executor(set()), "alpha")
+    assert result["source"] == "sqlite_fallback"
+    assert {row["user_id"] for row in result["results"]} == {"user-1", "user-2"}
+    external = next(row for row in result["results"] if row["user_id"] == "user-2")
+    assert external["user_name"] == "User Two"
+    assert external["source_chat_id"] == "chat-2"
+    assert external["source_chat_name"] == "Chat Two"
+    assert external["source_chat_alias"] == alias
+    assert external["source_message_id"] == "message-2"
+    assert f"user: User Two, chat: {alias}, message: message-2" in result["context_addon"]
+
+    sandbox = await _search(_executor(set(), sandbox=True), "alpha")
+    assert {row["user_id"] for row in sandbox["results"]} == {"user-1"}
+
+
+async def test_vector_search_shares_facts_but_excludes_synthetic(memory_db, monkeypatch):
+    import core.llm.reranker as reranker_module
+
+    core_db.ensure_user_exists("user-2", "User Two")
+    core_db.ensure_user_exists("test-user:synthetic", "Synthetic")
+    core_db.add_memory(user_id="user-2", content="alpha source", faiss_id=2)
+    core_db.add_memory(user_id="test-user:synthetic", content="synthetic source", faiss_id=3)
+
+    class Embedder:
+        async def embed(self, texts):
+            return [[0.0]]
+
+    class Vector:
+        def search(self, vec, k):
+            return [0.0, 0.2], [3, 2]
+
+    class Reranker:
+        async def rerank(self, query, documents):
+            return [(document, 1.0) for document in documents]
+
+    monkeypatch.setattr(reranker_module, "RerankerClient", Reranker)
+    executor = ToolExecutor(Vector(), Embedder(), "user-1", "chat-1")
+
+    result = await _search(executor, "source")
+
+    assert result["source"] == "faiss"
+    assert [row["user_id"] for row in result["results"]] == ["user-2"]
+    assert "user: User Two" in result["context_addon"]
 
 
 class _FakeLLM:

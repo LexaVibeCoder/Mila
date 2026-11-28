@@ -30,6 +30,7 @@ def get_tool_definitions(presence_state: str = "rest",
         diary_update_enabled = tools_enabled.get("update_diary", True)
         presence_enabled = tools_enabled.get("presence", True)
         peek_enabled = tools_enabled.get("peek_recent", True)
+        inspect_enabled = tools_enabled.get("inspect_media", True)
     except ImportError:
         search_enabled = True
         send_enabled = True
@@ -37,9 +38,28 @@ def get_tool_definitions(presence_state: str = "rest",
         diary_update_enabled = True
         presence_enabled = True
         peek_enabled = True
+        inspect_enabled = True
 
     state = presence_state or "rest"
     defs: List[Dict] = []
+
+    if state != "sleep" and inspect_enabled:
+        defs.append({
+            "type": "function",
+            "function": {
+                "name": "inspect_media",
+                "description": "Open media by its ID from the chat or the new notification. "
+                               "An optional question asks about a particular detail. An album opens in order.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "media_id": {"type": "string", "description": "ID shown next to the media"},
+                        "question": {"type": "string", "description": "Optional question about the media"},
+                    },
+                    "required": ["media_id"],
+                },
+            },
+        })
 
     if state == "dialog":
         if send_enabled:
@@ -63,12 +83,14 @@ def get_tool_definitions(presence_state: str = "rest",
                 "type": "function",
                 "function": {
                     "name": "search_memory",
-                    "description": "Find facts about the person in long-term memory. "
-                                   "Results return as a system message.",
+                    "description": "Recall facts about people across chats, or search past messages "
+                                   "from any conversation by meaning. Use messages for original wording.",
                     "parameters": {
                         "type": "object",
                         "properties": {
                             "query": {"type": "string", "description": "What to find"},
+                            "source": {"type": "string", "enum": ["facts", "messages"],
+                                       "description": "Search extracted facts (default) or the message archive."},
                         },
                         "required": ["query"],
                     },
@@ -436,16 +458,66 @@ class ToolExecutor:
                 return str(self.chat_id), None
         return None, "Укажи chat_alias из уведомления или списка чатов."
 
+    async def _handle_search_memory(self, params: Dict) -> Dict:
+        """Route recall to the fact index or the archive of original messages."""
+        source = params.get("source", "facts")
+        if source == "facts":
+            return await self._search_facts(params)
+
+        query = (params.get("query") or "").strip()
+        action = {"type": "search_memory", "source": "messages", "query": query}
+        if source != "messages" or not query:
+            return {**action, "status": "error", "error": "invalid source or empty query"}
+        if self.sandbox:
+            return {**action, "status": "searched", "results": [],
+                    "context_addon": "[Telegram message archive is unavailable in test chats]"}
+
+        from core.memory.indexer import get_indexer
+        from core.memory.message_archive import search_messages
+
+        try:
+            indexer = get_indexer(embedder=self.emb_client)
+            rows = await search_messages(indexer, None, query, limit=10)
+        except Exception as exc:
+            return {**action, "status": "error", "error": str(exc)}
+        fresh = []
+        for row in rows:
+            key = f"message:{row['message_id']}"
+            if key not in self.seen_memories:
+                fresh.append(row)
+                self.seen_memories.add(key)
+            if len(fresh) == 5:
+                break
+        # JSON quoting preserves boundaries even for multiline historical messages.
+        quotes = [{
+            "chat": row.get("chat_alias") or row.get("chat_name") or row["chat_id"],
+            "sender": row.get("user_name") or row.get("user_id"),
+            "role": row["role"],
+            "time": row["created_at"],
+            "source": row["source"],
+            "text": row["content"][:1000],
+            **({"media_id": row["media_id"], "media_description": (row.get("media_description") or "")[:1000]}
+               if row.get("media_id") else {}),
+        } for row in fresh]
+        context = json.dumps(quotes, ensure_ascii=False) if quotes else "[No new matching messages]"
+        return {**action, "status": "searched", "results": fresh, "context_addon": context}
+
     @staticmethod
     def _format_memory_context(results: list[dict]) -> str:
         lines = ["[Search results in memory:]"]
         for r in results[:5]:
             preview = (r.get("content") or "")[:200]
+            user = r.get("user_name") or r.get("user_id") or "unknown"
+            chat = r.get("source_chat_alias") or r.get("source_chat_name") or r.get("source_chat_id")
+            provenance = [f"user: {user}"]
+            if chat:
+                provenance.append(f"chat: {chat}")
+            if r.get("source_message_id"):
+                provenance.append(f"message: {r['source_message_id']}")
             score = r.get("score")
             if isinstance(score, (int, float)):
-                lines.append(f"- {preview} (relevance: {score:.2f})")
-            else:
-                lines.append(f"- {preview}")
+                provenance.append(f"relevance: {score:.2f}")
+            lines.append(f"- {preview} ({', '.join(provenance)})")
         return "\n".join(lines)
 
     @staticmethod
@@ -461,7 +533,7 @@ class ToolExecutor:
             keys.append(f"id:{mem_id}")
         content = " ".join(str(mem.get("content") or "").split()).casefold()
         if content:
-            keys.append(f"text:{content}")
+            keys.append(f"text:{mem.get('user_id') or ''}:{content}")
         return keys
 
     def _only_new(self, results: list[dict], limit: int = 5) -> list[dict]:
@@ -497,10 +569,10 @@ class ToolExecutor:
         """
         from core.db import search_memories_like
 
-        memories = search_memories_like(self.current_user_id, query, limit=5)
-        if not memories and not self.sandbox:
-            # Legacy rows with NULL user_id (same rule as the FAISS path).
-            memories = search_memories_like(None, query, limit=5)
+        if self.sandbox:
+            memories = search_memories_like(self.current_user_id, query, limit=5)
+        else:
+            memories = search_memories_like(None, query, limit=5, shared=True)
         raw_results = [{**m, "score": None} for m in memories]
         results = self._only_new(raw_results)
         if results:
@@ -522,7 +594,7 @@ class ToolExecutor:
             "error": reason or None,
         }
 
-    async def _handle_search_memory(self, params: Dict) -> Dict:
+    async def _search_facts(self, params: Dict) -> Dict:
         query = (params.get("query") or "").strip()
         if not query:
             return {
@@ -550,15 +622,11 @@ class ToolExecutor:
 
             results: list[dict] = []
             if valid_indices:
-                # Per-user isolation: never surface another user's facts.
-                # Legacy rows with NULL user_id are visible to everyone only
-                # when no per-user rows matched (backward compat).
-                memories = search_memories_by_faiss_ids(valid_indices, user_id=self.current_user_id)
-                if not memories and not self.sandbox:
-                    # Legacy rows with NULL user_id are shared only outside the
-                    # sandbox: a test chat reads exactly one synthetic user.
-                    memories = [m for m in search_memories_by_faiss_ids(valid_indices)
-                                if not m.get("user_id")]
+                if self.sandbox:
+                    memories = search_memories_by_faiss_ids(
+                        valid_indices, user_id=self.current_user_id)
+                else:
+                    memories = search_memories_by_faiss_ids(valid_indices, shared=True)
 
                 # Preserve FAISS distance order; the DB result set is unordered.
                 by_faiss = {int(m["faiss_id"]): m for m in memories
@@ -619,7 +687,7 @@ class ToolExecutor:
                     "fallback": False,
                 }
 
-            # No vector hit (empty index, wrong user, or embeddings down) —
+            # No usable vector hit (empty index or filtered candidates) —
             # SQLite keyword search keeps facts reachable.
             return self._sqlite_fallback(query, "no FAISS results")
 

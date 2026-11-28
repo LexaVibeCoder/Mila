@@ -215,8 +215,8 @@ async def test_sandbox_search_hides_legacy_null_user_rows(monkeypatch):
 
     monkeypatch.setattr(
         db, "search_memories_like",
-        lambda user_id, query, limit=5: (
-            [] if user_id else
+        lambda user_id, query, limit=5, *, shared=False: (
+            [] if not shared else
             [{"mem_id": "mem-1", "content": "legacy fact", "user_id": None}]
         ),
     )

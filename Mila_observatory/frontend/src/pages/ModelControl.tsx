@@ -1,258 +1,274 @@
-import React, { useEffect, useState } from 'react';
-import { getModelConfig, updateMainModel, updateNightModel, testModel, ModelData, TestQueryResult } from '../api/client';
+import { FormEvent, useEffect, useState } from 'react';
+import { getModelConfig, updateModelSettings, saveMediaAnalyzer, testModel, MediaAnalyzer, ModelData, TestQueryResult } from '../api/client';
+import Modal from '../components/Modal';
+import './model-control.css';
 
-const styles: Record<string, React.CSSProperties> = {
-  page: { maxWidth: '900px' },
-  title: { fontSize: '24px', fontWeight: 700, marginBottom: '24px', color: 'var(--text-primary)' },
-  section: { background: 'var(--bg-card)', borderRadius: '12px', padding: '20px', border: '1px solid var(--border)', marginBottom: '16px' },
-  sectionTitle: { fontSize: '16px', fontWeight: 600, marginBottom: '16px', color: 'var(--text-primary)' },
-  field: { marginBottom: '12px' },
-  label: { display: 'block', fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '4px' },
-  input: { width: '100%', padding: '8px 12px', background: 'var(--bg-secondary)', border: '1px solid var(--border)', borderRadius: '6px', color: 'var(--text-primary)', fontSize: '14px' },
-  textarea: { width: '100%', padding: '8px 12px', background: 'var(--bg-secondary)', border: '1px solid var(--border)', borderRadius: '6px', color: 'var(--text-primary)', fontSize: '14px', minHeight: '80px', fontFamily: 'monospace' },
-  btn: { padding: '8px 16px', background: 'var(--accent-fill)', color: '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '13px', fontWeight: 600 },
-  btnSecondary: { padding: '8px 16px', background: 'var(--bg-hover)', color: 'var(--text-primary)', border: '1px solid var(--border)', borderRadius: '6px', cursor: 'pointer', fontSize: '13px' },
-  resultBox: { background: 'var(--bg-secondary)', borderRadius: '8px', padding: '12px', marginTop: '12px', fontSize: '13px', fontFamily: 'monospace', whiteSpace: 'pre-wrap', maxHeight: '300px', overflow: 'auto' },
-  row: { display: 'flex', gap: '12px', alignItems: 'center', marginBottom: '12px' },
-  toggleHint: { fontSize: '12px', color: 'var(--text-secondary)' },
-};
+type ModelKind = keyof ModelData;
+
+const MODELS: { kind: ModelKind; title: string; purpose: string }[] = [
+  { kind: 'main', title: 'Основная модель', purpose: 'Диалоги, инструменты и нативное медиа' },
+  { kind: 'media', title: 'Медиа-модель', purpose: 'Описания вложений и ответы на вопросы о них' },
+  { kind: 'night', title: 'Ночная модель', purpose: 'Дневник, суммаризация и извлечение фактов' },
+  { kind: 'decision', title: 'Decision-модель', purpose: 'Ночная оценка отношений' },
+];
+
+const MEDIA_GROUPS = [
+  { title: 'Изображения и анимация', options: [
+    { name: 'photo', label: 'Фото', input: 'Изображение' },
+    { name: 'animation', label: 'GIF', input: 'Видео' },
+    { name: 'sticker', label: 'Стикеры', input: 'Изображение или видео' },
+  ] },
+  { title: 'Видео', options: [
+    { name: 'video', label: 'Видео', input: 'Видео' },
+    { name: 'video_note', label: 'Кружки', input: 'Видео' },
+  ] },
+  { title: 'Звук', options: [
+    { name: 'voice', label: 'Голосовые', input: 'Аудио' },
+    { name: 'audio', label: 'Аудиофайлы', input: 'Аудио' },
+  ] },
+  { title: 'Файлы', options: [
+    { name: 'document', label: 'Документы', input: 'Файл, например PDF' },
+  ] },
+];
+const MEDIA_OPTIONS = MEDIA_GROUPS.flatMap(group => group.options);
+const REASONING_LEVELS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+
+type Field = { name: string; label: string; type?: string; step?: string; min?: string; max?: string };
+const CONNECTION: Field[] = [{ name: 'model', label: 'Модель' }, { name: 'api_base', label: 'Адрес API' }];
+const GENERATION: Field[] = [
+  { name: 'temperature', label: 'Температура', type: 'number', step: 'any', min: '0', max: '2' },
+  { name: 'max_tokens', label: 'Лимит токенов', type: 'number', min: '1' },
+];
+
+function ModelSettings({ kind, values, onSave, analyzer, assigned = new Set<string>() }: {
+  kind: ModelKind; values: Record<string, unknown>; onSave: (data: ModelData) => void;
+  analyzer?: MediaAnalyzer; assigned?: Set<string>;
+}) {
+  const generation = kind !== 'decision';
+  const isAnalyzer = kind === 'media';
+  const [fields, setFields] = useState<Record<string, string>>(() => ({
+    ...Object.fromEntries(Object.entries(values).map(([name, value]) => [name, String(value ?? '')])),
+    extra_body: JSON.stringify(values.extra_body ?? {}, null, 2),
+  }));
+  const [nativeMedia, setNativeMedia] = useState<Record<string, boolean>>(
+    () => isAnalyzer ? Object.fromEntries((analyzer?.kinds ?? []).map(name => [name, true]))
+      : (values.native_media ?? {}) as Record<string, boolean>,
+  );
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  function update(name: string, value: string) {
+    setFields(previous => ({ ...previous, [name]: value }));
+  }
+
+  function field({ name, label, ...attributes }: Field) {
+    return (
+      <label className="model-field" key={name}>
+        <span>{label}</span>
+        <input {...attributes} required={isAnalyzer && name === 'model'} value={fields[name] ?? ''} onChange={event => update(name, event.target.value)} />
+      </label>
+    );
+  }
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError('');
+    const params: Record<string, unknown> = {};
+    try {
+      for (const { name } of CONNECTION) {
+        if (isAnalyzer || !generation || fields[name]?.trim()) params[name] = (fields[name] ?? '').trim();
+      }
+      if (generation) {
+        for (const { name } of GENERATION) {
+          if (fields[name]) params[name] = Number(fields[name]);
+        }
+        if (!isAnalyzer) params.tool_choice = fields.tool_choice || (kind === 'night' ? 'required' : 'auto');
+        params.reasoning_effort = fields.reasoning_effort || (isAnalyzer ? null : 'none');
+        const extra = JSON.parse(fields.extra_body || '{}');
+        if (!extra || typeof extra !== 'object' || Array.isArray(extra)) {
+          throw new Error('Дополнительные параметры должны быть объектом JSON.');
+        }
+        params.extra_body = extra;
+      }
+      if (kind === 'main') params.native_media = nativeMedia;
+      if (isAnalyzer) params.kinds = MEDIA_OPTIONS.filter(({ name }) => nativeMedia[name]).map(({ name }) => name);
+      setSaving(true);
+      onSave(await (isAnalyzer ? saveMediaAnalyzer(analyzer?.id, params) : updateModelSettings(kind, params)));
+    } catch (exception) {
+      setError(exception instanceof Error ? exception.message : String(exception));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form className="model-form" onSubmit={save}>
+      {CONNECTION.map(field)}
+      {isAnalyzer && <p className="model-hint">Ключ берётся из окружения. Пустой адрес использует адрес основной модели из окружения.</p>}
+      {kind === 'decision' && <p className="model-hint">Базовый адрес OpenRouter Decisions API. Путь /decisions добавляется автоматически. Ключ берётся из окружения.</p>}
+      {generation && (
+        <>
+          <div className="model-field-grid">{GENERATION.map(field)}</div>
+          {!isAnalyzer && <label className="model-field">
+            <span>Вызов инструментов</span>
+            <select value={fields.tool_choice || (kind === 'night' ? 'required' : 'auto')}
+              onChange={event => update('tool_choice', event.target.value)}>
+              <option value="auto">auto · модель решает</option>
+              <option value="none">none · отключён</option>
+              {(kind === 'night' || fields.tool_choice === 'required') &&
+                <option value="required">{kind === 'night' ? 'required · обязательный вызов' : 'required · используется auto'}</option>}
+            </select>
+          </label>}
+          <label className="model-field">
+            <span>Глубина рассуждений (reasoning_effort)</span>
+            <select value={fields.reasoning_effort || (isAnalyzer ? '' : 'none')} onChange={event => update('reasoning_effort', event.target.value)}>
+              {isAnalyzer && <option value="">По умолчанию у провайдера</option>}
+              {REASONING_LEVELS.map(level => <option key={level}>{level}</option>)}
+            </select>
+          </label>
+          <label className="model-field">
+            <span>Дополнительные параметры запроса (JSON)</span>
+            <textarea spellCheck={false} value={fields.extra_body} onChange={event => update('extra_body', event.target.value)} />
+          </label>
+        </>
+      )}
+      {(kind === 'main' || isAnalyzer) && (
+        <fieldset>
+          <legend>{isAnalyzer ? 'Типы медиа для анализа' : 'Нативное медиа'}</legend>
+          <p className="model-hint">{isAnalyzer
+            ? 'Каждый тип можно назначить одной модели. Уже назначенные типы недоступны.'
+            : 'Под каждым типом указан формат данных, который должна понимать основная модель.'}</p>
+          {MEDIA_GROUPS.map(({ title, options }) => (
+            <div className="model-media-group" key={title}>
+              <h3>{title}</h3>
+              <div className="model-media-grid">
+                {options.map(({ name, label, input }) => (
+                  <label className="model-media-option" key={name}>
+                    <span>{label}<small>{assigned.has(name) ? `${input} · занято` : input}</small></span>
+                    <input type="checkbox" role="switch" checked={nativeMedia[name] ?? false}
+                      disabled={assigned.has(name)}
+                      onChange={event => {
+                        const enabled = event.target.checked;
+                        setNativeMedia(previous => ({ ...previous, [name]: enabled }));
+                      }} />
+                  </label>
+                ))}
+              </div>
+            </div>
+          ))}
+        </fieldset>
+      )}
+      {error && <p role="alert" className="model-error">{error}</p>}
+      <button className="model-primary" type="submit" disabled={saving || (isAnalyzer && !analyzer && !Object.values(nativeMedia).some(Boolean))}>{saving ? 'Сохраняем…' : 'Сохранить изменения'}</button>
+    </form>
+  );
+}
+
+function MediaSettings({ analyzers, onSave }: { analyzers: MediaAnalyzer[]; onSave: (data: ModelData) => void }) {
+  const [editing, setEditing] = useState<MediaAnalyzer | 'new' | null>(null);
+  const analyzer = editing && editing !== 'new' ? editing : undefined;
+  const assigned = new Set(analyzers.filter(row => row.id !== analyzer?.id).flatMap(row => row.kinds));
+  if (editing) {
+    return <>
+      <button className="btn-subtle" type="button" onClick={() => setEditing(null)}>К списку моделей</button>
+      <ModelSettings kind="media" values={analyzer ?? { temperature: 0.7, max_tokens: 8192 }}
+        analyzer={analyzer} assigned={assigned} onSave={data => {
+          setEditing(null);
+          onSave(data);
+        }} />
+    </>;
+  }
+  const full = MEDIA_OPTIONS.every(({ name }) => assigned.has(name));
+  return <div className="model-form">
+    {analyzers.map(row => (
+      <button type="button" className="model-card" key={row.id} onClick={() => setEditing(row)}>
+        <strong>{row.model}</strong>
+        <span>{MEDIA_OPTIONS.filter(({ name }) => row.kinds.includes(name)).map(({ label }) => label).join(', ') || 'Типы ещё не назначены'}</span>
+      </button>
+    ))}
+    <button type="button" className="model-primary" disabled={full} onClick={() => setEditing('new')}>Добавить модель</button>
+    {full && <p className="model-hint">Все типы распределены. Снимите назначение одного из типов, чтобы добавить модель.</p>}
+  </div>;
+}
 
 export default function ModelControl() {
   const [config, setConfig] = useState<ModelData | null>(null);
-  const [mainForm, setMainForm] = useState<Record<string, string>>({});
-  const [nightForm, setNightForm] = useState<Record<string, string>>({});
+  const [selected, setSelected] = useState<ModelKind | null>(null);
   const [testPrompt, setTestPrompt] = useState('Say hello and introduce yourself briefly.');
   const [testResult, setTestResult] = useState<TestQueryResult | null>(null);
   const [testLoading, setTestLoading] = useState(false);
-  const [msg, setMsg] = useState('');
+  const [message, setMessage] = useState('');
+  const selectedModel = MODELS.find(item => item.kind === selected);
 
   useEffect(() => {
-    getModelConfig().then(d => {
-      setConfig(d);
-      const m = (d.main || {}) as Record<string, unknown>;
-      const n = (d.night || {}) as Record<string, unknown>;
-      setMainForm({
-        model: String(m.model || ''),
-        api_base: String(m.api_base || ''),
-        temperature: String(m.temperature ?? ''),
-        max_tokens: String(m.max_tokens ?? ''),
-        tool_choice: String(m.tool_choice || 'auto'),
-        reasoning_effort: String(m.reasoning_effort ?? 'none'),
-        extra_body: JSON.stringify(m.extra_body ?? {}, null, 2),
-      });
-      setNightForm({
-        model: String(n.model || ''),
-        api_base: String(n.api_base || ''),
-        temperature: String(n.temperature ?? ''),
-        max_tokens: String(n.max_tokens ?? ''),
-        tool_choice: String(n.tool_choice || 'required'),
-        reasoning_effort: String(n.reasoning_effort ?? 'none'),
-        extra_body: JSON.stringify(n.extra_body ?? {}, null, 2),
-      });
-    }).catch(e => setMsg(`Ошибка: ${String(e)}`));
+    getModelConfig().then(setConfig).catch(error => setMessage(`Ошибка: ${String(error)}`));
   }, []);
 
-  const parseExtraBody = (raw: string): Record<string, unknown> | null => {
-    if (!raw.trim()) return {};
-    try {
-      const parsed = JSON.parse(raw);
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        setMsg('Ошибка: extra_body должен быть объектом JSON');
-        return null;
-      }
-      return parsed as Record<string, unknown>;
-    } catch (e: unknown) {
-      setMsg(`Ошибка в JSON extra_body: ${e instanceof Error ? e.message : e}`);
-      return null;
-    }
-  };
-
-  const saveMain = async () => {
-    const extraBody = parseExtraBody(mainForm.extra_body || '');
-    if (extraBody === null) return;
-    try {
-      const params: Record<string, unknown> = {};
-      if (mainForm.model) params.model = mainForm.model;
-      if (mainForm.api_base) params.api_base = mainForm.api_base;
-      if (mainForm.temperature) params.temperature = parseFloat(mainForm.temperature);
-      if (mainForm.max_tokens) params.max_tokens = parseInt(mainForm.max_tokens);
-      if (mainForm.tool_choice) params.tool_choice = mainForm.tool_choice;
-      if (mainForm.reasoning_effort) params.reasoning_effort = mainForm.reasoning_effort;
-      params.extra_body = extraBody;
-      await updateMainModel(params);
-      setMsg('Дневная модель обновлена');
-    } catch (e: unknown) { setMsg(`Ошибка: ${e instanceof Error ? e.message : e}`); }
-  };
-
-  const saveNight = async () => {
-    const extraBody = parseExtraBody(nightForm.extra_body || '');
-    if (extraBody === null) return;
-    try {
-      const params: Record<string, unknown> = {};
-      if (nightForm.model) params.model = nightForm.model;
-      if (nightForm.api_base) params.api_base = nightForm.api_base;
-      if (nightForm.temperature) params.temperature = parseFloat(nightForm.temperature);
-      if (nightForm.max_tokens) params.max_tokens = parseInt(nightForm.max_tokens);
-      if (nightForm.tool_choice) params.tool_choice = nightForm.tool_choice;
-      if (nightForm.reasoning_effort) params.reasoning_effort = nightForm.reasoning_effort;
-      params.extra_body = extraBody;
-      await updateNightModel(params);
-      setMsg('Ночная модель обновлена');
-    } catch (e: unknown) { setMsg(`Ошибка: ${e instanceof Error ? e.message : e}`); }
-  };
-
-  const runTest = async () => {
+  async function runTest(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
     setTestLoading(true);
     setTestResult(null);
+    setMessage('');
     try {
-      const r = await testModel(testPrompt, 'main');
-      setTestResult(r);
-    } catch (e: unknown) { setMsg(`Ошибка: ${e instanceof Error ? e.message : e}`); }
-    setTestLoading(false);
-  };
-
-  const renderToolChoice = (value: string, night: boolean, onChange: (choice: string) => void) => (
-    <label style={styles.label}>Вызов инструментов
-      <select style={styles.input} value={value} onChange={event => onChange(event.target.value)}>
-        <option value="auto">auto · модель решает</option>
-        <option value="none">none · отключён</option>
-        {(night || value === 'required') && <option value="required">
-          {night ? 'required · обязательный вызов' : 'required · дневной пайплайн использует auto'}
-        </option>}
-      </select>
-    </label>
-  );
-
-  const renderReasoning = (
-    id: string,
-    effort: string,
-    extraBody: string,
-    onEffortChange: (v: string) => void,
-    onExtraBodyChange: (v: string) => void,
-  ) => (
-    <>
-      <div style={styles.field}>
-        <label htmlFor={id + "-effort"} style={styles.label}>Глубина рассуждений (reasoning_effort)</label>
-        <select id={id + "-effort"}
-          style={styles.input}
-          value={effort || 'none'}
-          onChange={e => onEffortChange(e.target.value)}
-        >
-          <option value="none">none — не размышлять</option>
-          <option value="minimal">minimal</option>
-          <option value="low">low</option>
-          <option value="medium">medium</option>
-          <option value="high">high</option>
-          <option value="xhigh">xhigh</option>
-          <option value="max">max</option>
-        </select>
-        <div style={styles.toggleHint}>
-          OpenRouter: effort уйдёт в extra_body.reasoning.effort. Остальные
-          (OpenAI/LM Studio/Ollama) — в reasoning_effort. Учтите, что
-          reasoning-токены входят в max_tokens.
-        </div>
-      </div>
-      <div style={styles.field}>
-        <label htmlFor={id + "-extra"} style={styles.label}>Extra Body (JSON, опционально)</label>
-        <textarea id={id + "-extra"}
-          style={styles.textarea}
-          value={extraBody}
-          onChange={e => onExtraBodyChange(e.target.value)}
-          placeholder='{"chat_template_kwargs": {"enable_thinking": true}}'
-        />
-        <div style={styles.toggleHint}>
-          Нестандартные поля провайдера (например chat_template_kwargs для
-          llama.cpp). Объединяются с reasoning-настройкой.
-        </div>
-      </div>
-    </>
-  );
+      setTestResult(await testModel(testPrompt, 'main'));
+    } catch (error) {
+      setMessage(`Ошибка: ${String(error)}`);
+    } finally {
+      setTestLoading(false);
+    }
+  }
 
   return (
-    <div style={styles.page}>
-      <h1 style={styles.title}>Модели</h1>
-      {msg && <div role="status" style={{ color: msg.startsWith('Ошибка') ? 'var(--error)' : 'var(--success)', marginBottom: '12px', fontSize: '13px' }}>{msg}</div>}
-
-      <div style={styles.section}>
-        <h2 style={styles.sectionTitle}>Дневная модель</h2>
-        <div style={styles.field}>
-          <label htmlFor="main-model" style={styles.label}>Модель</label>
-          <input id="main-model" style={styles.input} value={mainForm.model || ''} onChange={e => setMainForm({...mainForm, model: e.target.value})} />
-        </div>
-        <div style={styles.field}>
-          <label htmlFor="main-api_base" style={styles.label}>Адрес API</label>
-          <input id="main-api_base" style={styles.input} value={mainForm.api_base || ''} onChange={e => setMainForm({...mainForm, api_base: e.target.value})} />
-        </div>
-        <div style={{ ...styles.row, gap: '12px' }}>
-          <div style={{ flex: 1 }}>
-            <label htmlFor="main-temperature" style={styles.label}>Температура</label>
-            <input id="main-temperature" style={styles.input} type="number" step="0.1" min="0" max="2" value={mainForm.temperature || ''} onChange={e => setMainForm({...mainForm, temperature: e.target.value})} />
-          </div>
-          <div style={{ flex: 1 }}>
-            <label htmlFor="main-max_tokens" style={styles.label}>Лимит токенов</label>
-            <input id="main-max_tokens" style={styles.input} type="number" step="100" min="100" max="32000" value={mainForm.max_tokens || ''} onChange={e => setMainForm({...mainForm, max_tokens: e.target.value})} />
-          </div>
-        </div>
-        {renderToolChoice(mainForm.tool_choice || 'auto', false, v => setMainForm({...mainForm, tool_choice: v}))}
-        {renderReasoning(
-          'main',
-          mainForm.reasoning_effort || 'none',
-          mainForm.extra_body || '{}',
-          v => setMainForm({...mainForm, reasoning_effort: v}),
-          v => setMainForm({...mainForm, extra_body: v}),
-        )}
-        <button style={styles.btn} disabled={!config} onClick={saveMain}>Сохранить изменения</button>
+    <div className="models-page">
+      <h1>Модели</h1>
+      {message && <p role="status">{message}</p>}
+      <div className="model-cards">
+        {MODELS.map(({ kind, title, purpose }) => {
+          const settings = config?.[kind];
+          const names = kind === 'media' ? config?.media.analyzers.map(row => row.model)
+            : settings && [config?.[kind].model].filter(Boolean);
+          return (
+            <button type="button" className="model-card" key={kind} disabled={!settings}
+              aria-haspopup="dialog" onClick={() => { setMessage(''); setSelected(kind); }}>
+              <strong>{title}</strong>
+              <span>{purpose}</span>
+              <span className="model-card-id">{names?.length ? [...new Set(names)].join(' · ') : settings ? 'Модель не задана' : 'Загрузка…'}</span>
+            </button>
+          );
+        })}
       </div>
-
-      <div style={styles.section}>
-        <h2 style={styles.sectionTitle}>Ночная модель</h2>
-        <div style={styles.field}>
-          <label htmlFor="night-model" style={styles.label}>Модель</label>
-          <input id="night-model" style={styles.input} value={nightForm.model || ''} onChange={e => setNightForm({...nightForm, model: e.target.value})} />
-        </div>
-        <div style={styles.field}>
-          <label htmlFor="night-api_base" style={styles.label}>Адрес API</label>
-          <input id="night-api_base" style={styles.input} value={nightForm.api_base || ''} onChange={e => setNightForm({...nightForm, api_base: e.target.value})} />
-        </div>
-        <div style={{ ...styles.row, gap: '12px' }}>
-          <div style={{ flex: 1 }}>
-            <label htmlFor="night-temperature" style={styles.label}>Температура</label>
-            <input id="night-temperature" style={styles.input} type="number" step="0.1" min="0" max="2" value={nightForm.temperature || ''} onChange={e => setNightForm({...nightForm, temperature: e.target.value})} />
+      <section className="model-playground">
+        <h2>Проверка основной модели</h2>
+        <form className="model-form" onSubmit={runTest}>
+          <label className="model-field">
+            <span>Тестовый запрос</span>
+            <textarea value={testPrompt} onChange={event => setTestPrompt(event.target.value)} />
+          </label>
+          <button className="model-primary" type="submit" disabled={testLoading || !testPrompt.trim()}>
+            {testLoading ? 'Отправка…' : 'Отправить запрос'}
+          </button>
+        </form>
+        {testResult && <div className="model-result">
+          <p className="model-hint">{testResult.model} · {testResult.timing}</p>
+          <div role="status" className={testResult.success ? undefined : 'model-error'}>
+            {testResult.success ? testResult.response : testResult.error}
           </div>
-          <div style={{ flex: 1 }}>
-            <label htmlFor="night-max_tokens" style={styles.label}>Лимит токенов</label>
-            <input id="night-max_tokens" style={styles.input} type="number" step="100" min="100" max="32000" value={nightForm.max_tokens || ''} onChange={e => setNightForm({...nightForm, max_tokens: e.target.value})} />
-          </div>
-        </div>
-        {renderToolChoice(nightForm.tool_choice || 'required', true, v => setNightForm({...nightForm, tool_choice: v}))}
-        {renderReasoning(
-          'night',
-          nightForm.reasoning_effort || 'none',
-          nightForm.extra_body || '{}',
-          v => setNightForm({...nightForm, reasoning_effort: v}),
-          v => setNightForm({...nightForm, extra_body: v}),
-        )}
-        <button style={styles.btn} disabled={!config} onClick={saveNight}>Сохранить изменения</button>
-      </div>
-
-      <div style={styles.section}>
-        <h2 style={styles.sectionTitle}>Проверка дневной модели</h2>
-        <div style={styles.field}>
-          <label htmlFor="test-prompt" style={styles.label}>Тестовый запрос</label>
-          <textarea id="test-prompt" style={styles.textarea} value={testPrompt} onChange={e => setTestPrompt(e.target.value)} />
-        </div>
-        <button style={styles.btn} onClick={runTest} disabled={testLoading || !testPrompt.trim()}>
-          {testLoading ? 'Отправка…' : 'Отправить запрос'}
-        </button>
-        {testResult && (
-          <div style={styles.resultBox}>
-            <div style={{ color: 'var(--text-secondary)', marginBottom: '8px' }}>
-              {testResult.model} · {testResult.timing} · {testResult.success ? 'Успешно' : 'Ошибка'}
-            </div>
-            {testResult.success ? testResult.response : <span style={{ color: 'var(--error)' }}>{testResult.error}</span>}
-          </div>
-        )}
-      </div>
+        </div>}
+      </section>
+      {selected && selectedModel && config && (
+        <Modal title={selectedModel.title} onClose={() => setSelected(null)}>
+          {selected === 'media' ? (
+            <MediaSettings analyzers={config.media.analyzers} onSave={data => {
+              setConfig(data);
+              setMessage('Настройки сохранены.');
+            }} />
+          ) : <ModelSettings key={selected} kind={selected} values={config[selected]} onSave={data => {
+            setConfig(data);
+            setSelected(current => current === selected ? null : current);
+            setMessage('Настройки сохранены.');
+          }} />}
+        </Modal>
+      )}
     </div>
   );
 }

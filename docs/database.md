@@ -113,7 +113,7 @@ CREATE TABLE chunks (
     user_id TEXT,
     content TEXT,                   -- "" у молчаливых ответов; плейсхолдер у медиа
     llm_full_response TEXT,         -- полный thoughts/ответ LLM
-    type TEXT DEFAULT 'raw',        -- всегда 'raw'
+    type TEXT DEFAULT 'raw',        -- 'raw' либо восстановленный 'archive_context'
     faiss_id INTEGER,               -- id в faiss_chunks.index (NULL = очередь)
     token_count INTEGER,            -- обычно 0
     time_start TEXT,                -- UTC isoformat
@@ -124,6 +124,14 @@ CREATE TABLE chunks (
 ```
 
 `kind`/`media_path` добавляются миграцией `_migrate_multimedia()`.
+
+### message_archive
+
+Метаданные архивной записи ссылаются на `chunks.chunk_id`. Поле `role`
+различает реплики собеседника и аккаунта Милы. Уникальность пары
+`(chat_id, telegram_message_id)` защищает от повторной доставки обновлений.
+Для восстановленных строк рабочего буфера используется отдельная уникальная
+пара `(chat_id, context_entry_id)`. Подробнее — [память](memory.md#архив-сообщений).
 
 ### memories
 
@@ -146,7 +154,11 @@ CREATE TABLE memories (
 );
 ```
 
-Поиск по памяти всегда фильтруется по `user_id` (см. [memory.md](memory.md)).
+В живом диалоге поиск охватывает факты всех собеседников. Поле `user_id` указывает, к кому относится факт (см. [memory.md](memory.md)).
+
+### media_assets
+
+Связывает медиа с `chunks.chunk_id`. `message_id` и `file_id` используются для повторного скачивания. `media_key` совпадает у всех элементов фотоальбома и служит ID инструмента. `description` содержит текст анализа, `retired` обозначает переход в текстовый режим, а `retry_at` и `failures` позволяют продолжать фоновые попытки после перезапуска. `local_path` и `cached_at` относятся к семидневному кэшу. Подпись в `chunks.content` сохраняется отдельно.
 
 ### media_logs
 
@@ -164,8 +176,7 @@ CREATE TABLE media_logs (
 );
 ```
 
-Заполняется при скачивании фото/войса; `vlm_description` — плейсхолдер текста
-(отдельного captioner-а нет, описание даёт main LLM нативно). При ночной
+Таблица сохраняется для совместимости со старым хранилищем фото и голосовых. При ночной
 суммаризации `detach_media_by_chunk_ids()` очищает `chunks.media_path` и
 `media_logs.file_path`, выставляет `detached_at`, чтобы не оставалось путей к
 удалённым файлам. Сами файлы до commit не удаляются, а переносятся в

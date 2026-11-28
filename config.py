@@ -4,6 +4,7 @@ from urllib.parse import urlparse, urlunparse
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from dotenv import load_dotenv
+from core.media_models import EnvironmentAnalyzer
 
 LOAD_DOTENV = os.environ.get("MILA_LOAD_DOTENV") != "0"
 if LOAD_DOTENV:
@@ -53,6 +54,28 @@ class Settings(BaseSettings):
     LLM_API_KEY: str
     # Optional separate key for the night LLM. Empty = use LLM_API_KEY.
     NIGHT_LLM_API_KEY: str = ""
+
+    MEDIA_LLM_MODEL: str = ""
+    MEDIA_ANALYZERS: list[EnvironmentAnalyzer] = []
+    MEDIA_LLM_API_BASE: str = ""
+    MEDIA_LLM_API_KEY: str = ""
+    MEDIA_VISUAL_MODEL: str = ""
+    MEDIA_VISUAL_API_BASE: str = ""
+    MEDIA_VISUAL_API_KEY: str = ""
+    MEDIA_AUDIO_MODEL: str = ""
+    MEDIA_AUDIO_API_BASE: str = ""
+    MEDIA_AUDIO_API_KEY: str = ""
+
+    @field_validator("MEDIA_ANALYZERS")
+    @classmethod
+    def validate_media_analyzers(cls, rows):
+        ids = [row.id for row in rows]
+        kinds = [kind for row in rows for kind in row.kinds]
+        if len(ids) != len(set(ids)) or any(id.startswith("legacy-") for id in ids):
+            raise ValueError("MEDIA_ANALYZERS requires unique IDs outside the legacy- prefix")
+        if len(kinds) != len(set(kinds)) or any(not row.kinds for row in rows):
+            raise ValueError("MEDIA_ANALYZERS requires unique media assignments and at least one type per model")
+        return rows
     
     # Main LLM (Brain - daytime)
     MAIN_LLM_MODEL: str

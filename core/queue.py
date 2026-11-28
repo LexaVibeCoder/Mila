@@ -18,15 +18,16 @@ from pytdbot import types
 from config import settings
 from core.db import (
     ensure_user_exists, ensure_chat_exists, get_user_info,
-    get_user_display_name, log_media,
+    get_user_display_name,
 )
 from core.delivery import TurnContext, deliver_messages
 from core.memory.indexer import get_indexer
+from core.media_context import ALBUM_QUIET_SECONDS, register_media
 from core.context.buffer import push_message
 from core.needs.tracker import get_tracker as get_needs_tracker
 from core.presence import get_presence
 from core.tg_adapter import (
-    normalize_event, download_notification_media,
+    normalize_event,
     parse_chat_action_update, is_typing_like_action, is_cancel_action,
     notify_pipeline_error,
 )
@@ -53,10 +54,10 @@ class MessageCoordinate:
     def __init__(self, bot):
         self.bot = bot
         self._events = {}      # chat_id -> asyncio.Event (wake-up signal)
-        self._pending = {}     # chat_id -> list[str] (text accumulated this batch)
+        self._pending = {}     # chat_id -> list[(Telegram message ID, text)]
         self._tasks = {}       # chat_id -> asyncio.Task
         self._chat_user = {}   # chat_id -> sender user_id (for persona/pipeline)
-        self._batch_media = {} # chat_id -> {"image_data_urls": [...], "audio": (b64, fmt)|None}
+        self._batch_media = {} # chat_id -> media chunk IDs for the next turn
         self.turn_lock = asyncio.Lock()  # one global Mila, including proactive turns
         self._revisions: dict[str, int] = {}
         # Peer typing state: chat_id -> monotonic timestamp of last
@@ -134,36 +135,18 @@ class MessageCoordinate:
         ensure_user_exists(user_id, notif.sender_name)
         ensure_chat_exists(chat_id, notif.chat_name)
 
-        # Download photo/voice for native LLM input (best-effort).
-        local_path = None
-        if notif.kind in ("photo", "voice"):
-            try:
-                local_path = await download_notification_media(
-                    client, notif, max_mb=getattr(settings, "MAX_MEDIA_MB", 20))
-            except Exception as e:
-                print(f"[Media] download skipped: {e}")
-            if local_path:
-                # Persist to MEDIA_DIR so history can re-attach it a few
-                # turns later (TDLib cache alone is not reliable).
-                try:
-                    from core.media import persist_media_file
-                    persisted = persist_media_file(local_path, chat_id, notif.kind)
-                    if persisted:
-                        local_path = persisted
-                except Exception as e:
-                    print(f"[Media] persist skipped: {e}")
-                notif.local_path = local_path
-                try:
-                    log_media(chat_id, user_id, local_path, placeholder[:200])
-                except Exception:
-                    pass
-
         # If Mila is sleeping — save first (so sleep summarizers see it),
         # then link the message to the active sleep session.
         from core.sleep.manager import is_sleeping, queue_incoming_message
-        if is_sleeping():
-            chunk_id = self._add_chunk(chat_id, user_id, placeholder, token_count=0,
-                                       type='raw', kind=notif.kind, media_path=local_path)
+        sleeping = is_sleeping()
+        chunk_id = self._add_chunk(
+            chat_id, user_id, placeholder, kind=notif.kind,
+            telegram_message_id=notif.message_id or None, role="user",
+            created_at=getattr(message, "date", None),
+        )
+        if chunk_id and notif.file_id:
+            register_media(notif, chunk_id)
+        if sleeping:
             try:
                 push_message(chat_id, placeholder, source_chunk_id=chunk_id,
                              kind=notif.kind)
@@ -173,52 +156,20 @@ class MessageCoordinate:
             print(f"[Sleep] Message saved+queued from {user_id[:8]}... in {chat_id[:8]}...")
             return
 
-        chunk_id = self._add_chunk(chat_id, user_id, placeholder, token_count=0,
-                                   type='raw', kind=notif.kind, media_path=local_path)
-
         # Push to working memory now so it appears in the pending batch.
         push_message(chat_id, placeholder, source_chunk_id=chunk_id,
                      kind=notif.kind)
 
         # Accumulate text for this batch.
-        self._pending.setdefault(chat_id, []).append(placeholder)
+        self._pending.setdefault(chat_id, []).append((notif.message_id, placeholder))
         self._revisions[chat_id] = self._revisions.get(chat_id, 0) + 1
         self._chat_user[chat_id] = user_id
 
-        # Accumulate native media for the current batch.
-        # _batch_media holds current-batch bytes only; history bytes are
-        # re-attached later in pipeline from chunks.media_path (last 3
-        # photos + last 2 audios).
-        if local_path:
-            try:
-                from core.media import encode_image_for_llm, encode_audio_for_llm
-                slot = self._batch_media.setdefault(
-                    chat_id, {"image_data_urls": [], "audios": [],
-                              "image_paths": [], "audio_paths": [],
-                              "event_lines": []})
-                slot.setdefault("image_data_urls", [])
-                slot.setdefault("audios", [])
-                slot.setdefault("image_paths", [])
-                slot.setdefault("audio_paths", [])
-                slot.setdefault("event_lines", [])
-                if slot.get("audio") and not slot["audios"]:
-                    slot["audios"].append(slot.pop("audio"))
-                if notif.kind == "photo":
-                    url = encode_image_for_llm(local_path)
-                    if url:
-                        slot["image_data_urls"].append(url)
-                        slot["image_paths"].append(local_path)
-                elif notif.kind == "voice":
-                    audio = encode_audio_for_llm(local_path)
-                    if audio:
-                        slot["audios"].append(audio)
-                        slot["audio_paths"].append(local_path)
-                try:
-                    slot["event_lines"].append(notif.llm_event_line())
-                except Exception:
-                    pass
-            except Exception as e:
-                print(f"[Media] encode skipped: {e}")
+        if chunk_id and notif.file_id:
+            batch = self._batch_media.setdefault(chat_id, {})
+            batch.setdefault("fresh_ids", []).append(chunk_id)
+            if notif.album_id and notif.kind == "photo":
+                batch["album"] = True
 
         # Wake the worker (or start one if none running).
         event = self._events.setdefault(chat_id, asyncio.Event())
@@ -282,15 +233,18 @@ class MessageCoordinate:
             raise
 
     async def _debounce(self, chat_id: str):
-        """Wake-on-every-notification: return on next tick (no quiet window).
-
-        Typing-wait below still protects against interrupting the human.
-        MESSAGE_DEBOUNCE_SECONDS is intentionally ignored in v1 presence model.
-        """
+        """Wait for a brief quiet window only while collecting photo albums."""
         event = self._events[chat_id]
         event.clear()
-        await asyncio.sleep(0)
-        return
+        if not self._batch_media.get(chat_id, {}).get("album"):
+            await asyncio.sleep(0)
+            return
+        while True:
+            try:
+                await asyncio.wait_for(event.wait(), timeout=ALBUM_QUIET_SECONDS)
+            except TimeoutError:
+                return
+            event.clear()
 
     async def _wait_typing(self, chat_id: str, event: asyncio.Event, budget: float) -> float:
         """Wait for typing and its grace period, spending only this batch's remaining budget."""
@@ -331,7 +285,7 @@ class MessageCoordinate:
             return "typing"
         return None
 
-    def _restore_pending(self, chat_id: str, batch_text: str, media: dict | None = None) -> None:
+    def _restore_pending(self, chat_id: str, pending: list, media: dict | None = None) -> None:
         """Put a drained-but-undelivered batch back to the front of the queue.
 
         Called when a run is aborted (new message / peer typing) after its
@@ -339,15 +293,17 @@ class MessageCoordinate:
         with an empty queue and the turn would be silently dropped.
         Restarting is cheap — pre-drain checks return before any LLM call.
         """
-        if not (batch_text or "").strip():
+        if not pending:
             return
         current = self._pending.get(chat_id) or []
-        self._pending[chat_id] = [batch_text] + current
+        self._pending[chat_id] = pending + current
         if media:
             slot = self._batch_media.setdefault(chat_id, {})
-            for key in ("image_data_urls", "audios", "image_paths", "audio_paths", "event_lines"):
+            for key in ("fresh_ids", "image_data_urls", "audios", "image_paths", "audio_paths", "event_lines"):
                 if media.get(key):
                     slot[key] = list(media[key]) + list(slot.get(key) or [])
+            if media.get("album"):
+                slot["album"] = True
 
     async def _generate_for_chat(self, client, chat_id: str, *, allow_typing_abort: bool = True) -> bool:
         """Send the accumulated batch to the pipeline.
@@ -364,6 +320,7 @@ class MessageCoordinate:
             from core.sleep.manager import is_sleeping as _is_sleeping
             if _is_sleeping():
                 self._pending.pop(chat_id, None)
+                self._batch_media.pop(chat_id, None)
                 print("[Batch] Mila sleeping — drop batch (saved, no reply)")
                 return False
         except Exception:
@@ -381,26 +338,13 @@ class MessageCoordinate:
 
         pending = self._pending.get(chat_id, [])
         self._pending[chat_id] = []
-        batch_text = "\n".join(pending) if pending else ""
+        ordered = sorted(pending, key=lambda item: item[0] if isinstance(item, tuple) else 0)
+        batch_text = "\n".join(item[1] if isinstance(item, tuple) else item for item in ordered)
         if not batch_text.strip():
             return False
 
-        media = self._batch_media.pop(chat_id, None)
-        if media:
-            if media.get("audio") and not media.get("audios"):
-                media["audios"] = [media.pop("audio")]
-            media.pop("audio", None)
-            lines = media.get("event_lines") or []
-            if lines:
-                media["event_line"] = "\n".join(lines)
-            media["chat_id"] = chat_id
-            if not media.get("image_data_urls") and not media.get("audios") \
-                    and not media.get("event_line"):
-                media = {"chat_id": chat_id}
-        else:
-            # Text-only turn: still pass chat_id so pipeline can re-attach
-            # recent history media (last 3 photos + 2 audios).
-            media = {"chat_id": chat_id}
+        media = self._batch_media.pop(chat_id, {})
+        media["chat_id"] = chat_id
 
         bot = self.bot
         # Actual sender (fixes old bug where pipeline.user_id stayed "system",
@@ -555,7 +499,7 @@ class MessageCoordinate:
                     reason = interrupted()
                     if reason is not None:
                         if not sent_any and not has_silence_action:
-                            self._restore_pending(chat_id, batch_text, media)
+                            self._restore_pending(chat_id, pending, media)
                         print(f"[Batch] Interrupted during generation ({reason}) — batch restored")
                         return True
 
@@ -590,7 +534,7 @@ class MessageCoordinate:
                             # Interrupted before send → restart batch.
                             post_check = interrupted()
                             if post_check is not None and not sent_any:
-                                self._restore_pending(chat_id, batch_text, media)
+                                self._restore_pending(chat_id, pending, media)
                                 return True
                     elif etype == "silence":
                         has_silence_action = True
@@ -612,7 +556,7 @@ class MessageCoordinate:
             post_reason = interrupted()
             if post_reason is not None:
                 if not sent_any and not has_silence_action:
-                    self._restore_pending(chat_id, batch_text, media)
+                    self._restore_pending(chat_id, pending, media)
                 print(f"[Batch] Interrupted after generation ({post_reason}) — batch restored")
                 return True
             if not sent_any:

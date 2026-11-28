@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import mimetypes
 import os
 from dataclasses import dataclass
 from typing import Optional
@@ -35,25 +36,17 @@ def is_text_message(message: types.Message) -> bool:
     )
 
 
-async def is_private_chat(client, chat_id: int) -> bool:
-    """True if the chat is a 1-1 user chat (replaces filters.private).
-
-    Transient TDLib errors are retried once so one network blip doesn't
-    silently drop a message. Persistent errors still return False (fail
-    closed — don't treat unknown chats as private).
-    """
-    import asyncio
-    last_err = None
+async def get_private_chat(client, chat_id: int) -> types.Chat | None:
+    """Resolve a 1-1 chat, retrying once on transient TDLib failures."""
     for attempt in range(2):
         try:
             chat = await client.getChat(chat_id=chat_id)
         except Exception as e:
-            last_err = e
             if attempt == 0:
                 await asyncio.sleep(1.0)
                 continue
             print(f"[TG] getChat failed for {chat_id}: {e}")
-            return False
+            return None
         if isinstance(chat, types.Error):
             # Rate-limited / transient: retry once.
             msg = f"{chat.code} {chat.message}".lower()
@@ -65,10 +58,9 @@ async def is_private_chat(client, chat_id: int) -> bool:
                 # Unknown error shape — one retry before failing closed.
                 await asyncio.sleep(1.0)
                 continue
-            return False
-        return isinstance(chat.type, types.ChatTypePrivate)
-    print(f"[TG] getChat failed for {chat_id}: {last_err}")
-    return False
+            return None
+        return chat if isinstance(chat.type, types.ChatTypePrivate) else None
+    return None
 
 
 async def resolve_sender_name(client, message: types.Message) -> str:
@@ -111,8 +103,8 @@ async def normalize_message(client, message: types.Message) -> NormalizedMessage
 
 async def send_text(
     client, chat_id: int, text: str, *, disable_web_page_preview: bool = False,
-) -> None:
-    """Send a text message with one retry on 429/flood, raising on failure."""
+) -> types.Message:
+    """Return the Telegram message confirmed by TDLib, raising on failure."""
     import random
     last_error: Exception | None = None
     for attempt in range(3):
@@ -120,7 +112,7 @@ async def send_text(
             chat_id=chat_id, text=text, disable_web_page_preview=disable_web_page_preview,
         )
         if not isinstance(res, types.Error):
-            return
+            return res
         msg = f"{res.code} {res.message}"
         low = msg.lower()
         last_error = RuntimeError(f"TDLib sendTextMessage failed: {msg}")
@@ -180,11 +172,7 @@ async def send_typing(client, chat_id: int) -> None:
 
 
 # ------------------------------------------------------------------
-# Multimodal notifications (v1: text / photo / voice, rest as stub).
-#
-# Every incoming private message becomes a Notification, never dropped.
-# Media bytes are downloaded via downloadFile(synchronous=True) and passed
-# to the LLM natively; text pipeline keeps only placeholder_text().
+# Multimodal notifications. Identity is extracted before downloading bytes.
 # ------------------------------------------------------------------
 
 def _content_attr(content, *names):
@@ -244,12 +232,13 @@ def classify_message_content(message) -> tuple[str, str, Optional[int], str]:
             fid = _extract_file_id(vn, ("voice", "file", "audio"))
             return "voice", caption, fid, ""
 
-        # Video / video note — placeholder in v1
         if "messagevideonote" in low:
-            return "video_note", "", None, ""
+            note = _content_attr(content, "video_note")
+            return "video_note", "", _extract_file_id(note, ("video",)), ""
         if "messagevideo" in low:
             caption = _formatted_text_to_str(_content_attr(content, "caption"))
-            return "video", caption, None, ""
+            video = _content_attr(content, "video")
+            return "video", caption, _extract_file_id(video, ("video",)), ""
         if "messagesticker" in low:
             st = _content_attr(content, "sticker")
             emoji = ""
@@ -258,17 +247,26 @@ def classify_message_content(message) -> tuple[str, str, Optional[int], str]:
                 emoji = getattr(st, "emoji", "") or (st.get("emoji", "") if isinstance(st, dict) else "")
                 set_name = getattr(st, "set_name", "") or (st.get("set_name", "") if isinstance(st, dict) else "")
             hint = " ".join(x for x in [emoji, f"({set_name})" if set_name else ""] if x).strip()
-            return "sticker", "", None, hint
+            return "sticker", "", _extract_file_id(st, ("sticker",)), hint
         if "messageanimation" in low:
             caption = _formatted_text_to_str(_content_attr(content, "caption"))
-            return "animation", caption, None, ""
+            animation = _content_attr(content, "animation")
+            return "animation", caption, _extract_file_id(animation, ("animation",)), ""
         if "messageaudio" in low:
             caption = _formatted_text_to_str(_content_attr(content, "caption"))
-            return "audio", caption, None, ""
+            audio = _content_attr(content, "audio")
+            return "audio", caption, _extract_file_id(audio, ("audio",)), ""
         if "messagedocument" in low:
             caption = _formatted_text_to_str(_content_attr(content, "caption"))
-            return "document", caption, None, ""
-        return "unsupported", "", None, ""
+            document = _content_attr(content, "document")
+            mime = str(_content_attr(document, "mime_type") or "").lower()
+            name = str(_content_attr(document, "file_name") or "")
+            mime = mime if mime not in ("", "application/octet-stream") else mimetypes.guess_type(name)[0] or ""
+            kinds = {"image": "photo", "audio": "audio", "video": "video"}
+            kind = "animation" if mime == "image/gif" else kinds.get(mime.partition("/")[0], "document")
+            return kind, caption, _extract_file_id(document, ("document",)), name
+        caption = _formatted_text_to_str(_content_attr(content, "caption"))
+        return "unsupported", caption, None, ""
     except Exception:
         return "unsupported", "", None, ""
 
@@ -349,35 +347,39 @@ async def normalize_event(client, message) -> Notification:
         sender_name=sender_name,
         chat_name=chat_name,
         file_id=file_id,
+        album_id=int(getattr(message, "media_album_id", 0) or 0),
+        thumbnail_file_id=sticker_thumbnail_file_id(message) if kind == "sticker" else None,
         extra_hint=hint,
     )
 
 
-async def download_notification_media(client, notif: Notification,
-                                      max_mb: int = 20) -> Optional[str]:
-    """Download media for photo/voice via TDLib. Returns local path or None."""
-    if notif.kind not in ("photo", "voice") or not notif.file_id:
+def sticker_thumbnail_file_id(message) -> Optional[int]:
+    """Return the TDLib preview for stickers that need a format fallback."""
+    sticker = _content_attr(getattr(message, "content", None), "sticker")
+    return _extract_file_id(_content_attr(sticker, "thumbnail"), ("file",))
+
+
+async def download_media_file(client, file_id: int | None, max_mb: int = 20) -> Optional[str]:
+    """Get a size-bounded local path from TDLib for the supplied file ID."""
+    if not file_id:
         return None
     try:
-        from config import settings
-        media_dir = getattr(settings, "MEDIA_DIR", "data/media")
-        os.makedirs(media_dir, exist_ok=True)
         res = await client.downloadFile(
-            file_id=int(notif.file_id), priority=16, synchronous=True)
+            file_id=int(file_id), priority=16, limit=max_mb * 1024 * 1024 + 1, synchronous=True)
         if isinstance(res, types.Error):
-            print(f"[Media] downloadFile failed: {res.code} {res.message}")
+            print(f"[Media] downloadFile failed: {res.code}")
             return None
-        local = getattr(getattr(res, "local", None), "path", None)
-        if isinstance(res, dict):
-            local = ((res.get("local") or {}).get("path"))
+        local_file = _content_attr(res, "local")
+        local = _content_attr(local_file, "path")
         if not local or not os.path.isfile(local):
             return None
-        if os.path.getsize(local) > max_mb * 1024 * 1024:
-            print(f"[Media] file too big, skipping: {local}")
+        if (_content_attr(res, "size") or 0) > max_mb * 1024 * 1024 \
+                or os.path.getsize(local) > max_mb * 1024 * 1024 \
+                or _content_attr(local_file, "is_downloading_completed") is False:
             return None
         return local
     except Exception as e:
-        print(f"[Media] download error: {e}")
+        print(f"[Media] download error: {type(e).__name__}")
         return None
 
 

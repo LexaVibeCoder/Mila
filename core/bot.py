@@ -6,11 +6,14 @@ from core.context.buffer import (
     peek_oldest_messages_by_tokens, compress_messages_into_summary,
     get_total_entries, get_total_message_tokens
 )
+from core.db import ensure_chat_exists
+from core.events import Notification
 from core.llm.summary_guard import (
     SUMMARY_LANGUAGE_RULES, SUMMARY_STYLE_RULES, add_period_prefix, contains_cjk
 )
 from core.llm.embeddings import EmbeddingClient
 from core.memory.indexer import get_indexer
+from core.memory.message_archive import backfill_archive, order_context_messages
 from core.pipeline import ThinkPipeline
 from core.llm.client import LLMClient, LLMRequestError
 from core.llm.alerts import report_llm_failure, run_alert_delivery
@@ -20,8 +23,11 @@ from core.sleep.manager import (
 )
 from core.presence import start_auto_rest_scheduler, stop_auto_rest_scheduler
 from core.queue import MessageCoordinate
-from core.tg_adapter import is_private_chat
+from core.tg_adapter import (
+    classify_message_content, extract_sender_user_id, get_private_chat,
+)
 from core.tg_auth import register_auth_handlers
+from core.media_context import MediaContext, add_saved_descriptions
 
 
 class MilaUserbot:
@@ -51,6 +57,7 @@ class MilaUserbot:
         self._periodic_save_task: asyncio.Task | None = None
         self._heartbeat_task: asyncio.Task | None = None
         self._memory_maintenance_task: asyncio.Task | None = None
+        self._media_task: asyncio.Task | None = None
 
         register_auth_handlers(self.app, phone_hint=settings.PHONE_NUMBER or "")
 
@@ -63,16 +70,14 @@ class MilaUserbot:
 
         @self.app.on_message()
         async def _on_td_message(c: Client, message: types.Message):
-            # Skip our own outgoing messages to avoid self-loops.
-            if message.is_outgoing:
-                return
-            # v1 presence model: every private message is a notification
-            # (text / photo / voice / ...). Classification happens in
-            # queue.handle() → tg_adapter.normalize_event(); nothing is
-            # dropped here except non-private chats.
-            if not await is_private_chat(c, message.chat_id):
-                return
-            await self.handle_text_message(c, message)
+            await self.handle_new_message(c, message)
+
+        @self.app.on_updateMessageSendSucceeded()
+        async def _on_td_send_confirmed(c: Client, update: types.UpdateMessageSendSucceeded):
+            # The sending coroutine may be cancelled while TDLib is still
+            # delivering the message. The archive deduplicates by Telegram ID.
+            if update.message.is_outgoing:
+                await self.handle_new_message(c, update.message)
 
         # Peer typing (updateChatAction): if the human is typing, the
         # batcher stops generation and waits for their message.
@@ -102,6 +107,7 @@ class MilaUserbot:
     async def start(self):
         # Crash recovery: check if previous sleep was interrupted
         await recover_from_crash()
+        await asyncio.to_thread(backfill_archive)
 
         await self.app.start(wait_login=False)
         try:
@@ -131,6 +137,8 @@ class MilaUserbot:
             chat_id="system",
             my_user_id=str(self.me.id)
         )
+        self.pipeline.media_context = MediaContext(self.app)
+        self._media_task = asyncio.create_task(self.pipeline.media_context.run())
 
         if settings.TD_DATABASE_ENCRYPTION_KEY == "mila-tdlib-key-change-me":
             print(
@@ -248,8 +256,8 @@ class MilaUserbot:
         # Format them for summarization. Stored timestamps are UTC (S12), the
         # model reasons about the user's local day — convert at the edge.
         texts_to_summarize = "\n".join(
-            f"[{format_created_at_local(m.get('created_at', ''))[:10]}] {m['content'][:500]}"
-            for m in oldest_messages
+            f"[{format_created_at_local(m.get('created_at', ''))[:10]}] {m['content'][:1000]}"
+            for m in add_saved_descriptions(oldest_messages)
             if (m.get('content') or '').strip()
         )
 
@@ -329,7 +337,8 @@ class MilaUserbot:
 
         Silent (unsent) assistant entries (content="") are SKIPPED entirely.
         """
-        context_entries = get_context_within_token_limit(chat_id, settings.CONTEXT_MAX_TOKENS)
+        context_entries = order_context_messages(
+            chat_id, get_context_within_token_limit(chat_id, settings.CONTEXT_MAX_TOKENS))
 
         user_visible = []
         agent_internal = []
@@ -359,7 +368,8 @@ class MilaUserbot:
                 })
                 agent_internal.append({
                     "role": "assistant" if entry.get("role") == "assistant" else "user",
-                    "content": f"{time_prefix}{content_raw}"
+                    "content": f"{time_prefix}{content_raw}",
+                    "_chunk_id": entry.get("source_chunk_id"),
                 })
 
         return user_visible, agent_internal
@@ -374,6 +384,31 @@ class MilaUserbot:
     async def handle_text_message(self, client: Client, message: types.Message):
         """Thin delegator — the batching/processing lives in self.messages."""
         await self.messages.handle(client, message)
+
+    async def handle_new_message(self, client: Client, message: types.Message):
+        """Route incoming private messages and archive confirmed outgoing messages."""
+        if message.is_outgoing and (message.sending_state or message.scheduling_state):
+            return
+        chat = await get_private_chat(client, message.chat_id)
+        if chat is None:
+            return
+        if not message.is_outgoing:
+            await self.handle_text_message(client, message)
+            return
+
+        # Notifications written to Saved Messages can carry diagnostics.
+        sender_id = extract_sender_user_id(message.sender_id) or getattr(self.me, "id", None)
+        if sender_id is None or chat.type.user_id == sender_id:
+            return
+        chat_id, user_id = str(message.chat_id), str(sender_id)
+        kind, caption, _, hint = classify_message_content(message)
+        notification = Notification(kind, chat_id, user_id, text=caption, extra_hint=hint)
+        ensure_chat_exists(chat_id, chat.title)
+        self.indexer.add_chunk(
+            chat_id, user_id, notification.placeholder_text() or f"[{kind}]",
+            kind=kind, telegram_message_id=message.id, role="assistant",
+            created_at=message.date,
+        )
 
     async def stop(self):
         for attr in ("_periodic_save_task", "_heartbeat_task", "_alert_task",
@@ -401,6 +436,11 @@ class MilaUserbot:
                     pass
         except Exception:
             pass
+        media_task = getattr(self, "_media_task", None)
+        if media_task is not None:
+            media_task.cancel()
+            await asyncio.gather(media_task, return_exceptions=True)
+            self._media_task = None
         # Stop auto-sleep scheduler.
         try:
             from core.sleep.manager import _auto_sleep_task

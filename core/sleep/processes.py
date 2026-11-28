@@ -26,6 +26,7 @@ from core.context.buffer import (
 from core.llm.summary_guard import (
     SUMMARY_LANGUAGE_RULES, SUMMARY_STYLE_RULES, add_period_prefix, contains_cjk
 )
+from core.memory.fact_review import deduplicate_new_fact
 from core.sleep.relationships import process_relationships
 from core.sleep.state import (
     SleepState, set_process_status, stage_operation, get_current_state,
@@ -316,6 +317,7 @@ class StagingExecutor:
         known_user_ids: Optional[set[str]] = None,
         default_source_chat_id: Optional[str] = None,
         expected_chat_id: Optional[str] = None,
+        fact_verifier: LLMClient | None = None,
     ):
         self.session_id = session_id
         self.process_type = process_type
@@ -330,6 +332,7 @@ class StagingExecutor:
         # conversation (its messages really do get deleted). ``None`` keeps the
         # old permissive behavior for non-summary process types.
         self.expected_chat_id = str(expected_chat_id or "") or None
+        self.fact_verifier = fact_verifier
 
     async def execute_tool_call(self, tool_call) -> Dict[str, Any]:
         import json
@@ -610,7 +613,6 @@ class StagingExecutor:
         return ok
 
     async def _stage_user_fact(self, args: Dict) -> Dict:
-        from core.db import ensure_user_exists
         from core.memory.indexer import get_indexer
 
         user_id, error = resolve_fact_user_id(
@@ -646,6 +648,12 @@ class StagingExecutor:
                 "role": "system",
                 "content": "ERROR: missing source_chat_id; call add_user_fact again.",
             }
+
+        content = await deduplicate_new_fact(
+            user_id, content, lambda: self.fact_verifier or _create_verifier_llm(),
+        )
+        if content is None:
+            return {"role": "system", "content": f"Fact already exists for user {user_id[:8]}..."}
 
         # Stage the users row before the memory row. Rollback reverses the
         # order, so it deletes the memory first and only then removes a user
@@ -1163,6 +1171,7 @@ async def process_user_fact_extraction(session_id: str) -> Tuple[bool, str]:
             "user_fact_extraction",
             known_user_ids=known_user_ids,
             default_source_chat_id=chat_id,
+            fact_verifier=verifier,
         )
 
         system_prompt = f"""You are Mila's night reflection system (Process 3: User Fact Extraction).
@@ -1234,7 +1243,8 @@ Your task is to extract long-term facts about users from dialog messages.
             continue
 
         facts_added = len(executor.staged_ids)
-        total_facts += facts_added
+        if not facts_added:
+            continue
 
         verified_facts = 0
         set_process_status(session_id, "user_fact_extraction", "verifying")
@@ -1307,7 +1317,7 @@ Call approve_changes if good, reject_changes if issues found.
                 continue
             break
 
-        total_facts += verified_facts
+        total_facts += facts_added
         print(f"  → {verified_facts}/{facts_added} facts verified")
 
     print(f"\n  Total: {total_facts} facts extracted across {len(active_dialogs)} dialogs")

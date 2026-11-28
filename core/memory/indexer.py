@@ -20,6 +20,7 @@ shadow a memory in ``search_memory``.
 import asyncio
 import os
 import threading
+from contextlib import closing
 from typing import Any, List
 
 import numpy as np
@@ -37,6 +38,8 @@ from core.db import (
     get_all_chunk_faiss_ids,
     get_all_memory_faiss_ids,
     get_chunk,
+    get_conn,
+    get_fact_rows,
     get_chunks_by_faiss_ids,
     get_indexable_chunks,
     get_indexable_memories,
@@ -220,13 +223,83 @@ class MemoryIndexer:
         with self.vector.locked_index():
             deleted, faiss_id = db_delete_memory(mem_id)
             if deleted and faiss_id is not None:
-                try:
-                    self.vector.remove_ids([faiss_id], persist=False)
-                    self.vector._write_locked()
-                except Exception as e:
-                    # SQLite is authoritative. Startup will prune the orphan.
-                    print(f"[MemoryIndexer] memory {mem_id[:8]}... remove failed: {e}")
+                self._remove_memory_vectors_locked([faiss_id])
             return deleted
+
+    def _remove_memory_vectors_locked(self, ids: list[int]) -> None:
+        try:
+            self.vector.remove_ids(ids, persist=False)
+            self.vector._write_locked()
+        except Exception as exc:
+            # SQLite is authoritative. Reconciliation will prune any orphan.
+            print(f"[MemoryIndexer] memory vector removal failed: {type(exc).__name__}")
+
+    async def update_memory(self, mem_id: str, fields: dict) -> bool:
+        """Update a memory, atomically detaching its vector if the text changes."""
+        updated, content_changed = await asyncio.to_thread(self._write_memory_update, mem_id, fields)
+        if content_changed and not await self.index_memory(mem_id):
+            print(f"[MemoryIndexer] memory {mem_id[:8]}... updated but queued for reindex")
+        return updated
+
+    def _write_memory_update(self, mem_id: str, fields: dict) -> tuple[bool, bool]:
+        values = {name: fields[name] for name in ("content", "tag", "type", "importance")
+                  if name in fields}
+        with self.vector.locked_index():
+            with closing(get_conn()) as conn, conn:
+                conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute("SELECT content, faiss_id FROM memories WHERE mem_id=?",
+                                   (mem_id,)).fetchone()
+                if row is None:
+                    return False, False
+                changed = "content" in values and (values["content"] or "") != (row["content"] or "")
+                if changed:
+                    values["faiss_id"] = None
+                assignments = ", ".join(f"{name}=?" for name in values)
+                conn.execute(f"UPDATE memories SET {assignments} WHERE mem_id=?",
+                             (*values.values(), mem_id))
+            if changed and row["faiss_id"] is not None:
+                self._remove_memory_vectors_locked([row["faiss_id"]])
+        return True, changed
+
+    async def apply_fact_review(self, snapshot: dict, changes: dict) -> dict[str, int]:
+        """Apply a reviewed snapshot and reindex the surviving edited facts."""
+        removed, shortened, skipped = await asyncio.to_thread(
+            self._write_fact_review, snapshot, changes)
+        pending = 0
+        for mem_id in shortened:
+            if not await self.index_memory(mem_id):
+                pending += 1
+        return {"removed": removed, "shortened": len(shortened), "skipped": skipped,
+                "pending_index": pending}
+
+    def _write_fact_review(self, snapshot: dict, changes: dict) -> tuple[int, list[str], int]:
+        stale_vectors = []
+        shortened = []
+        removed = skipped = 0
+        with self.vector.locked_index():
+            with closing(get_conn()) as conn, conn:
+                conn.execute("BEGIN IMMEDIATE")
+                for user_id, edits in changes.items():
+                    # A concurrent edit can change the fact we chose to keep
+                    # as well as the duplicate. Validate the whole group.
+                    if get_fact_rows(conn, user_id) != snapshot[user_id]:
+                        skipped += len(edits)
+                        continue
+                    for mem_id, content in edits.items():
+                        row = conn.execute("SELECT faiss_id FROM memories WHERE mem_id=?",
+                                           (mem_id,)).fetchone()
+                        if row["faiss_id"] is not None:
+                            stale_vectors.append(row["faiss_id"])
+                        if content is None:
+                            conn.execute("DELETE FROM memories WHERE mem_id=?", (mem_id,))
+                            removed += 1
+                        else:
+                            conn.execute("UPDATE memories SET content=?, faiss_id=NULL WHERE mem_id=?",
+                                         (content, mem_id))
+                            shortened.append(mem_id)
+            if stale_vectors:
+                self._remove_memory_vectors_locked(stale_vectors)
+        return removed, shortened, skipped
 
     # ── chunks ───────────────────────────────────────────────────────
 
@@ -359,17 +432,17 @@ class MemoryIndexer:
         return self.health()
 
     def _sync_memories(self) -> None:
-        db_ids = get_all_memory_faiss_ids()
-        index_ids = self.vector.ids()
-        missing = db_ids - index_ids
-        if missing:
-            rows = get_memories_by_faiss_ids(sorted(missing))
-            clear_memory_faiss_ids([r["mem_id"] for r in rows])
-            print(f"[MemoryIndexer] {len(rows)} memory rows re-queued (vector missing)")
-        orphans = index_ids - db_ids
-        if orphans:
-            self.vector.remove_ids(sorted(orphans))
-            print(f"[MemoryIndexer] removed {len(orphans)} orphan memory vectors")
+        with self.vector.locked_index():
+            db_ids = get_all_memory_faiss_ids()
+            index_ids = self.vector.ids()
+            missing = db_ids - index_ids
+            if missing:
+                rows = get_memories_by_faiss_ids(sorted(missing))
+                clear_memory_faiss_ids([r["mem_id"] for r in rows])
+                print(f"[MemoryIndexer] {len(rows)} memory rows re-queued (vector missing)")
+            orphans = index_ids - db_ids
+            if orphans:
+                self._remove_memory_vectors_locked(sorted(orphans))
 
     def _sync_chunks(self) -> None:
         db_ids = get_all_chunk_faiss_ids()

@@ -9,7 +9,7 @@ const MODELS: { kind: ModelKind; title: string; purpose: string }[] = [
   { kind: 'main', title: 'Основная модель', purpose: 'Диалоги, инструменты и нативное медиа' },
   { kind: 'media', title: 'Медиа-модель', purpose: 'Описания вложений и ответы на вопросы о них' },
   { kind: 'night', title: 'Ночная модель', purpose: 'Дневник, суммаризация и извлечение фактов' },
-  { kind: 'decision', title: 'Decision-модель', purpose: 'Ночная оценка отношений' },
+  { kind: 'decision', title: 'Decision-модель', purpose: 'Ночная оценка отношений и поиск повторов в фактах' },
 ];
 
 const MEDIA_GROUPS = [

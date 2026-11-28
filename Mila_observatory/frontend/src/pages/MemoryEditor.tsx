@@ -1,6 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import Modal from '../components/Modal';
-import { getMemories, deleteMemory, updateMemory, createMemory, rebuildFaiss, MemoryItem } from '../api/client';
+import {
+  getMemories, deleteMemory, updateMemory, createMemory, rebuildFaiss, MemoryItem,
+  getMemoryUsers, getMemoryReview, startMemoryReview, MemoryUserGroup, MemoryReviewStatus,
+} from '../api/client';
 
 const styles: Record<string, React.CSSProperties> = {
   page: { maxWidth: '1200px' },
@@ -26,6 +29,11 @@ export default function MemoryEditor() {
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [query, setQuery] = useState('');
+  const [userId, setUserId] = useState('');
+  const [users, setUsers] = useState<MemoryUserGroup[]>([]);
+  const [usersError, setUsersError] = useState(false);
+  const [review, setReview] = useState<MemoryReviewStatus | null>(null);
+  const [startingReview, setStartingReview] = useState(false);
   const [editItem, setEditItem] = useState<MemoryItem | null>(null);
   const [editContent, setEditContent] = useState('');
   const [newContent, setNewContent] = useState('');
@@ -43,7 +51,7 @@ export default function MemoryEditor() {
     setLoadError('');
     const timer = setTimeout(async () => {
       try {
-        const r = await getMemories(query || undefined, page, limit);
+        const r = await getMemories(query || undefined, page, limit, undefined, userId || undefined);
         if (!active) return;
         setItems(r.items);
         setTotal(r.total);
@@ -55,7 +63,42 @@ export default function MemoryEditor() {
       }
     }, query ? 250 : 0);
     return () => { active = false; clearTimeout(timer); };
-  }, [page, query, revision]);
+  }, [page, query, userId, revision]);
+
+  useEffect(() => {
+    let active = true;
+    getMemoryUsers()
+      .then(result => {
+        if (!active) return;
+        setUsers(result);
+        setUsersError(false);
+      })
+      .catch(() => { if (active) setUsersError(true); });
+    return () => { active = false; };
+  }, [revision]);
+
+  const reviewState = review?.status;
+  useEffect(() => {
+    if (startingReview || (reviewState && reviewState !== 'running')) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      try {
+        const result = await getMemoryReview();
+        if (!active) return;
+        setReview(result);
+        if (reviewState === 'running' && result.status !== 'running') {
+          setRevision(n => n + 1);
+        }
+        if (reviewState !== result.status) return;
+      } catch {
+        // A transient connection error should not stop polling a running job.
+      }
+      if (active) timer = setTimeout(refresh, 2000);
+    };
+    timer = setTimeout(refresh, reviewState ? 2000 : 0);
+    return () => { active = false; clearTimeout(timer); };
+  }, [reviewState, startingReview]);
 
   const handleDelete = async (id: string) => {
     if (!confirm('Удалить это воспоминание?')) return;
@@ -87,7 +130,7 @@ export default function MemoryEditor() {
     if (!newContent.trim() || saving) return;
     setSaving(true);
     try {
-      await createMemory({ content: newContent });
+      await createMemory({ content: newContent, user_id: userId || undefined });
       setNewContent('');
       setMsg('Воспоминание добавлено');
       setRevision(n => n + 1);
@@ -102,7 +145,26 @@ export default function MemoryEditor() {
     } catch (e: unknown) { setMsg(`Ошибка: ${e instanceof Error ? e.message : e}`); }
   };
 
+  const handleReview = async () => {
+    setStartingReview(true);
+    setMsg('');
+    try {
+      setReview(await startMemoryReview());
+    } catch (e: unknown) {
+      setMsg(`Ошибка: ${e instanceof Error ? e.message : e}`);
+    } finally {
+      setStartingReview(false);
+    }
+  };
+
   const totalPages = Math.ceil(total / limit);
+  const userNames = new Map(users.map(user => [user.user_id, user.display_name]));
+  const itemsByUser = new Map<string, MemoryItem[]>();
+  for (const item of items) {
+    const group = itemsByUser.get(item.user_id) ?? [];
+    group.push(item);
+    itemsByUser.set(item.user_id, group);
+  }
 
   return (
     <div style={styles.page}>
@@ -110,12 +172,29 @@ export default function MemoryEditor() {
       {msg && !editItem && <div role="status" style={{ color: msg.startsWith('Ошибка:') ? 'var(--error)' : 'var(--success)', marginBottom: '12px', fontSize: '13px' }}>{msg}</div>}
 
       <div style={styles.toolbar}>
+        <select style={styles.input} aria-label="Пользователь" value={userId} onChange={e => { setUserId(e.target.value); setPage(1); }}>
+          <option value="">Все пользователи</option>
+          {userId && !userNames.has(userId) && <option value={userId}>{userId}</option>}
+          {users.map(user => <option key={user.user_id} value={user.user_id}>{user.display_name} ({user.count})</option>)}
+        </select>
         <input style={styles.input} type="search" aria-label="Поиск по памяти" placeholder="Поиск по тексту воспоминания" value={query} onChange={e => { setQuery(e.target.value); setPage(1); }} />
+        <button style={styles.btnSecondary} onClick={handleReview} disabled={startingReview || reviewState === 'running'}>
+          {startingReview || reviewState === 'running' ? 'Ревизия идёт…' : 'Запустить ревизию фактов'}
+        </button>
         <button style={styles.btnSecondary} onClick={handleRebuild}>Перестроить индекс</button>
       </div>
 
+      <p className="list-status">Ревизия проверяет все факты. Ночная модель может сократить или удалить записи.</p>
+      {review?.status === 'completed' && <p className="list-status" role="status">
+        Проверено {review.reviewed} · удалено {review.removed} · сокращено {review.shortened}.
+        {review.skipped > 0 && ` Пропущено из-за одновременных правок: ${review.skipped}.`}
+        {review.pending_index > 0 && ` Ждут индексации: ${review.pending_index}.`}
+      </p>}
+      {review?.status === 'failed' && <p className="notice" role="alert">{review.error}</p>}
+      {usersError && <p className="notice" role="alert">Не удалось загрузить список пользователей. <button className="btn-subtle" onClick={() => setRevision(n => n + 1)}>Повторить</button></p>}
+
       <div style={{ ...styles.toolbar }}>
-        <input style={{ ...styles.input, flex: 1 }} aria-label="Новое воспоминание" placeholder="Новое воспоминание" value={newContent} onChange={e => setNewContent(e.target.value)} />
+        <input style={{ ...styles.input, flex: 1 }} aria-label="Новое воспоминание" placeholder={userId ? `Новое воспоминание · ${userNames.get(userId) ?? userId}` : 'Новое воспоминание · общая память'} value={newContent} onChange={e => setNewContent(e.target.value)} />
         <button style={styles.btn} onClick={handleCreate} disabled={saving || !newContent.trim()}>Добавить</button>
       </div>
 
@@ -134,8 +213,9 @@ export default function MemoryEditor() {
             <th style={styles.th}>Действия</th>
           </tr>
         </thead>
-        <tbody>
-          {items.map(item => (
+        {Array.from(itemsByUser, ([owner, memories]) => <tbody key={owner}>
+          {!userId && <tr><th scope="rowgroup" colSpan={5} style={styles.td}>{userNames.get(owner) ?? owner}</th></tr>}
+          {memories.map(item => (
             <tr key={item.mem_id}>
               <td style={styles.td}><div style={styles.contentCell}>{item.content}</div></td>
               <td style={styles.td}><span style={styles.badge}>{item.type}</span></td>
@@ -147,7 +227,7 @@ export default function MemoryEditor() {
               </td>
             </tr>
           ))}
-        </tbody>
+        </tbody>)}
       </table></div>}
 
       {!loading && !loadError && totalPages > 1 && (

@@ -17,9 +17,11 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
+from sqlite3 import OperationalError
 
 from core.action_journal import get_journal_context
 from core.local_time import now_local
+from core.memory.portraits import portrait_context
 from core.relationships import incoming_count, relationship_tier
 from core.db import get_conn, get_recent_chunks, get_chat_alias
 from core.diary.manager import get_today_diary_context
@@ -183,7 +185,8 @@ def build_main_llm_system_prompt(user_id: str, chat_id: str = None, my_user_id: 
                                  notification_chat_id: str | None = None,
                                  notification_user_id: str | None = None,
                                  diary_context_override: str | None = None,
-                                 session_incoming_count: int | None = None) -> str:
+                                 session_incoming_count: int | None = None,
+                                 include_portraits: bool = True) -> str:
     """Assemble the system prompt for one turn.
 
     ``presence`` is the turn snapshot (see core.delivery.TurnContext). When
@@ -275,6 +278,13 @@ def build_main_llm_system_prompt(user_id: str, chat_id: str = None, my_user_id: 
     # The turn snapshot wins over global presence.
     state = presence.get("state") or "rest"
     parts.append(_load_state_block(state, chat_alias))
+    if include_portraits:
+        try:
+            portraits = portrait_context(user_id, effective_chat_id, state, my_user_id)
+        except OperationalError:
+            portraits = ""
+        if portraits:
+            parts.append(portraits)
 
     # Internal state (fatigue/boredom/social need) belongs with the state
     # blocks, before the action journal.

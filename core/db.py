@@ -45,6 +45,12 @@ def init_db():
         changed_by TEXT DEFAULT 'manual',
         created_at TEXT DEFAULT (datetime('now'))
     );
+    CREATE TABLE IF NOT EXISTS user_portraits (
+        user_id TEXT PRIMARY KEY REFERENCES users(user_id) ON DELETE CASCADE,
+        items_json TEXT NOT NULL,
+        inputs_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
     CREATE INDEX IF NOT EXISTS idx_attitude_history_user
         ON user_attitude_history(user_id, id);
     CREATE TABLE IF NOT EXISTS chats (

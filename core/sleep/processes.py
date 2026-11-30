@@ -28,6 +28,7 @@ from core.llm.summary_guard import (
 )
 from core.memory.fact_review import deduplicate_new_fact
 from core.sleep.relationships import process_relationships
+from core.sleep.portraits import process_portraits
 from core.sleep.state import (
     SleepState, set_process_status, stage_operation, get_current_state,
     get_active_dialogs_detail, log_dialog_summary, get_state,
@@ -1371,5 +1372,15 @@ async def run_all_processes(session_id: str) -> Tuple[bool, str, List[str]]:
             process_results.append(f"{name}: {message}")
             if not success:
                 all_success = False
+
+    if all_success:
+        async def refresh_portraits(sid):
+            return await process_portraits(sid, _create_night_llm)
+
+        try:
+            _, message = await _run_process(session_id, refresh_portraits, "user_portraits")
+        except Exception as exc:
+            message = f"Portrait stage deferred ({type(exc).__name__})"
+        process_results.append(f"user_portraits: {message}")
 
     return all_success, "All processes completed" if all_success else "Some processes failed", process_results

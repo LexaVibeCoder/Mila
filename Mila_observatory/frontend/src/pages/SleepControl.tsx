@@ -71,6 +71,7 @@ const PROCESS_LABELS: Record<string, string> = {
   dialog_summarization: 'Суммаризация диалогов',
   user_fact_extraction: 'Извлечение фактов',
   relationships: 'Оценка отношений',
+  user_portraits: 'Обновление портретов',
 };
 
 const PROCESS_STATUS: Record<string, string> = {

@@ -21,7 +21,7 @@ definitions: молчание = пустой ответ.
 | `enter_working` | rest, dialog | `note?` | Переход в working |
 | `start_sleep` | все | `duration_minutes!` (1–720), `note?` | Запускает ночной цикл |
 | `send_message` | rest, working, dialog | `text!`, `chat_alias?` (в dialog обязателен) | Одна короткая «отмашка», не диалог |
-| `search_memory` | dialog | `query!`, `source` | Общий поиск по фактам или сообщениям |
+| `search_memory` | dialog | `query!`, `source` | Общий поиск по фактам, сообщениям или портретам |
 | `inspect_media` | rest, working, dialog | `media_id!`, `question?` | Повторный просмотр вложения или вопрос медиа-модели |
 | `write_diary` | dialog | `entry!`, `category?` | Новая запись дневника |
 | `update_diary` | dialog | `entry!`, `entry_id!`, `category?` | Обновление записи |
@@ -123,6 +123,10 @@ ID берётся из истории активного чата или из т
 
 Вызов `search_memory(query, source="facts")` ищет факты по всем реальным
 собеседникам. В ответе указан владелец факта и, когда известен, источник.
+
+`search_memory(query, source="portraits")` ищет сохранённые портреты по имени,
+алиасу, идентификатору или словам из портрета и указывает владельца и дату
+обновления. Поиск реальных портретов недоступен в тестовом чате.
 Это также поведение прежнего вызова с одним `query`. Результаты FAISS
 переранжируются при наличии модели reranker. При недоступном поиске по векторам
 используется текстовый поиск в SQLite.

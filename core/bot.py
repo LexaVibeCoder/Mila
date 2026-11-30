@@ -6,6 +6,7 @@ from core.context.buffer import (
     peek_oldest_messages_by_tokens, compress_messages_into_summary,
     get_total_entries, get_total_message_tokens
 )
+from core.chat_activity import chat_activity
 from core.db import ensure_chat_exists
 from core.events import Notification
 from core.llm.summary_guard import (
@@ -403,12 +404,13 @@ class MilaUserbot:
         chat_id, user_id = str(message.chat_id), str(sender_id)
         kind, caption, _, hint = classify_message_content(message)
         notification = Notification(kind, chat_id, user_id, text=caption, extra_hint=hint)
-        ensure_chat_exists(chat_id, chat.title)
-        self.indexer.add_chunk(
-            chat_id, user_id, notification.placeholder_text() or f"[{kind}]",
-            kind=kind, telegram_message_id=message.id, role="assistant",
-            created_at=message.date,
-        )
+        async with chat_activity(chat_id):
+            ensure_chat_exists(chat_id, chat.title)
+            self.indexer.add_chunk(
+                chat_id, user_id, notification.placeholder_text() or f"[{kind}]",
+                kind=kind, telegram_message_id=message.id, role="assistant",
+                created_at=message.date,
+            )
 
     async def stop(self):
         for attr in ("_periodic_save_task", "_heartbeat_task", "_alert_task",

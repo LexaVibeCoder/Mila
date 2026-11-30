@@ -16,9 +16,10 @@ from contextlib import aclosing
 from pytdbot import types
 
 from config import settings
+from core.chat_activity import chat_activity
 from core.db import (
     ensure_user_exists, ensure_chat_exists, get_user_info,
-    get_user_display_name, get_chat_mute_until,
+    get_user_display_name, get_chat_mute_until, get_chunk,
 )
 from core.delivery import TurnContext, deliver_messages
 from core.memory.indexer import get_indexer
@@ -58,6 +59,7 @@ class MessageCoordinate:
         self._tasks = {}       # chat_id -> asyncio.Task
         self._chat_user = {}   # chat_id -> sender user_id (for persona/pipeline)
         self._batch_media = {} # chat_id -> media chunk IDs for the next turn
+        self._last_captured = {}  # chat_id -> chunk ID identifying a queued batch's history
         self.turn_lock = asyncio.Lock()  # one global Mila, including proactive turns
         self._revisions: dict[str, int] = {}
         # Peer typing state: chat_id -> monotonic timestamp of last
@@ -125,8 +127,13 @@ class MessageCoordinate:
 
     async def handle(self, client, message: types.Message):
         notif = await normalize_event(client, message)
+        async with chat_activity(notif.chat_id):
+            self._capture(client, message, notif)
+
+    def _capture(self, client, message, notif):
         user_id = notif.user_id
         chat_id = notif.chat_id
+        self._discard_deleted_batch(chat_id)
         placeholder = notif.placeholder_text()
         if not placeholder.strip():
             placeholder = f"[{notif.kind}]"
@@ -165,6 +172,8 @@ class MessageCoordinate:
             return
 
         # Accumulate text for this batch.
+        if chunk_id:
+            self._last_captured[chat_id] = chunk_id
         self._pending.setdefault(chat_id, []).append((notif.message_id, placeholder))
         self._revisions[chat_id] = self._revisions.get(chat_id, 0) + 1
         self._chat_user[chat_id] = user_id
@@ -193,10 +202,16 @@ class MessageCoordinate:
         """Drop notifications already queued before the mute took effect."""
         self._pending.pop(chat_id, None)
         self._batch_media.pop(chat_id, None)
+        self._last_captured.pop(chat_id, None)
         self.note_typing_cancel(chat_id)
         event = self._events.get(chat_id)
         if event is not None:
             event.clear()
+
+    def _discard_deleted_batch(self, chat_id: str) -> None:
+        chunk_id = self._last_captured.get(chat_id)
+        if chunk_id and not get_chunk(chunk_id):
+            self.discard_muted_batch(chat_id)
 
     async def _worker(self, client, chat_id: str):
         typing_budget = settings.TYPING_WAIT_MAX_SECONDS
@@ -218,7 +233,8 @@ class MessageCoordinate:
 
                 # 3. Generate for whatever accumulated; restart if new message
                 #    arrived or typing started while we were generating.
-                async with self.turn_lock:
+                async with self.turn_lock, chat_activity(chat_id):
+                    self._discard_deleted_batch(chat_id)
                     restart = await self._generate_for_chat(client, chat_id, allow_typing_abort=typing_budget > 0)
                 if restart:
                     # A focused peer may be typing while this worker handles
@@ -236,6 +252,7 @@ class MessageCoordinate:
 
                 # Nothing left — this batch session is done.
                 self._pending.pop(chat_id, None)
+                self._last_captured.pop(chat_id, None)
                 return
         except asyncio.CancelledError:
             raise

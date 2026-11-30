@@ -8,6 +8,7 @@ Runs as a separate process from Mila bot.
 Reads/writes shared SQLite database and runtime config.
 """
 
+import asyncio
 import sys
 import os
 import uvicorn
@@ -25,6 +26,7 @@ from fastapi.responses import JSONResponse
 from Mila_observatory.auth import is_auth_enabled, require_auth, resolve_host
 from Mila_observatory.runtime import RUNTIME_CONFIG_PATH, RuntimeConfigWriteError
 from config import settings
+from core.chat_deletion import recover_chat_deletions
 from core.db import init_db
 from core.diary.manager import init_diary
 from Mila_observatory.api.dashboard import router as dashboard_router
@@ -54,6 +56,7 @@ async def lifespan(app: FastAPI):
     try:
         init_db()
         init_diary()
+        await asyncio.to_thread(recover_chat_deletions)
     except Exception as e:
         print(f"[Observatory] DB init failed: {e}")
     yield

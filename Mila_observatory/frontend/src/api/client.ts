@@ -378,6 +378,11 @@ export const getUsers = (search?: string, sort = 'last_activity') => {
 export const getUser = (userId: string) =>
   request<UserDetail>(`/users/${encodeURIComponent(userId)}`);
 
+export const deleteUser = (userId: string) =>
+  request<{ success: boolean }>(`/users/${encodeURIComponent(userId)}`, {
+    method: 'DELETE',
+  });
+
 export const updateUser = (userId: string, data: UserUpdate) =>
   request<UserDetail>(`/users/${encodeURIComponent(userId)}`, {
     method: 'PUT',

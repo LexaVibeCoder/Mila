@@ -34,6 +34,8 @@ from Mila_observatory.models import (
 )
 from Mila_observatory.api.dashboard import add_event
 from Mila_observatory.api.memory import create_memory
+from core.chat_activity import chat_activity
+from core.chat_deletion import ChatCleanupError, ChatDeletionConflict, USER_CHATS, delete_chat, delete_peer, peer_exists
 from core.db import (
     get_conn as get_mila_conn,
     record_attitude,
@@ -93,7 +95,7 @@ def _user_item(row: dict, stats: dict) -> UserItem:
 
 
 def _all_user_ids(cur) -> set[str]:
-    """All known user ids: users table + anyone seen in chunks/memories."""
+    """Collect profiles, known senders and private chats with only outgoing messages."""
     ids: set[str] = set()
     for table in ("users",):
         try:
@@ -109,6 +111,8 @@ def _all_user_ids(cur) -> set[str]:
                     ids.add(str(r[col]))
         except Exception:
             pass
+    for row in cur.execute("SELECT chat_id FROM chats WHERE chat_id!='' AND chat_id NOT GLOB '*[^0-9]*'"):
+        ids.add(row["chat_id"])
     return ids
 
 
@@ -125,26 +129,9 @@ def _stats_for(cur, user_id: str) -> dict:
     except Exception:
         pass
     stats["incoming_count"] = incoming_count(cur, user_id)
-    chat_ids: set[str] = set()
-    try:
-        for r in cur.execute("SELECT DISTINCT chat_id FROM chunks WHERE user_id = ?", (user_id,)):
-            if r["chat_id"]:
-                chat_ids.add(str(r["chat_id"]))
-    except Exception:
-        pass
-    try:
-        for r in cur.execute("SELECT DISTINCT chat_id FROM chat_members WHERE user_id = ?", (user_id,)):
-            if r["chat_id"]:
-                chat_ids.add(str(r["chat_id"]))
-    except Exception:
-        pass
-    try:
-        for r in cur.execute("SELECT DISTINCT source_chat_id FROM memories WHERE user_id = ?", (user_id,)):
-            if r["source_chat_id"]:
-                chat_ids.add(str(r["source_chat_id"]))
-    except Exception:
-        pass
-    stats["chats_count"] = len(chat_ids)
+    stats["chats_count"] = cur.execute(
+        f"SELECT COUNT(*) FROM ({USER_CHATS})", {"user_id": user_id},
+    ).fetchone()[0]
     last = None
     try:
         r = cur.execute("SELECT MAX(time_start) m FROM chunks WHERE user_id = ?", (user_id,)).fetchone()
@@ -165,7 +152,13 @@ def _stats_for(cur, user_id: str) -> dict:
 def _get_profile(cur, user_id: str) -> Optional[dict]:
     try:
         r = cur.execute("SELECT * FROM users WHERE user_id = ?", (user_id,)).fetchone()
-        return dict(r) if r else None
+        if r:
+            return dict(r)
+        if user_id.isascii() and user_id.isdecimal():
+            chat = cur.execute("SELECT chat_name FROM chats WHERE chat_id = ?", (user_id,)).fetchone()
+            if chat:
+                return {"user_id": user_id, "user_name": chat["chat_name"]}
+        return None
     except Exception:
         return None
 
@@ -239,23 +232,19 @@ def _user_detail(user_id: str) -> UserDetailResponse:
             chat_names = {str(r["chat_id"]): (r["chat_name"] or "") for r in cur.execute("SELECT chat_id, chat_name FROM chats")}
         except Exception:
             chat_names = {}
-        try:
-            rows = cur.execute(
-                "SELECT chat_id, COUNT(*) c, MAX(time_start) last_t FROM chunks "
-                "WHERE user_id = ? GROUP BY chat_id ORDER BY last_t DESC",
-                (user_id,)).fetchall()
-            for r in rows:
-                cid = str(r["chat_id"] or "")
-                if not cid:
-                    continue
-                chats.append(UserChatInfo(
-                    chat_id=cid,
-                    chat_name=chat_names.get(cid, ""),
-                    messages_count=r["c"] or 0,
-                    last_time=r["last_t"],
-                ))
-        except Exception:
-            pass
+        rows = cur.execute(f"""
+            SELECT scope.chat_id, COUNT(c.chunk_id) AS messages_count, MAX(c.time_start) AS last_time
+            FROM ({USER_CHATS}) AS scope LEFT JOIN chunks c ON c.chat_id=scope.chat_id
+            GROUP BY scope.chat_id ORDER BY last_time DESC, scope.chat_id
+        """, {"user_id": user_id})
+        for row in rows:
+            cid = row["chat_id"]
+            chats.append(UserChatInfo(
+                chat_id=cid,
+                chat_name=chat_names.get(cid, ""),
+                messages_count=row["messages_count"],
+                last_time=row["last_time"],
+            ))
 
         # Recent memories
         recent_memories: list[MemoryItem] = []
@@ -324,6 +313,38 @@ async def get_user(user_id: str):
     return _user_detail(user_id)
 
 
+@router.delete("/api/users/{user_id}/chats/{chat_id}")
+async def delete_user_chat(user_id: str, chat_id: str):
+    """Delete the entire local chat shown on a peer's card."""
+    if user_id == get_bot_user_id() or user_id == "test-user" or user_id.startswith("test-user:"):
+        raise HTTPException(status_code=404, detail="Чат не найден.")
+    try:
+        deleted = await asyncio.to_thread(delete_chat, user_id, chat_id)
+    except ChatDeletionConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ChatCleanupError as exc:
+        raise HTTPException(status_code=503, detail="Очистка файлов чата прервалась. Повторите удаление.") from exc
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Чат не найден.")
+    add_event("chat_delete", "Чат удалён из Обсерватории")
+    return {"success": True}
+
+
+@router.delete("/api/users/{user_id}")
+async def delete_user(user_id: str):
+    """Forget one peer and remove their local private chat history."""
+    try:
+        deleted = await asyncio.to_thread(delete_peer, user_id)
+    except ChatDeletionConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ChatCleanupError as exc:
+        raise HTTPException(status_code=503, detail="Очистка файлов прервалась. Повторите удаление.") from exc
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Собеседник не найден.")
+    add_event("user_delete", "Собеседник удалён из Обсерватории")
+    return {"success": True}
+
+
 @router.put("/api/users/{user_id}", response_model=UserDetailResponse)
 async def update_user(user_id: str, req: UserUpdateRequest):
     """Update Mila's attitude and profile data for a user."""
@@ -363,6 +384,8 @@ async def update_user(user_id: str, req: UserUpdateRequest):
         cur = conn.cursor()
         exists = cur.execute("SELECT user_id FROM users WHERE user_id = ?", (user_id,)).fetchone()
         if not exists:
+            if not peer_exists(conn, user_id):
+                raise HTTPException(status_code=404, detail="Собеседник не найден.")
             cur.execute(
                 "INSERT INTO users (user_id, user_name, preferred_name, relationship_type, sentiment, appearance_description) "
                 "VALUES (?, ?, ?, ?, ?, ?)",
@@ -447,7 +470,11 @@ async def list_user_memories(
 @router.post("/api/users/{user_id}/memories", response_model=MemoryItem)
 async def create_user_memory(user_id: str, req: UserMemoryCreateRequest):
     """Manually add a memory about a user (goes through the same pipeline as auto-extracted ones)."""
-    return await create_memory(MemoryCreateRequest(user_id=user_id, **req.model_dump()))
+    async with chat_activity(user_id):
+        with closing(get_mila_conn()) as conn:
+            if not peer_exists(conn, user_id):
+                raise HTTPException(status_code=404, detail="Собеседник не найден.")
+        return await create_memory(MemoryCreateRequest(user_id=user_id, **req.model_dump()))
 
 
 @router.get("/api/users/{user_id}/messages", response_model=UserMessageListResponse)
@@ -510,6 +537,11 @@ def _ensure_portrait_user(conn, user_id: str) -> None:
 @router.post("/api/users/{user_id}/portrait", response_model=SavedPortrait)
 async def generate_portrait(user_id: str):
     """Generate and immediately save the same portrait used by Mila at runtime."""
+    async with chat_activity(user_id):
+        return await _generate_portrait(user_id)
+
+
+async def _generate_portrait(user_id: str):
     from core.sleep.processes import _create_night_llm
 
     detail = _portrait_user_detail(user_id)
@@ -541,6 +573,8 @@ async def generate_portrait(user_id: str):
 
     with closing(get_mila_conn()) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
+        if not peer_exists(conn, user_id):
+            raise HTTPException(status_code=404, detail="Собеседник не найден.")
         version = conn.execute("SELECT version FROM sleep_state WHERE id=1").fetchone()["version"]
         if version != sleep["version"]:
             raise HTTPException(status_code=409, detail="Состояние сна изменилось. Повторите генерацию после пробуждения.")
@@ -561,6 +595,8 @@ async def edit_portrait(user_id: str, request: PortraitUpdateRequest):
     _portrait_user_detail(user_id)
     with closing(get_mila_conn()) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
+        if not peer_exists(conn, user_id):
+            raise HTTPException(status_code=404, detail="Собеседник не найден.")
         saved = get_portrait(conn, user_id)
         if (saved["revision"] if saved else None) != request.revision:
             raise HTTPException(status_code=409, detail="Портрет уже изменился. Обновите страницу перед сохранением.")

@@ -244,11 +244,14 @@ class MediaContext:
         if saved:
             try:
                 with closing(db.get_conn()) as conn, conn:
-                    conn.execute("UPDATE media_assets SET local_path=?, cached_at=? WHERE chunk_id=?",
-                                 (saved, time.time(), row["chunk_id"]))
+                    updated = conn.execute("UPDATE media_assets SET local_path=?, cached_at=? WHERE chunk_id=?",
+                                           (saved, time.time(), row["chunk_id"])).rowcount
             except BaseException:
                 Path(saved).unlink(missing_ok=True)
                 raise
+            if not updated:
+                self._remove_cache(saved)
+                return None
             if cached["local_path"] and cached["local_path"] != saved:
                 self._remove_cache(cached["local_path"])
         return saved

@@ -2,9 +2,10 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   getUser, updateUser, getUserMemories, createUserMemory, getUserMessages,
-  updateMemory, deleteMemory, getPipelineLogs, getAttitudeHistory, generatePortrait, editPortrait,
+  updateMemory, deleteMemory, deleteUser, getPipelineLogs, getAttitudeHistory, generatePortrait, editPortrait,
   UserDetail, MemoryItem, UserMessageItem, PipelineLogItem, AttitudePoint, SavedPortrait,
 } from '../api/client';
+import Modal from '../components/Modal';
 
 const styles: Record<string, React.CSSProperties> = {
   page: { maxWidth: '1100px' },
@@ -190,6 +191,9 @@ export default function UserDetailPage() {
   const [user, setUser] = useState<UserDetail | null>(null);
   const [msg, setMsg] = useState('');
   const [saving, setSaving] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   // attitude form
   const [sentiment, setSentiment] = useState(0);
@@ -353,6 +357,20 @@ export default function UserDetailPage() {
     }
   };
 
+  const handleDeleteUser = async () => {
+    if (!user_id || deleting) return;
+    setDeleting(true);
+    setDeleteError('');
+    try {
+      await deleteUser(user_id);
+      navigate('/users', { replace: true, state: { userDeleted: true } });
+    } catch (error) {
+      setDeleteError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const handleSaveMemoryEdit = async () => {
     if (!editMemId) return;
     try {
@@ -383,6 +401,10 @@ export default function UserDetailPage() {
         <span style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
           {user.closeness_label} ({user.sentiment.toFixed(2)})
         </span>
+        <button type="button" style={{ ...styles.btnDanger, marginInlineStart: 'auto' }} onClick={() => {
+          setDeleteError('');
+          setConfirmDelete(true);
+        }}>Удалить собеседника</button>
       </div>
 
       {msg && <div role="status" style={{ color: msg.startsWith('Ошибка') ? 'var(--error)' : 'var(--success)', marginBottom: '12px', fontSize: '13px' }}>{msg}</div>}
@@ -538,11 +560,11 @@ export default function UserDetailPage() {
       {/* ── Dialog history ── */}
       <div style={styles.cardFull}>
         <div style={styles.cardTitle}>История диалогов ({msgTotal})</div>
-        {user.chats.length > 0 && (
-          <div style={{ marginBottom: '12px', fontSize: '13px', color: 'var(--text-secondary)' }}>
-            Чаты: {user.chats.map(c => `${c.chat_name || c.chat_id} (${c.messages_count})`).join(' · ')}
+        {user.chats.map(chat => (
+          <div key={chat.chat_id} style={styles.msgItem}>
+            <span style={{ fontSize: '13px', overflowWrap: 'anywhere' }}>{chat.chat_name || chat.chat_id} ({chat.messages_count})</span>
           </div>
-        )}
+        ))}
         {messages.length === 0 && (
           <div style={{ color: 'var(--text-secondary)', fontSize: '13px' }}>Сообщений пока нет.</div>
         )}
@@ -576,6 +598,20 @@ export default function UserDetailPage() {
             </button>
           ))}
         </div>
+      )}
+      {confirmDelete && (
+        <Modal title="Удалить собеседника?" onClose={() => { if (!deleting) setConfirmDelete(false); }}>
+          <p>
+            Карточка «{user.display_name}», портрет, история отношений, воспоминания и локальная история личной переписки будут удалены без возможности восстановления.
+          </p>
+          {deleteError && <p role="alert" style={{ color: 'var(--error)' }}>{deleteError}</p>}
+          <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', marginTop: '16px' }}>
+            <button type="button" style={styles.btnSecondary} disabled={deleting} onClick={() => setConfirmDelete(false)}>Отмена</button>
+            <button type="button" style={styles.btnDanger} disabled={deleting} onClick={handleDeleteUser}>
+              {deleting ? 'Удаление…' : 'Удалить собеседника'}
+            </button>
+          </div>
+        </Modal>
       )}
     </div>
   );

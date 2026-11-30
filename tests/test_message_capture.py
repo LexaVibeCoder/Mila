@@ -10,6 +10,8 @@ from pytdbot import types
 
 from core import db, delivery, queue
 from core.bot import MilaUserbot
+from core.chat_deletion import delete_chat
+from core.context import buffer
 from core.memory.indexer import MemoryIndexer
 from core.presence import mute_chat
 from core.sleep import manager as sleep_manager
@@ -18,6 +20,7 @@ from core.sleep import manager as sleep_manager
 @pytest.fixture
 def capture_bot(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "mila.db"))
+    monkeypatch.setattr(buffer, "CONTEXT_DB_PATH", str(tmp_path / "context_buffer.db"))
     db.init_db()
     db.ensure_chat_exists("101", "Chat 1")
     bot = MilaUserbot.__new__(MilaUserbot)
@@ -114,6 +117,21 @@ async def test_muted_chat_drops_previously_queued_batch(capture_bot):
     assert not coordinator._pending
     assert not coordinator._batch_media
     assert not event.is_set()
+
+
+async def test_new_message_does_not_replay_a_deleted_batch(capture_bot, monkeypatch):
+    monkeypatch.setattr(queue, "push_message", Mock())
+    monkeypatch.setattr(sleep_manager, "is_sleeping", lambda: False)
+    coordinator = capture_bot.messages
+    monkeypatch.setattr(coordinator, "_worker", AsyncMock())
+    await capture_bot.handle_new_message(_client(), _message(1))
+    await coordinator._tasks["101"]
+    assert coordinator._pending["101"] == [(1, "alpha")]
+
+    assert delete_chat("101", "101")
+    await capture_bot.handle_new_message(_client(), _message(2))
+    await coordinator._tasks["101"]
+    assert coordinator._pending["101"] == [(2, "alpha")]
 
 
 @pytest.mark.parametrize("telegram_update_first", [False, True])

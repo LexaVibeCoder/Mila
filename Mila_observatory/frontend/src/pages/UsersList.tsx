@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { getUsers, UserItem } from '../api/client';
 
 const styles: Record<string, React.CSSProperties> = {
@@ -43,6 +43,7 @@ function shortId(id: string): string {
 }
 
 export default function UsersList() {
+  const { state } = useLocation();
   const [items, setItems] = useState<UserItem[]>([]);
   const [total, setTotal] = useState(0);
   const [search, setSearch] = useState('');
@@ -73,6 +74,7 @@ export default function UsersList() {
     <div style={styles.page}>
       <h1 style={styles.title}>Собеседники</h1>
       <div style={styles.subtitle}>{loading || msg ? 'Поиск по истории общения Милы' : `Найдено собеседников: ${total}`}</div>
+      {state?.userDeleted && <p role="status" style={{ color: 'var(--success)', marginBottom: '12px' }}>Собеседник удалён.</p>}
       {msg && <div style={{ color: 'var(--error)', marginBottom: '12px', fontSize: '13px' }}>{msg}</div>}
 
       <div style={styles.toolbar}>

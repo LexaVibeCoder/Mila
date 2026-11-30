@@ -14,6 +14,7 @@ import random
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Optional
 
+from core.chat_activity import chat_activity
 from core.context.buffer import push_message
 from core.memory.indexer import get_indexer
 from core.tg_adapter import send_text, send_typing
@@ -115,6 +116,11 @@ async def deliver_messages(
     if not is_chat_target(target):
         return DeliveryResult(ok=False, target=target, error="invalid target")
 
+    async with chat_activity(target):
+        return await _deliver(client, target, cleans, my_user_id, indexer, via, full_response, before_bubble)
+
+
+async def _deliver(client, target, cleans, my_user_id, indexer, via, full_response, before_bubble):
     if indexer is None:
         try:
             indexer = get_indexer()

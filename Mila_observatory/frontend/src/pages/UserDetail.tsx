@@ -2,8 +2,8 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   getUser, updateUser, getUserMemories, createUserMemory, getUserMessages,
-  updateMemory, deleteMemory, getPipelineLogs, getAttitudeHistory, generatePortrait,
-  UserDetail, MemoryItem, UserMessageItem, PipelineLogItem, AttitudePoint,
+  updateMemory, deleteMemory, getPipelineLogs, getAttitudeHistory, generatePortrait, editPortrait,
+  UserDetail, MemoryItem, UserMessageItem, PipelineLogItem, AttitudePoint, SavedPortrait,
 } from '../api/client';
 
 const styles: Record<string, React.CSSProperties> = {
@@ -99,6 +99,91 @@ function AttitudeChart({ points }: { points: AttitudePoint[] }) {
   );
 }
 
+function PortraitPanel({ userId, portrait, onSaved }: {
+  userId: string;
+  portrait: SavedPortrait | null;
+  onSaved: (portrait: SavedPortrait) => void;
+}) {
+  const [draft, setDraft] = useState<{ text: string; revision: string | null } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<{ message: string; error: boolean } | null>(null);
+  const savedItems = portrait?.items ?? portrait?.portrait.split('\n').map(line => line.replace(/^- /, '')) ?? [];
+
+  const save = async (editing: typeof draft) => {
+    setFeedback(null);
+    const items = editing?.text.split('\n').map(line => line.trim()).filter(Boolean) || [];
+    if (editing && (!items.length || items.length > 6 || items.some(item => Array.from(item).length > 220))) {
+      setFeedback({ message: 'Нужно от 1 до 6 пунктов, каждый до 220 символов.', error: true });
+      return;
+    }
+    setBusy(true);
+    try {
+      const saved = editing ? await editPortrait(userId, items, editing.revision) : await generatePortrait(userId);
+      if (!saved.revision) throw new Error('Обновите сервер Observatory для сохранения портретов.');
+      onSaved(saved);
+      setDraft(null);
+      setFeedback({ message: 'Портрет сохранён.', error: false });
+    } catch (err: unknown) {
+      setFeedback({ message: err instanceof Error ? err.message : 'Не удалось сохранить портрет.', error: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div style={styles.cardFull}>
+      <div style={styles.cardTitle}>Портрет в памяти Милы</div>
+      {portrait ? (
+        <>
+          <ul style={{ fontSize: '14px', lineHeight: '1.6', paddingLeft: '1.2em' }}>
+            {savedItems.map((item, index) => <li key={index}>{item}</li>)}
+          </ul>
+          <div style={{ ...styles.label, marginTop: '8px' }}>Краткая карточка</div>
+          <div style={{ fontSize: '13px' }}>{portrait.card}</div>
+          <div style={{ ...styles.label, marginTop: '8px' }}>
+            Обновлён {portrait.updated_at.slice(0, 16).replace('T', ' ')}
+          </div>
+        </>
+      ) : (
+        <p style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>Сохранённых пунктов пока нет.</p>
+      )}
+      {draft ? (
+        <form onSubmit={event => { event.preventDefault(); void save(draft); }} style={{ marginTop: '12px' }}>
+          <label htmlFor="portrait-draft" style={styles.label}>
+            Каждый пункт от лица Милы с новой строки. Первый пункт станет краткой карточкой.
+          </label>
+          <textarea id="portrait-draft" style={styles.textarea} rows={6} value={draft.text} disabled={busy}
+            onChange={event => setDraft({ ...draft, text: event.target.value })} />
+          <div style={{ ...styles.presetRow, marginTop: '8px', marginBottom: 0 }}>
+            <button type="submit" style={styles.btn} disabled={busy}>{busy ? 'Сохранение…' : 'Сохранить'}</button>
+            <button type="button" style={styles.btnSecondary} disabled={busy} onClick={() => { setDraft(null); setFeedback(null); }}>
+              Отмена
+            </button>
+          </div>
+        </form>
+      ) : (
+        <div style={{ ...styles.presetRow, marginTop: '12px', marginBottom: 0 }}>
+          <button style={styles.btn} disabled={busy} onClick={() => void save(null)}>
+            {busy ? 'Генерация…' : portrait ? 'Обновить портрет' : 'Сгенерировать портрет'}
+          </button>
+          <button style={styles.btnSecondary} disabled={busy} onClick={() => {
+            setFeedback(null);
+            setDraft({ text: savedItems.join('\n'), revision: portrait?.revision ?? null });
+          }}>
+            {portrait ? 'Редактировать вручную' : 'Создать вручную'}
+          </button>
+        </div>
+      )}
+      {feedback && (
+        <p role={feedback.error ? 'alert' : 'status'}
+          style={{ color: feedback.error ? 'var(--error)' : 'var(--text-secondary)', fontSize: '13px' }}>
+          {feedback.message}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export default function UserDetailPage() {
   const { user_id } = useParams<{ user_id: string }>();
   const navigate = useNavigate();
@@ -131,11 +216,8 @@ export default function UserDetailPage() {
   // pipeline logs for this user
   const [logs, setLogs] = useState<PipelineLogItem[]>([]);
 
-  // attitude history + portrait
+  // attitude history
   const [history, setHistory] = useState<AttitudePoint[]>([]);
-  const [portrait, setPortrait] = useState('');
-  const [portraitMeta, setPortraitMeta] = useState('');
-  const [portraitLoading, setPortraitLoading] = useState(false);
 
   const loadUser = useCallback(async () => {
     if (!user_id) return;
@@ -283,21 +365,6 @@ export default function UserDetailPage() {
     }
   };
 
-  const handlePortrait = async () => {
-    if (!user_id) return;
-    setPortraitLoading(true);
-    try {
-      const r = await generatePortrait(user_id);
-      setPortrait(r.portrait);
-      setPortraitMeta(`${r.model}${r.timing ? ` · ${r.timing}` : ''}`);
-      setMsg('');
-    } catch (e: unknown) {
-      setMsg(`Ошибка при создании портрета: ${e instanceof Error ? e.message : e}`);
-    } finally {
-      setPortraitLoading(false);
-    }
-  };
-
   const initial = (user.display_name || '?').slice(0, 1).toUpperCase();
   const memPages = Math.max(1, Math.ceil(memTotal / 10));
   const msgPages = Math.max(1, Math.ceil(msgTotal / 10));
@@ -404,34 +471,11 @@ export default function UserDetailPage() {
       </div>
 
       {/* ── Portrait ── */}
-      <div style={styles.cardFull}>
-        <div style={styles.cardTitle}>Что Мила думает о пользователе</div>
-        {!portrait && !portraitLoading && (
-          <div>
-            <div style={{ fontSize: '13px', color: 'var(--text-secondary)', marginBottom: '12px' }}>
-              LLM-сводка по всей памяти, статистике и недавним сообщениям.
-            </div>
-            <button style={styles.btn} onClick={handlePortrait}>Сгенерировать портрет</button>
-          </div>
-        )}
-        {portraitLoading && (
-          <div style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>Мила думает...</div>
-        )}
-        {portrait && (
-          <div>
-            <div style={{ fontSize: '14px', lineHeight: '1.6', whiteSpace: 'pre-wrap', color: 'var(--text-primary)' }}>
-              {portrait}
-            </div>
-            <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginTop: '12px' }}>
-              <span style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>{portraitMeta}</span>
-              <span style={{ flex: 1 }} />
-              <button style={styles.btnSecondary} disabled={portraitLoading} onClick={handlePortrait}>
-                Обновить
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
+      {user.user_id === user_id && (
+        <PortraitPanel key={user.user_id} userId={user.user_id} portrait={user.saved_portrait}
+          onSaved={saved => setUser(current => current?.user_id === user.user_id
+            ? { ...current, saved_portrait: saved } : current)} />
+      )}
 
       {/* ── Memory ── */}
       <div style={styles.cardFull}>

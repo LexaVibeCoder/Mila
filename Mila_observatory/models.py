@@ -3,9 +3,10 @@ Pydantic models for Mila Observatory API.
 """
 
 from typing import Annotated, Any, Dict, List, Literal, Optional
-from pydantic import BaseModel, Field, PlainSerializer
+from pydantic import BaseModel, Field, PlainSerializer, StringConstraints
 
 from core.local_time import local_iso
+from core.memory.portraits import MAX_ITEMS, MAX_ITEM_LENGTH
 
 LocalTimestamp = Annotated[str, PlainSerializer(local_iso, return_type=str)]
 
@@ -301,10 +302,27 @@ class UserMessageListResponse(BaseModel):
     limit: int
 
 
+class SavedPortrait(BaseModel):
+    portrait: str
+    card: str
+    items: list[str]
+    updated_at: LocalTimestamp
+    revision: str
+
+
+class PortraitUpdateRequest(BaseModel):
+    items: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1,
+                                                  max_length=MAX_ITEM_LENGTH)]] = Field(
+        min_length=1, max_length=MAX_ITEMS,
+    )
+    revision: str | None
+
+
 class UserDetailResponse(UserItem):
     chats: List[UserChatInfo] = []
     recent_memories: List[MemoryItem] = []
     recent_messages: List[UserMessageItem] = []
+    saved_portrait: Optional[SavedPortrait] = None
 
 
 class UserUpdateRequest(BaseModel):
@@ -332,12 +350,6 @@ class AttitudePoint(BaseModel):
 class AttitudeHistoryResponse(BaseModel):
     items: List[AttitudePoint]
     total: int
-
-
-class PortraitResponse(BaseModel):
-    portrait: str
-    model: str = ""
-    timing: str = ""
 
 
 # ─── Test Chat (Observatory) ─────────────────────────────────

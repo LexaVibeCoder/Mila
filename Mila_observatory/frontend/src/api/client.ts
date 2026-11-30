@@ -358,6 +358,7 @@ export interface UserDetail extends UserItem {
   chats: UserChatInfo[];
   recent_memories: MemoryItem[];
   recent_messages: UserMessageItem[];
+  saved_portrait: SavedPortrait | null;
 }
 
 export interface UserUpdate {
@@ -410,14 +411,22 @@ export const getAttitudeHistory = (userId: string) =>
     `/users/${encodeURIComponent(userId)}/attitude-history`
   );
 
-export interface PortraitResult {
+export interface SavedPortrait {
   portrait: string;
-  model: string;
-  timing: string;
+  card: string;
+  items: string[];
+  updated_at: string;
+  revision: string;
 }
 
 export const generatePortrait = (userId: string) =>
-  request<PortraitResult>(`/users/${encodeURIComponent(userId)}/portrait`, { method: 'POST' });
+  request<SavedPortrait>(`/users/${encodeURIComponent(userId)}/portrait`, { method: 'POST' });
+
+export const editPortrait = (userId: string, items: string[], revision: string | null) =>
+  request<SavedPortrait>(`/users/${encodeURIComponent(userId)}/portrait`, {
+    method: 'PUT',
+    body: JSON.stringify({ items, revision }),
+  });
 
 // ─── Config ─────────────────────────────────────────────────
 

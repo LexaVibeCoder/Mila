@@ -4,8 +4,12 @@ Users API — list users Mila has talked to, manage relationship
 memory and dialog history.
 """
 
+import asyncio
+import json
 import sys
 import os
+from contextlib import closing
+from datetime import datetime, timezone
 from typing import Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
@@ -17,7 +21,8 @@ from Mila_observatory.models import (
     MemoryCreateRequest,
     MemoryItem,
     MemoryListResponse,
-    PortraitResponse,
+    PortraitUpdateRequest,
+    SavedPortrait,
     UserChatInfo,
     UserDetailResponse,
     UserItem,
@@ -35,6 +40,10 @@ from core.db import (
     get_bot_user_id,
 )
 from core.relationships import PINNED, incoming_count, relationship_tier
+from core.local_time import now_local
+from core.memory.portraits import apply_portrait, get_portrait
+from core.sleep.portraits import generate_portrait_items, get_portrait_peer, prepare_portrait
+from core.sleep.state import SleepState, get_current_state
 
 router = APIRouter(tags=["users"])
 
@@ -273,12 +282,13 @@ def _user_detail(user_id: str) -> UserDetailResponse:
 
         # Recent messages
         recent_messages = _recent_messages(cur, chat_names, user_id, limit=10)
+        saved_portrait = get_portrait(conn, user_id)
     finally:
         conn.close()
 
     return UserDetailResponse(**item.model_dump(), chats=chats,
                               recent_memories=recent_memories,
-                              recent_messages=recent_messages)
+                              recent_messages=recent_messages, saved_portrait=saved_portrait)
 
 
 def _recent_messages(cur, chat_names: dict, user_id: str, limit: int, offset: int = 0) -> list[UserMessageItem]:
@@ -486,52 +496,91 @@ async def get_attitude_history(user_id: str, limit: int = Query(100, ge=1, le=50
     return AttitudeHistoryResponse(items=items, total=len(items))
 
 
-@router.post("/api/users/{user_id}/portrait", response_model=PortraitResponse)
+def _portrait_user_detail(user_id: str) -> UserDetailResponse:
+    if user_id == "test-user" or user_id.startswith("test-user:"):
+        raise HTTPException(status_code=404, detail="Пользователь не найден.")
+    return _user_detail(user_id)
+
+
+def _ensure_portrait_user(conn, user_id: str) -> None:
+    # Старые профили иногда существуют только в истории сообщений.
+    conn.execute("INSERT INTO users(user_id) VALUES (?) ON CONFLICT(user_id) DO NOTHING", (user_id,))
+
+
+@router.post("/api/users/{user_id}/portrait", response_model=SavedPortrait)
 async def generate_portrait(user_id: str):
-    """Generate an LLM portrait: what Mila thinks about this user, from stored memory."""
-    detail = _user_detail(user_id)
+    """Generate and immediately save the same portrait used by Mila at runtime."""
+    from core.sleep.processes import _create_night_llm
 
-    conn = get_mila_conn()
+    detail = _portrait_user_detail(user_id)
+    sleep = get_current_state()
+    if sleep["state"] != SleepState.AWAKE:
+        raise HTTPException(status_code=409, detail="Портрет можно сгенерировать после завершения сна.")
+
+    own_id = get_bot_user_id() or ""
+    with closing(get_mila_conn()) as conn:
+        peer = get_portrait_peer(conn, user_id)
+        if peer is None:
+            peer = {**detail.model_dump(), "items_json": None, "inputs_json": None, "updated_at": None}
+        update = prepare_portrait(conn, peer, own_id, now_local().date().isoformat(), force=True)
+    if not update or not update.needs_model:
+        raise HTTPException(status_code=422, detail="Для генерации пока мало сведений. Портрет можно создать вручную.")
+
     try:
-        cur = conn.cursor()
+        client = _create_night_llm()
         try:
-            mem_rows = cur.execute(
-                "SELECT content, type, tag, importance, time FROM memories "
-                "WHERE user_id = ? ORDER BY importance DESC, time DESC LIMIT 50",
-                (user_id,)).fetchall()
-            memories_text = "\n".join(
-                f"- [{dict(r).get('type', 'fact')}] {dict(r).get('content', '')[:300]}"
-                for r in mem_rows) or "(памяти пока нет)"
-        except Exception:
-            memories_text = "(память недоступна)"
-    finally:
-        conn.close()
+            async with asyncio.timeout(45):
+                items = await generate_portrait_items(client, update)
+        finally:
+            await client.client.close()
+    except Exception as exc:
+        print(f"[Portraits] Manual generation failed ({type(exc).__name__})")
+        raise HTTPException(status_code=502, detail="Ночная модель не вернула корректный портрет.") from exc
+    if not items:
+        raise HTTPException(status_code=422, detail="Модель не нашла сведений для портрета. Можно заполнить его вручную.")
 
-    recent = "\n".join(
-        f"- {m.content[:200]}" for m in detail.recent_messages[:10]) or "(переписки пока нет)"
+    with closing(get_mila_conn()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        version = conn.execute("SELECT version FROM sleep_state WHERE id=1").fetchone()["version"]
+        if version != sleep["version"]:
+            raise HTTPException(status_code=409, detail="Состояние сна изменилось. Повторите генерацию после пробуждения.")
+        _ensure_portrait_user(conn, user_id)
+        if not apply_portrait(conn, user_id, update.payload(items)):
+            raise HTTPException(status_code=409, detail="Портрет уже изменился. Обновите страницу и повторите генерацию.")
+        saved = get_portrait(conn, user_id)
+        if saved is None:
+            raise HTTPException(status_code=422, detail="Сгенерированные сведения уже потеряли актуальность.")
 
-    prompt = (
-        "Составь короткий психологический портрет пользователя по данным ниже. "
-        "Пиши от лица наблюдателя, на русском, 5-10 предложений, без воды. "
-        "Структура: кто это и чем живёт; характер и интересы; "
-        "как к нему относится Мила и почему; что ей стоит узнать о нём.\n\n"
-        f"Имя: {detail.display_name}\n"
-        f"Тип связи: {detail.relationship_type}\n"
-        f"Отношение Милы: {detail.closeness_label} (sentiment {detail.sentiment:.2f})\n"
-        f"Сообщений: {detail.messages_count}, воспоминаний: {detail.memories_count}, "
-        f"чатов: {detail.chats_count}\n\n"
-        f"Память о пользователе:\n{memories_text}\n\n"
-        f"Недавние сообщения:\n{recent}"
-    )
+    add_event("portrait", "Портрет сгенерирован и сохранён")
+    return saved
 
-    from Mila_observatory.llm_manager import llm_manager
-    result = await llm_manager.test_query(prompt, params={"max_tokens": 1000})
-    if not result.get("success"):
-        raise HTTPException(status_code=502, detail=f"LLM failed: {result.get('error', 'unknown')}")
 
-    add_event("portrait", f"Portrait generated for {user_id[:8]}...")
-    return PortraitResponse(
-        portrait=result.get("response", ""),
-        model=result.get("model", ""),
-        timing=result.get("timing", ""),
-    )
+@router.put("/api/users/{user_id}/portrait", response_model=SavedPortrait)
+async def edit_portrait(user_id: str, request: PortraitUpdateRequest):
+    """Create or edit the saved portrait without a model call."""
+    _portrait_user_detail(user_id)
+    with closing(get_mila_conn()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        saved = get_portrait(conn, user_id)
+        if (saved["revision"] if saved else None) != request.revision:
+            raise HTTPException(status_code=409, detail="Портрет уже изменился. Обновите страницу перед сохранением.")
+        peer = get_portrait_peer(conn, user_id)
+        previous = json.loads(peer["items_json"] or "[]") if peer else []
+        by_text = {item["text"]: item for item in previous}
+        texts = dict.fromkeys(" ".join(text.split()) for text in request.items)
+        items = [
+            by_text.get(text, {"text": text, "facts": {}, "expires_on": None, "manual": True})
+            for text in texts
+        ]
+        _ensure_portrait_user(conn, user_id)
+        apply_portrait(conn, user_id, {
+            "items": items,
+            "inputs": json.loads(peer["inputs_json"] or "{}") if peer else {},
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        })
+        result = get_portrait(conn, user_id)
+        if result is None:
+            raise HTTPException(status_code=422, detail="Добавьте хотя бы один актуальный пункт.")
+
+    add_event("portrait", "Портрет отредактирован вручную")
+    return result

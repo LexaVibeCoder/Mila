@@ -507,6 +507,7 @@ class ThinkPipeline:
                 my_user_id=self.my_user_id, presence=presence,
                 journal_context=journal_context,
                 notification_chat_id=req_chat, notification_user_id=req_user,
+                include_portraits=not (sandbox or sandbox_context is not None),
             )
             if sandbox:
                 # Test sessions keep their own dialogue history and diary.

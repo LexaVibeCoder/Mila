@@ -83,14 +83,14 @@ def get_tool_definitions(presence_state: str = "rest",
                 "type": "function",
                 "function": {
                     "name": "search_memory",
-                    "description": "Recall facts about people across chats, or search past messages "
+                    "description": "Recall facts or long-term portraits about people, or search past messages "
                                    "from any conversation by meaning. Use messages for original wording.",
                     "parameters": {
                         "type": "object",
                         "properties": {
                             "query": {"type": "string", "description": "What to find"},
-                            "source": {"type": "string", "enum": ["facts", "messages"],
-                                       "description": "Search extracted facts (default) or the message archive."},
+                            "source": {"type": "string", "enum": ["facts", "messages", "portraits"],
+                                       "description": "Facts (default), original messages, or saved portraits by name or topic."},
                         },
                         "required": ["query"],
                     },
@@ -459,12 +459,33 @@ class ToolExecutor:
         return None, "Укажи chat_alias из уведомления или списка чатов."
 
     async def _handle_search_memory(self, params: Dict) -> Dict:
-        """Route recall to the fact index or the archive of original messages."""
+        """Route recall to facts, original messages or saved portraits."""
         source = params.get("source", "facts")
         if source == "facts":
             return await self._search_facts(params)
 
         query = (params.get("query") or "").strip()
+        if source == "portraits":
+            from core.memory.portraits import search_portraits
+
+            action = {"type": "search_memory", "source": source, "query": query}
+            if not query:
+                return {**action, "status": "error", "error": "empty query"}
+            results = [] if self.sandbox else search_portraits(query)
+            fresh = [row for row in results if f"portrait:{row['user_id']}" not in self.seen_memories]
+            self.seen_memories.update(f"portrait:{row['user_id']}" for row in fresh)
+            blocks = [
+                f"{row['display_name']} ({row['chat_alias'] or row['user_id']}), "
+                f"обновлён {local_iso(row['updated_at'])}\n{row['portrait']}"
+                for row in fresh
+            ]
+            if blocks:
+                context = ("## Найденные портреты\n"
+                           "Каждый портрет относится только к указанному человеку.\n" + "\n\n".join(blocks))
+            else:
+                context = "[Найденные портреты уже показаны]" if results else "[Портреты не найдены]"
+            return {**action, "status": "searched", "results": fresh, "context_addon": context}
+
         action = {"type": "search_memory", "source": "messages", "query": query}
         if source != "messages" or not query:
             return {**action, "status": "error", "error": "invalid source or empty query"}

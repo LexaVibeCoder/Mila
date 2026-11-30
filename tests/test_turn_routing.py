@@ -2,12 +2,14 @@
 
 import asyncio
 import json
+from contextlib import closing
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 from pytdbot import types
 
+import core.db as db
 import core.delivery as delivery
 import core.pipeline as pipeline_module
 import core.proactive as proactive
@@ -16,6 +18,7 @@ from core.delivery import TurnContext, deliver_messages
 from core.pipeline import ThinkPipeline
 from core.queue import MessageCoordinate
 from core.tg_adapter import notify_pipeline_error
+from core.tools.executor import ToolExecutor
 
 
 DIALOG_A = {
@@ -25,6 +28,12 @@ DIALOG_A = {
     "note": "",
     "updated_at": "2026-01-01T00:00:00+00:00",
 }
+
+
+@pytest.fixture(autouse=True)
+def routing_database(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "mila.db"))
+    db.init_db()
 
 
 class _FakeLLM:
@@ -242,6 +251,40 @@ async def test_reactive_failure_alert_goes_only_to_saved_messages(monkeypatch):
         chat_id=42, text=f"Ошибка пайплайна Mila\n{error}",
         disable_web_page_preview=True,
     )
+
+
+async def test_reactive_mute_discards_pending_notifications_for_target_chat(monkeypatch):
+    db.ensure_chat_exists("10001", "Alpha")
+    db.ensure_chat_exists("20002", "Beta")
+    bot = _FakeBot()
+    coordinator = MessageCoordinate(bot)
+    coordinator._events["10001"] = asyncio.Event()
+    target_event = coordinator._events["20002"] = asyncio.Event()
+    target_event.set()
+    coordinator._pending["10001"] = [(1, "alpha")]
+    coordinator._pending["20002"] = [(2, "beta")]
+    coordinator._batch_media["20002"] = {"fresh_ids": ["chunk-1"]}
+    monkeypatch.setattr(queue_module, "get_needs_tracker", lambda: SimpleNamespace(
+        get_needs=lambda **kwargs: {"current_hour": 12, "fatigue": 0.0},
+    ))
+    monkeypatch.setattr("core.sleep.manager.is_sleeping", lambda: False)
+
+    async def stream(**kwargs):
+        executor = ToolExecutor(None, None, "user-1", "10001")
+        action = await executor.execute_action({
+            "action_type": "mute_chat", "params": {"chat_alias": "beta", "duration_minutes": 1},
+        })
+        yield {"type": "action", "action": action}
+        with closing(db.get_conn()) as conn, conn:
+            conn.execute("UPDATE chat_mutes SET muted_until=0 WHERE chat_id='20002'")
+        yield {"type": "silence"}
+
+    bot.pipeline.process_message_stream = stream
+    assert await coordinator._generate_for_chat(None, "10001") is False
+    assert db.get_chat_mute_until("20002") is None
+    assert "20002" not in coordinator._pending
+    assert "20002" not in coordinator._batch_media
+    assert not target_event.is_set()
 
 
 async def test_proactive_iteration_limit_alert_survives_focus_change(monkeypatch):

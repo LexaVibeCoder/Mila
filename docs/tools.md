@@ -21,11 +21,12 @@ definitions: молчание = пустой ответ.
 | `enter_working` | rest, dialog | `note?` | Переход в working |
 | `start_sleep` | все | `duration_minutes!` (1–720), `note?` | Запускает ночной цикл |
 | `send_message` | rest, working, dialog | `text!`, `chat_alias?` (в dialog обязателен) | Одна короткая «отмашка», не диалог |
+| `mute_chat` | rest, working, dialog | `chat_alias!`, `duration_minutes!`, `note?` | Временно глушит чат. При муте текущего диалога переводит Милу в `rest` |
 | `search_memory` | dialog | `query!`, `source` | Общий поиск по фактам, сообщениям или портретам |
 | `inspect_media` | rest, working, dialog | `media_id!`, `question?` | Повторный просмотр вложения или вопрос медиа-модели |
 | `write_diary` | dialog | `entry!`, `category?` | Новая запись дневника |
 | `update_diary` | dialog | `entry!`, `entry_id!`, `category?` | Обновление записи |
-| `peek_recent_chats` | proactive (rest/working) | `limit_per_chat?`, `chat_aliases?` | Последние сообщения по всем чатам |
+| `peek_recent_chats` | proactive (rest/working) | `limit_per_chat?`, `chat_aliases?` | Последние сообщения по доступным чатам |
 
 > В диалоге обычный ответ — текст, а `send_message` позволяет отмахнуться от
 > уведомления другого чата без переключения. В состоянии `sleep` доступны `enter_dialog` и `start_sleep`
@@ -39,6 +40,7 @@ definitions: молчание = пустой ответ.
 {
   "search_memory": true,
   "send_message": true,
+  "mute_chat": true,
   "silence": true,
   "write_diary": true,
   "update_diary": true,
@@ -62,7 +64,7 @@ definitions: молчание = пустой ответ.
   тестового чата), глобальный presence не трогается;
 - `send_message` в тестовый чат → `status="ready"` (реплика); в чужой чат →
   `status="ignored"`;
-- `start_sleep`, `peek_recent_chats`, неизвестные действия → `status="ignored"`
+- `start_sleep`, `mute_chat`, `peek_recent_chats`, неизвестные действия → `status="ignored"`
   без текста ошибки, чтобы Мила не догадалась о песочнице.
 
 Подробности — [observatory.md](observatory.md#тест-чат-sandbox).
@@ -93,6 +95,23 @@ definitions: молчание = пустой ответ.
   presence в `sleep` и пишет старт в журнал с реальным предыдущим состоянием;
 - если сон отклонён (например, `forced_awake`), presence не меняется;
 - успех → `status: "sleeping"`, пайплайн завершается как при silence.
+
+### `mute_chat`
+
+```json
+{"action_type": "mute_chat", "params": {"chat_alias": "alpha", "duration_minutes": 30}}
+```
+
+Мила выбирает известный алиас и положительное целое число минут. Повторный
+вызов задаёт срок заново от текущего времени. Результат содержит `status: "muted"`
+и `muted_until` в UTC. Если чат был в фокусе, результат также содержит снимок
+нового состояния `rest`, а причина `note` попадает в журнал переходов.
+
+Ход завершается без ответа при муте текущего диалога или чата, который прислал
+уведомление. При муте другого чата Мила может продолжить текущий разговор.
+До окончания мута чат скрыт из списка доступных чатов, `enter_dialog` и
+`send_message` для него возвращают ошибку. Подробнее о сохранении сообщений в
+[документации очереди](messaging.md#мут-чатов).
 
 ### `send_message`
 

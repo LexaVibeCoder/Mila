@@ -1,6 +1,7 @@
 import os
 import json
 import sqlite3
+import time
 import unicodedata
 import uuid
 from datetime import datetime, timezone
@@ -65,6 +66,10 @@ def init_db():
     CREATE TABLE IF NOT EXISTS chat_aliases (
         alias TEXT PRIMARY KEY,
         chat_id TEXT NOT NULL UNIQUE
+    );
+    CREATE TABLE IF NOT EXISTS chat_mutes (
+        chat_id TEXT PRIMARY KEY REFERENCES chats(chat_id) ON DELETE CASCADE,
+        muted_until REAL NOT NULL
     );
     CREATE TABLE IF NOT EXISTS chat_members (
         chat_id TEXT,
@@ -1143,14 +1148,30 @@ def get_all_chat_ids_from_chunks() -> list[str]:
 
 
 def get_available_chats() -> list[dict]:
-    """Return all known chats with resolvable aliases, including empty chats."""
+    """Return unmuted chats with resolvable aliases, including empty chats."""
     conn = get_conn()
     try:
         rows = conn.execute(
             "SELECT c.chat_id, c.chat_name, a.alias FROM chats c "
-            "JOIN chat_aliases a ON a.chat_id=c.chat_id ORDER BY a.alias"
+            "JOIN chat_aliases a ON a.chat_id=c.chat_id "
+            "LEFT JOIN chat_mutes m ON m.chat_id=c.chat_id AND m.muted_until>? "
+            "WHERE m.chat_id IS NULL ORDER BY a.alias",
+            (time.time(),),
         ).fetchall()
         return [dict(row) for row in rows]
+    finally:
+        conn.close()
+
+
+def get_chat_mute_until(chat_id: str) -> float | None:
+    """Return the active mute deadline as a Unix timestamp, if any."""
+    conn = get_conn()
+    try:
+        row = conn.execute(
+            "SELECT muted_until FROM chat_mutes WHERE chat_id=? AND muted_until>?",
+            (chat_id, time.time()),
+        ).fetchone()
+        return row["muted_until"] if row else None
     finally:
         conn.close()
 
@@ -1170,7 +1191,7 @@ def get_chat_peer_id(chat_id: str, my_user_id: str | None = None) -> str | None:
 
 
 def get_chats_by_last_activity(limit: int = 20) -> list[dict]:
-    """Chats sorted by last activity, oldest first (for proactive).
+    """Unmuted chats sorted by last activity, oldest first (for proactive).
 
     Returns [{chat_id, chat_name, last_at, count}] ordered ASC by last_at,
     i.e. stale chats in the middle of context, fresh ones at the bottom.
@@ -1179,8 +1200,10 @@ def get_chats_by_last_activity(limit: int = 20) -> list[dict]:
     conn = get_conn()
     try:
         cur = conn.execute(
-            "SELECT chat_id, MAX(time_start) AS last_at, COUNT(*) AS cnt "
-            "FROM chunks GROUP BY chat_id ORDER BY last_at ASC"
+            "SELECT c.chat_id, MAX(c.time_start) AS last_at, COUNT(*) AS cnt "
+            "FROM chunks c LEFT JOIN chat_mutes m ON m.chat_id=c.chat_id AND m.muted_until>? "
+            "WHERE m.chat_id IS NULL GROUP BY c.chat_id ORDER BY last_at ASC",
+            (time.time(),),
         )
         rows = [dict(r) for r in cur.fetchall()]
     finally:
@@ -1223,11 +1246,14 @@ def get_chats_by_last_activity(limit: int = 20) -> list[dict]:
 
 
 def get_global_last_activity() -> str | None:
-    """Newest chunks.time_start across all chats (any side)."""
+    """Newest chunks.time_start across unmuted chats (any side)."""
     conn = get_conn()
     try:
         cur = conn.execute(
-            "SELECT MAX(time_start) AS last_at FROM chunks")
+            "SELECT MAX(c.time_start) AS last_at FROM chunks c "
+            "LEFT JOIN chat_mutes m ON m.chat_id=c.chat_id AND m.muted_until>? "
+            "WHERE m.chat_id IS NULL", (time.time(),),
+        )
         row = cur.fetchone()
         return row["last_at"] if row else None
     finally:

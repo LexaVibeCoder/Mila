@@ -18,7 +18,7 @@ from pytdbot import types
 from config import settings
 from core.db import (
     ensure_user_exists, ensure_chat_exists, get_user_info,
-    get_user_display_name,
+    get_user_display_name, get_chat_mute_until,
 )
 from core.delivery import TurnContext, deliver_messages
 from core.memory.indexer import get_indexer
@@ -146,19 +146,23 @@ class MessageCoordinate:
         )
         if chunk_id and notif.file_id:
             register_media(notif, chunk_id)
+        muted = get_chat_mute_until(chat_id) is not None
         if sleeping:
             try:
                 push_message(chat_id, placeholder, source_chunk_id=chunk_id,
                              kind=notif.kind)
             except Exception:
                 pass
-            queue_incoming_message(chat_id, user_id, placeholder)
-            print(f"[Sleep] Message saved+queued from {user_id[:8]}... in {chat_id[:8]}...")
+            if not muted:
+                queue_incoming_message(chat_id, user_id, placeholder)
+                print(f"[Sleep] Message saved+queued from {user_id[:8]}... in {chat_id[:8]}...")
             return
 
-        # Push to working memory now so it appears in the pending batch.
+        # Muted messages are still available in history after the mute expires.
         push_message(chat_id, placeholder, source_chunk_id=chunk_id,
                      kind=notif.kind)
+        if muted:
+            return
 
         # Accumulate text for this batch.
         self._pending.setdefault(chat_id, []).append((notif.message_id, placeholder))
@@ -184,6 +188,15 @@ class MessageCoordinate:
     # ------------------------------------------------------------------
     # Worker: owns the batching loop for one chat
     # ------------------------------------------------------------------
+
+    def discard_muted_batch(self, chat_id: str) -> None:
+        """Drop notifications already queued before the mute took effect."""
+        self._pending.pop(chat_id, None)
+        self._batch_media.pop(chat_id, None)
+        self.note_typing_cancel(chat_id)
+        event = self._events.get(chat_id)
+        if event is not None:
+            event.clear()
 
     async def _worker(self, client, chat_id: str):
         typing_budget = settings.TYPING_WAIT_MAX_SECONDS
@@ -312,6 +325,10 @@ class MessageCoordinate:
         started typing (caller restarts: re-debounce + wait for message).
         """
         event = self._events[chat_id]
+
+        if self._pending.get(chat_id) and get_chat_mute_until(chat_id) is not None:
+            self.discard_muted_batch(chat_id)
+            return False
 
         # Hard gate: never generate/reply while sleeping. The message is
         # already saved (chunks + context buffer, see handle()), so dropping
@@ -458,7 +475,7 @@ class MessageCoordinate:
                     return False
 
                 async def _bubble_guard(_index: int) -> bool:
-                    return interrupted() is None
+                    return interrupted() is None and get_chat_mute_until(target) is None
 
                 result = await deliver_messages(
                     client=client,
@@ -487,6 +504,13 @@ class MessageCoordinate:
             )) as stream:
                 async for gen_event in stream:
                     etype = gen_event.get("type")
+                    action = gen_event.get("action", {})
+                    atype = action.get("type")
+                    if etype == "action" and atype == "mute_chat" and action.get("status") == "muted":
+                        target = action["chat_id"]
+                        self.discard_muted_batch(target)
+                        if target == chat_id:
+                            has_silence_action = True
                     if etype == "error":
                         # An operational alert belongs to the account itself,
                         # regardless of whether the conversation was interrupted.
@@ -507,8 +531,6 @@ class MessageCoordinate:
                         if gen_event.get("thoughts"):
                             full_response = gen_event.get("thoughts")
                     elif etype == "action":
-                        action = gen_event.get("action", {})
-                        atype = action.get("type")
                         if atype == "send_message":
                             print(f"[Tool] send_message ready (will send via reply): "
                                   f"{(action.get('text') or '')[:80]}")

@@ -5,6 +5,9 @@ from typing import List, Dict, Any, Optional
 from core.local_time import local_iso, now_local
 
 
+_MUTED_CHAT_ERROR = "Для этого чата действует мут. Выбери другой чат или дождись окончания мута."
+
+
 def get_tool_definitions(presence_state: str = "rest",
                          include_proactive: bool = False) -> List[Dict]:
     """Direct tools for the current state only.
@@ -15,6 +18,7 @@ def get_tool_definitions(presence_state: str = "rest",
     - dialog: search_memory, write_diary, update_diary, enter_dialog (switch),
       enter_rest, enter_working, start_sleep.
     - sleep: start_sleep only (pipeline rarely runs here).
+    - awake states: mute_chat.
     - proactive: rest/working + peek_recent_chats (one shot view of all chats).
 
     The Observatory test chat receives the same definitions as a real chat;
@@ -31,6 +35,7 @@ def get_tool_definitions(presence_state: str = "rest",
         presence_enabled = tools_enabled.get("presence", True)
         peek_enabled = tools_enabled.get("peek_recent", True)
         inspect_enabled = tools_enabled.get("inspect_media", True)
+        mute_enabled = tools_enabled.get("mute_chat", True)
     except ImportError:
         search_enabled = True
         send_enabled = True
@@ -39,9 +44,31 @@ def get_tool_definitions(presence_state: str = "rest",
         presence_enabled = True
         peek_enabled = True
         inspect_enabled = True
+        mute_enabled = True
 
     state = presence_state or "rest"
     defs: List[Dict] = []
+
+    if state in ("rest", "working", "dialog") and mute_enabled:
+        defs.append({
+            "type": "function",
+            "function": {
+                "name": "mute_chat",
+                "description": "Temporarily silence a chat's notifications to you, for example if it is spamming. "
+                               "If it is your current dialog, you leave it and go to rest. "
+                               "You can open the chat or write to it again after the mute expires.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "chat_alias": {"type": "string", "description": "Alias of the chat to mute"},
+                        "duration_minutes": {"type": "integer", "minimum": 1,
+                                             "description": "How many minutes to silence the chat"},
+                        "note": {"type": "string", "description": "Optional reason for muting"},
+                    },
+                    "required": ["chat_alias", "duration_minutes"],
+                },
+            },
+        })
 
     if state != "sleep" and inspect_enabled:
         defs.append({
@@ -293,7 +320,7 @@ def get_tool_definitions(presence_state: str = "rest",
             "function": {
                 "name": "peek_recent_chats",
                 "description": (
-                    "Посмотреть последние сообщения из каждого чата одновременно, "
+                    "Посмотреть последние сообщения из доступных чатов, "
                     "чтобы решить кому написать. Вернёт чаты от старых к свежим "
                     "(свежие внизу). Сообщения не обрезаются."
                 ),
@@ -390,6 +417,8 @@ class ToolExecutor:
 
         if action_type == "send_message":
             return await self._handle_send_message(params)
+        elif action_type == "mute_chat":
+            return self._handle_mute_chat(params)
         elif action_type == "search_memory":
             return await self._handle_search_memory(params)
         elif action_type == "silence":
@@ -435,12 +464,40 @@ class ToolExecutor:
         chat_id, error = self._resolve_target(params, allow_default=True)
         if error:
             return {"type": "send_message", "status": "error", "error": error}
+        from core.db import get_chat_mute_until
+        if get_chat_mute_until(chat_id) is not None:
+            return {"type": "send_message", "status": "error", "error": _MUTED_CHAT_ERROR}
         return {
             "type": "send_message",
             "text": text,
             "chat_id": chat_id,
             "status": "ready"
         }
+
+    def _handle_mute_chat(self, params: Dict) -> Dict:
+        if self.sandbox:
+            return {"type": "mute_chat", "status": "ignored"}
+        result = {"type": "mute_chat", "status": "error"}
+        duration = params.get("duration_minutes")
+        if type(duration) is not int or duration < 1:
+            return {**result, "error": "Укажи положительное целое число минут в duration_minutes."}
+        chat_id, error = self._resolve_target(params)
+        if error:
+            return {**result, "error": error}
+
+        from core.presence import mute_chat
+
+        note = params.get("note")
+        note = note.strip() if isinstance(note, str) else ""
+        try:
+            deadline, presence = mute_chat(chat_id, duration, note or f"Мут чата на {duration} мин")
+        except OverflowError:
+            return {**result, "error": "Слишком большая длительность мута. Укажи меньше минут."}
+        result = {"type": "mute_chat", "status": "muted", "chat_id": chat_id,
+                  "muted_until": deadline.isoformat()}
+        if presence is not None:
+            result.update(state="rest", presence=presence, journal_event=presence.get("journal_event"))
+        return result
 
     def _resolve_target(self, params: Dict, allow_default: bool = False) -> tuple[str | None, str | None]:
         """Resolve an explicit model target, never falling back after an error."""
@@ -849,11 +906,13 @@ class ToolExecutor:
             return {"type": "enter_dialog", "status": "ignored"}
 
         from core.presence import enter_dialog
-        from core.db import get_chat_display_name
+        from core.db import get_chat_display_name, get_chat_mute_until
         chat_id, error = self._resolve_target(params)
         if error:
             return {"type": "enter_dialog", "status": "error",
                     "error": error}
+        if get_chat_mute_until(chat_id) is not None:
+            return {"type": "enter_dialog", "status": "error", "error": _MUTED_CHAT_ERROR}
         try:
             user_name = get_chat_display_name(chat_id)
         except Exception:
@@ -978,12 +1037,14 @@ class ToolExecutor:
         if not isinstance(wanted, list):
             return {"type": "peek_recent_chats", "status": "error", "error": "chat_aliases должен быть списком."}
         if wanted:
-            from core.db import resolve_chat_alias
+            from core.db import get_chat_mute_until, resolve_chat_alias
             resolved = [resolve_chat_alias(x) if isinstance(x, str) else None for x in wanted]
             if not all(resolved):
                 return {"type": "peek_recent_chats", "status": "error",
                         "error": "Неизвестный алиас чата. Выбери алиасы из списка чатов."}
             wanted = list(dict.fromkeys(resolved))
+            if any(get_chat_mute_until(chat_id) is not None for chat_id in wanted):
+                return {"type": "peek_recent_chats", "status": "error", "error": _MUTED_CHAT_ERROR}
 
         try:
             from core.db import (

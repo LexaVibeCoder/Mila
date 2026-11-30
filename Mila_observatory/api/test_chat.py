@@ -56,7 +56,7 @@ async def test_chat_meta():
         default_state=store.DEFAULT_STATE,
         states=list(store.VALID_STATES),
         tools=["search_memory", "write_diary", "update_diary",
-               "send_message", "enter_dialog", "enter_rest",
+               "send_message", "mute_chat", "enter_dialog", "enter_rest",
                "enter_working", "start_sleep"],
         model=model,
     )

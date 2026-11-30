@@ -18,6 +18,7 @@ router = APIRouter(tags=["tools"])
 TOOL_DESCRIPTIONS = {
     "search_memory": "Search long-term memory for relevant information",
     "send_message": "Single brush-off in rest/working only (no dialogue; dialog uses content)",
+    "mute_chat": "Temporarily silence a chat and return to rest if it is the active dialog",
     "silence": "Legacy: no effect (silence = empty content, no tool)",
     "write_diary": "Write a diary entry (day_entries / reflection_entries)",
     "update_diary": "Update an existing diary entry by its ID",

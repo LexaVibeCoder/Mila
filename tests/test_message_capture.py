@@ -1,5 +1,6 @@
 """Confirmed Telegram messages reach the canonical conversation chunks."""
 
+import asyncio
 from contextlib import closing
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -10,6 +11,7 @@ from pytdbot import types
 from core import db, delivery, queue
 from core.bot import MilaUserbot
 from core.memory.indexer import MemoryIndexer
+from core.presence import mute_chat
 from core.sleep import manager as sleep_manager
 
 
@@ -71,6 +73,47 @@ async def test_incoming_caption_is_archived_before_processing(capture_bot, monke
             "SELECT telegram_message_id, role FROM message_archive WHERE chunk_id=?",
             (row["chunk_id"],),
         ).fetchone()) == ("1", "user")
+
+
+@pytest.mark.parametrize("sleeping", [False, True])
+async def test_mute_preserves_history_without_scheduling_notifications(capture_bot, monkeypatch, sleeping):
+    push = Mock()
+    sleep_queue = Mock()
+    worker = AsyncMock()
+    monkeypatch.setattr(queue, "push_message", push)
+    monkeypatch.setattr(sleep_manager, "is_sleeping", lambda: sleeping)
+    monkeypatch.setattr(sleep_manager, "queue_incoming_message", sleep_queue)
+    monkeypatch.setattr(capture_bot.messages, "_worker", worker)
+    deadline, _ = mute_chat("101", 1)
+
+    await capture_bot.handle_new_message(_client(), _message(1))
+
+    assert db.get_recent_chunks("101")[0]["content"] == "alpha"
+    push.assert_called_once()
+    sleep_queue.assert_not_called()
+    assert not capture_bot.messages._tasks
+    assert not capture_bot.messages._pending
+
+    monkeypatch.setattr(db, "time", SimpleNamespace(time=deadline.timestamp))
+    monkeypatch.setattr(sleep_manager, "is_sleeping", lambda: False)
+    await capture_bot.handle_new_message(_client(), _message(2))
+    await capture_bot.messages._tasks["101"]
+    assert capture_bot.messages._pending["101"] == [(2, "alpha")]
+    worker.assert_awaited_once()
+
+
+async def test_muted_chat_drops_previously_queued_batch(capture_bot):
+    coordinator = capture_bot.messages
+    event = coordinator._events["101"] = asyncio.Event()
+    event.set()
+    coordinator._pending["101"] = [(1, "alpha")]
+    coordinator._batch_media["101"] = {"fresh_ids": ["chunk-1"]}
+    mute_chat("101", 1)
+
+    assert await coordinator._generate_for_chat(_client(), "101") is False
+    assert not coordinator._pending
+    assert not coordinator._batch_media
+    assert not event.is_set()
 
 
 @pytest.mark.parametrize("telegram_update_first", [False, True])

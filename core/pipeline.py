@@ -474,14 +474,16 @@ class ThinkPipeline:
         if sandbox_context is not None:
             # The sandbox has exactly one chat; showing real aliases would only
             # tempt Mila to write into chats that do not exist here.
-            chat_list = f"- {sandbox_context.user_name}: {sandbox_context.alias}"
+            chat_alias_lines = {sandbox_context.chat_id: f"- {sandbox_context.user_name}: {sandbox_context.alias}"}
         else:
             try:
                 from core.db import get_available_chats
-                chats = get_available_chats()
-                chat_list = "\n".join(f"- {c.get('chat_name') or 'Без имени'}: {c['alias']}" for c in chats)
+                chat_alias_lines = {
+                    c["chat_id"]: f"- {c.get('chat_name') or 'Без имени'}: {c['alias']}"
+                    for c in get_available_chats()
+                }
             except Exception:
-                chat_list = ""
+                chat_alias_lines = {}
 
         max_iterations = _max_iterations()
         choice = _tool_choice()
@@ -516,8 +518,8 @@ class ThinkPipeline:
                     sandbox_diary_context or "")
             main_system_prompt = build_main_llm_system_prompt(
                 subject_for(focus_chat), **prompt_kwargs)
-            if chat_list:
-                main_system_prompt += "\n\n## Доступные чаты и алиасы\n" + chat_list
+            if chat_alias_lines:
+                main_system_prompt += "\n\n## Доступные чаты и алиасы\n" + "\n".join(chat_alias_lines.values())
             # Peek is proactive-only: keep reactive turns clean.
             # After enter_dialog the turn becomes dialog and peek drops out.
             tool_definitions = self._current_tool_defs(
@@ -712,7 +714,9 @@ class ThinkPipeline:
                     }}
                     continue
 
-                if (not sandbox and state == "dialog"
+                if name == "mute_chat" and name not in request["tools"]:
+                    executed = {"type": name, "status": "error", "error": "Тул сейчас недоступен."}
+                elif (not sandbox and state == "dialog"
                         and action.get("action_type") == "send_message"
                         and "chat_alias" not in action.get("params", {})
                         and "chat_id" not in action.get("params", {})):
@@ -734,14 +738,29 @@ class ThinkPipeline:
                 action_succeeded = status in ("written", "updated") if diary_action else status != "error"
                 if action_succeeded and not sandbox:
                     get_needs_tracker().apply_action_effect(action.get("action_type"))
-                if turn is not None and executed.get("status") == "switched" and executed.get("presence"):
+                if turn is not None and status in ("switched", "muted") and executed.get("presence"):
                     turn.set_presence(executed["presence"])
                 yield {"kind": "action", "action": executed}
 
-                if atype in ("enter_dialog", "send_message") and status == "error":
+                if atype in ("enter_dialog", "send_message", "mute_chat") and status == "error":
                     messages.append({"role": "system", "content": (
                         f"{atype} не выполнен: {executed.get('error', 'ошибка')}. "
                         "Исправь параметры или промолчи."
+                    )})
+                    continue
+
+                if atype == "mute_chat" and status == "muted":
+                    target = executed["chat_id"]
+                    if executed.get("presence") or target == req_chat:
+                        # The muted dialog or notification ends this turn.
+                        yield {"kind": "silence", "reason": "chat muted"}
+                        return
+                    chat_alias_lines.pop(target, None)
+                    if send_tool_reply is not None and send_tool_reply.get("chat_id") == target:
+                        send_tool_reply = None
+                    alias = action["params"].get("chat_alias") or target
+                    messages.append({"role": "system", "content": (
+                        f"Чат {alias} на муте до {executed['muted_until']}."
                     )})
                     continue
 

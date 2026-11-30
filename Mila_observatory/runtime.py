@@ -140,6 +140,7 @@ class RuntimeConfig:
             "tools": {
                 "search_memory": True,
                 "send_message": True,
+                "mute_chat": True,
                 "silence": True,
                 "write_diary": True,
                 "update_diary": True,

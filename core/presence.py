@@ -19,7 +19,7 @@ is_sleeping().
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from core.db import get_conn
@@ -107,19 +107,52 @@ def _set(state: str, focus_chat_id: Optional[str] = None,
     # here so auto-rest and manual Observatory changes are covered too.
     event_line = None
     if journal and state in ("rest", "dialog", "working"):
-        try:
-            from core.action_journal import record_state_change
-            event_line = record_state_change(
-                prev, state, chat_id=focus_chat_id,
-                chat_name=focus_user_name, note=note, now=now,
-            )
-        except Exception as e:
-            print(f"[Presence] journal write failed: {e}")
-
+        event_line = _journal_transition(prev, state, focus_chat_id, focus_user_name, note, now)
     result = get_presence()
     if event_line:
         result["journal_event"] = event_line
     return result
+
+
+def _journal_transition(prev, state, chat_id, user_name, note, now) -> str | None:
+    try:
+        from core.action_journal import record_state_change
+        return record_state_change(
+            prev, state, chat_id=chat_id, chat_name=user_name, note=note, now=now,
+        )
+    except Exception as e:
+        print(f"[Presence] journal write failed: {e}")
+        return None
+
+
+def mute_chat(chat_id: str, duration_minutes: int, note: str = "") -> tuple[datetime, dict | None]:
+    """Save a mute deadline and leave the focus chat in the same transaction."""
+    now = datetime.now(timezone.utc)
+    deadline = now + timedelta(minutes=duration_minutes)
+    conn = get_conn()
+    try:
+        with conn:
+            conn.execute(
+                "INSERT INTO chat_mutes (chat_id, muted_until) VALUES (?, ?) "
+                "ON CONFLICT(chat_id) DO UPDATE SET muted_until=excluded.muted_until",
+                (chat_id, deadline.timestamp()),
+            )
+            _ensure_table(conn)
+            prev = _row_to_dict(conn.execute("SELECT * FROM presence_state WHERE id=1").fetchone())
+            if prev["state"] != "dialog" or prev["focus_chat_id"] != chat_id:
+                return deadline, None
+            conn.execute(
+                "UPDATE presence_state SET state='rest', focus_chat_id=NULL, "
+                "focus_user_name=NULL, note=?, updated_at=? WHERE id=1",
+                (note, now.isoformat()),
+            )
+            presence = _row_to_dict(conn.execute("SELECT * FROM presence_state WHERE id=1").fetchone())
+    finally:
+        conn.close()
+    event_line = _journal_transition(prev, "rest", None, None, note, now)
+    if event_line:
+        presence["journal_event"] = event_line
+    return deadline, presence
 
 
 def enter_rest(note: str = "", journal: bool = True) -> dict:

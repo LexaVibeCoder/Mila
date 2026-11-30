@@ -2,10 +2,10 @@
 
 Flow:
 - tick every `proactive.check_interval_seconds` (default 60);
-- if global idle (any side, all chats) >= `proactive.idle_minutes` (default 27)
+- if global idle (any side, unmuted chats) >= `proactive.idle_minutes` (default 27)
   and presence is rest/working and Mila is not sleeping → run state_agent;
 - `write_to_user` → one proactive LLM turn with chat list (IDs) + optional
-  `peek_recent_chats` tool (all chats at once, old->new, no truncation);
+  `peek_recent_chats` tool (unmuted chats, old->new, no truncation);
 - `sleep` → sleep `proactive.sleep_minutes` (default 480 = 8h);
 - `wait` / `plan_day` → stub: log only.
 
@@ -59,7 +59,7 @@ def _parse_ts(raw: str | None) -> datetime | None:
 
 
 def get_global_idle_seconds() -> float:
-    """Seconds since the last chunk in ANY chat (global silence)."""
+    """Seconds since the last chunk in any unmuted chat."""
     try:
         from core.db import get_global_last_activity
         last = get_global_last_activity()
@@ -115,7 +115,7 @@ def build_proactive_block(chats: list[dict]) -> str:
         "(тебя позовут в диалог, там и напишешь), либо отправить одну короткую "
         "записку через send_message (chat_alias + text).",
         "2. Можешь СНАЧАЛА вызвать peek_recent_chats (можно без параметров — "
-        "тогда вернутся последние сообщения из каждого чата одновременно), "
+        "тогда вернутся последние сообщения из доступных чатов), "
         "посмотреть их и только потом решить кому писать. limit_per_chat ставишь "
         "сама (по умолчанию 10). Сообщения не обрезаются, чаты придут от старых "
         "к свежим.",
@@ -168,7 +168,7 @@ async def run_proactive_turn(bot, *, decision: dict | None = None) -> dict:
 
 
 async def _run_proactive_turn_locked(bot, trace: dict, details: dict) -> dict:
-    from core.db import get_chats_by_last_activity
+    from core.db import get_chat_mute_until, get_chats_by_last_activity
 
     max_chats = int(_cfg("max_chats", 20) or 20)
     chats = get_chats_by_last_activity(limit=max_chats)
@@ -234,13 +234,17 @@ async def _run_proactive_turn_locked(bot, trace: dict, details: dict) -> dict:
         )) as stream:
             async for ev in stream:
                 etype = ev.get("type")
+                a = ev.get("action", {})
+                if etype == "action" and a.get("type") == "mute_chat" and a.get("status") == "muted":
+                    coordinator = getattr(bot, "messages", None)
+                    if coordinator is not None:
+                        coordinator.discard_muted_batch(a["chat_id"])
                 if etype == "error":
                     await notify_pipeline_error(bot.app, bot.me.id, ev["error"])
                     return ev.get("result") or {"success": False, "error": ev["error"]}
                 if interrupted(str(turn.presence.get("focus_chat_id") or "")):
                     return {"success": False, "error": "interrupted"}
                 if etype == "action":
-                    a = ev.get("action", {})
                     all_actions.append(a)
                     at = a.get("type")
                     if at == "peek_recent_chats":
@@ -311,7 +315,8 @@ async def _run_proactive_turn_locked(bot, trace: dict, details: dict) -> dict:
         return {"success": True, "reply_texts": [], "silence_reason": "empty reply"}
 
     async def guard(_index):
-        return not interrupted(reply_chat_id) and not bot.messages.is_user_typing(reply_chat_id)
+        return (not interrupted(reply_chat_id) and not bot.messages.is_user_typing(reply_chat_id)
+                and get_chat_mute_until(reply_chat_id) is None)
 
     delivery = await deliver_messages(
         client=bot.app,

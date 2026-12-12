@@ -63,6 +63,8 @@ class DashboardResponse(BaseModel):
 # ─── Model ───────────────────────────────────────────────────
 
 class ModelParams(BaseModel):
+    provider: Optional[Literal["api", "chatgpt"]] = None
+    fallback_id: Optional[str] = Field(default=None, pattern=r"^[a-zA-Z0-9_-]{0,64}$")
     model: Optional[str] = None
     api_base: Optional[str] = None
     temperature: Optional[float] = None

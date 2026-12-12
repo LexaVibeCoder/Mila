@@ -31,6 +31,7 @@ from core.db import init_db
 from core.diary.manager import init_diary
 from Mila_observatory.api.dashboard import router as dashboard_router
 from Mila_observatory.api.model import router as model_router
+from Mila_observatory.api.chatgpt import router as chatgpt_router, callback_router
 from Mila_observatory.api.memory import router as memory_router
 from Mila_observatory.api.tools import router as tools_router
 from Mila_observatory.api.personality import router as personality_router
@@ -91,6 +92,8 @@ def create_app() -> FastAPI:
     auth_dep = [Depends(require_auth)]
     app.include_router(dashboard_router, dependencies=auth_dep)
     app.include_router(model_router, dependencies=auth_dep)
+    app.include_router(chatgpt_router, dependencies=auth_dep)
+    app.include_router(callback_router)
     app.include_router(memory_router, dependencies=auth_dep)
     app.include_router(tools_router, dependencies=auth_dep)
     app.include_router(personality_router, dependencies=auth_dep)

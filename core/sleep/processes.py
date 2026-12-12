@@ -223,6 +223,7 @@ async def _night_request(client, source: str, *, final_attempt: bool, **kwargs) 
 
 
 def _create_night_llm() -> LLMClient:
+    night_config = {}
     try:
         from Mila_observatory.runtime import runtime_config
         night_config = runtime_config.get("night_llm", {})
@@ -244,6 +245,8 @@ def _create_night_llm() -> LLMClient:
         model=model,
         api_base=api_base,
         api_key=get_night_llm_api_key(),
+        provider=night_config.get("provider", "api"),
+        fallback_id=night_config.get("fallback_id", ""),
         temperature=temperature,
         max_tokens=max_tokens,
         reasoning_effort=reasoning_effort,
@@ -252,6 +255,7 @@ def _create_night_llm() -> LLMClient:
 
 
 def _create_verifier_llm() -> LLMClient:
+    night_config = {}
     try:
         from Mila_observatory.runtime import runtime_config
         night_config = runtime_config.get("night_llm", {})
@@ -269,6 +273,8 @@ def _create_verifier_llm() -> LLMClient:
         model=model,
         api_base=api_base,
         api_key=get_night_llm_api_key(),
+        provider=night_config.get("provider", "api"),
+        fallback_id=night_config.get("fallback_id", ""),
         temperature=0.1,
         max_tokens=2048,
         reasoning_effort=reasoning_effort,

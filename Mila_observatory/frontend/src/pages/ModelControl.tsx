@@ -1,9 +1,10 @@
 import { FormEvent, useEffect, useState } from 'react';
 import {
   deleteSavedModel, getModelConfig, saveMediaAnalyzer, saveModelConnection, testModel,
-  updateModelSettings, MediaAnalyzer, ModelData, ModelKind, SavedModel, TestQueryResult,
+  updateModelSettings, MediaAnalyzer, ModelData, ModelKind, SavedModel, TestQueryResult, ChatGPTModel,
 } from '../api/client';
 import Modal from '../components/Modal';
+import { ChatGPTPanel, UsageLink, useChatGPT } from './ChatGPTPanel';
 import './model-control.css';
 
 const MODELS: { kind: ModelKind; title: string; purpose: string }[] = [
@@ -41,8 +42,9 @@ const GENERATION: Field[] = [
   { name: 'max_tokens', label: 'Лимит токенов', type: 'number', min: '1' },
 ];
 
-function ModelSettings({ kind, values, onSave, savedModels, analyzer, assigned = new Set<string>() }: {
+function ModelSettings({ kind, values, onSave, savedModels, gptModels, analyzer, assigned = new Set<string>() }: {
   kind: ModelKind; values: Record<string, unknown>; onSave: (data: ModelData) => void;
+  gptModels: ChatGPTModel[];
   savedModels: SavedModel[]; analyzer?: MediaAnalyzer; assigned?: Set<string>;
 }) {
   const generation = kind !== 'decision';
@@ -57,6 +59,15 @@ function ModelSettings({ kind, values, onSave, savedModels, analyzer, assigned =
   );
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [gpt, setGPT] = useState(values.provider === 'chatgpt');
+  const [gptModel, setGPTModel] = useState(values.provider === 'chatgpt' ? fields.model : '');
+  const [backup, setBackup] = useState(fields.fallback_id ?? '');
+  const backupModel = savedModels.find(row => row.id === backup);
+  const unavailable = (name: string) => gpt && (isAnalyzer
+    ? ['voice', 'audio'].includes(name) : !['photo', 'document', 'sticker'].includes(name));
+  const keepCurrent = values.provider === 'chatgpt' && gptModel === values.model;
+  const invalidGPT = gpt && ((!keepCurrent && !gptModels.some(row => row.slug === gptModel))
+    || !gptModel || (!!backup && !backupModel));
   const savedModel = savedModels.find(row => row.model === fields.model && row.api_base === fields.api_base);
 
   function update(name: string, value: string) {
@@ -77,23 +88,34 @@ function ModelSettings({ kind, values, onSave, savedModels, analyzer, assigned =
     setError('');
     const params: Record<string, unknown> = {};
     try {
-      for (const { name } of CONNECTION) {
-        if (isAnalyzer || !generation || fields[name]?.trim()) params[name] = (fields[name] ?? '').trim();
-      }
       if (generation) {
+        params.provider = gpt ? 'chatgpt' : 'api';
+        params.fallback_id = gpt ? backup : '';
+      }
+      if (gpt) {
+        params.model = gptModel;
+        if (isAnalyzer) params.api_base = fields.api_base || '';
+      } else {
+        for (const { name } of CONNECTION) {
+          if (isAnalyzer || !generation || fields[name]?.trim()) params[name] = (fields[name] ?? '').trim();
+        }
+      }
+      if (generation && !gpt) {
         for (const { name } of GENERATION) {
           if (fields[name]) params[name] = Number(fields[name]);
         }
-        if (!isAnalyzer) params.tool_choice = fields.tool_choice || (kind === 'night' ? 'required' : 'auto');
-        params.reasoning_effort = fields.reasoning_effort || (isAnalyzer ? null : 'none');
         const extra = JSON.parse(fields.extra_body || '{}');
         if (!extra || typeof extra !== 'object' || Array.isArray(extra)) {
           throw new Error('Дополнительные параметры должны быть объектом JSON.');
         }
         params.extra_body = extra;
       }
+      if (generation) {
+        if (!isAnalyzer) params.tool_choice = fields.tool_choice || (kind === 'night' ? 'required' : 'auto');
+        params.reasoning_effort = fields.reasoning_effort || (isAnalyzer && !gpt ? null : 'none');
+      }
       if (kind === 'main') params.native_media = nativeMedia;
-      if (isAnalyzer) params.kinds = MEDIA_OPTIONS.filter(({ name }) => nativeMedia[name]).map(({ name }) => name);
+      if (isAnalyzer) params.kinds = MEDIA_OPTIONS.filter(({ name }) => nativeMedia[name] && !unavailable(name)).map(({ name }) => name);
       setSaving(true);
       onSave(await (isAnalyzer ? saveMediaAnalyzer(analyzer?.id, params) : updateModelSettings(kind, params)));
     } catch (exception) {
@@ -105,7 +127,45 @@ function ModelSettings({ kind, values, onSave, savedModels, analyzer, assigned =
 
   return (
     <form className="model-form" onSubmit={save}>
-      {savedModels.length > 0 && <label className="model-field">
+      {generation && <label className="model-field">
+        <span>Источник модели</span>
+        <select value={gpt ? 'chatgpt' : 'api'} onChange={event => setGPT(event.target.value === 'chatgpt')}>
+          <option value="api">Свой API</option>
+          <option value="chatgpt">Подписка ChatGPT</option>
+        </select>
+      </label>}
+      {gpt && <>
+        <label className="model-field">
+          <span>Модель ChatGPT</span>
+          <select value={gptModel} required onChange={event => {
+            setGPTModel(event.target.value);
+            update('reasoning_effort', 'none');
+          }}>
+            <option value="" disabled>Выберите GPT</option>
+            {gptModel && !gptModels.some(row => row.slug === gptModel) &&
+              <option value={gptModel} disabled={!keepCurrent}>{gptModel} · нет в списке</option>}
+            {gptModels.map(row => <option key={row.slug} value={row.slug}>{row.display_name}</option>)}
+          </select>
+        </label>
+        <p className="model-hint">{gptModels.length ? 'Используется подписка ChatGPT.' :
+          keepCurrent ? 'Список недоступен. Можно оставить текущую модель и изменить резерв.' :
+          'Подключите ChatGPT или обновите список моделей на странице «Модели».'} <UsageLink /></p>
+        <fieldset>
+          <legend>Если исчерпан лимит или OpenAI временно недоступен</legend>
+          <label className="model-field">
+            <span>Резервная модель</span>
+            <select value={backup} onChange={event => setBackup(event.target.value)}>
+              <option value="">Без резерва · приостановить запросы</option>
+              {backup && !backupModel && <option value={backup} disabled>Модель удалена · выберите другую</option>}
+              {savedModels.map(row => <option key={row.id} value={row.id}>{row.model} · {row.api_base}</option>)}
+            </select>
+          </label>
+          <p className="model-hint">{backupModel
+            ? 'Мила отправит контекст запроса выбранному провайдеру. Возможна отдельная оплата. Возврат к GPT автоматический.'
+            : 'Резерв можно выбрать из раздела «Сохранённые модели».'}</p>
+        </fieldset>
+      </>}
+      {!gpt && savedModels.length > 0 && <label className="model-field">
         <span>Сохранённая модель</span>
         <select value={savedModel?.id ?? ''} disabled={saving} onChange={event => {
           const row = savedModels.find(item => item.id === event.target.value);
@@ -115,12 +175,12 @@ function ModelSettings({ kind, values, onSave, savedModels, analyzer, assigned =
           {savedModels.map(row => <option key={row.id} value={row.id}>{row.model} · {row.api_base}</option>)}
         </select>
       </label>}
-      {CONNECTION.map(field)}
-      {isAnalyzer && <p className="model-hint">Ключ берётся из окружения. Пустой адрес использует адрес основной модели из окружения.</p>}
+      {!gpt && CONNECTION.map(field)}
+      {isAnalyzer && !gpt && <p className="model-hint">Ключ берётся из окружения. Пустой адрес использует адрес основной модели из окружения.</p>}
       {kind === 'decision' && <p className="model-hint">Базовый адрес OpenRouter Decisions API. Путь /decisions добавляется автоматически. Ключ берётся из окружения.</p>}
       {generation && (
         <>
-          <div className="model-field-grid">{GENERATION.map(field)}</div>
+          {!gpt && <div className="model-field-grid">{GENERATION.map(field)}</div>}
           {!isAnalyzer && <label className="model-field">
             <span>Вызов инструментов</span>
             <select value={fields.tool_choice || (kind === 'night' ? 'required' : 'auto')}
@@ -133,20 +193,24 @@ function ModelSettings({ kind, values, onSave, savedModels, analyzer, assigned =
           </label>}
           <label className="model-field">
             <span>Глубина рассуждений (reasoning_effort)</span>
-            <select value={fields.reasoning_effort || (isAnalyzer ? '' : 'none')} onChange={event => update('reasoning_effort', event.target.value)}>
-              {isAnalyzer && <option value="">По умолчанию у провайдера</option>}
-              {REASONING_LEVELS.map(level => <option key={level}>{level}</option>)}
+            <select value={fields.reasoning_effort || (isAnalyzer && !gpt ? '' : 'none')} onChange={event => update('reasoning_effort', event.target.value)}>
+              {isAnalyzer && !gpt && <option value="">По умолчанию у провайдера</option>}
+              {gpt && <option value="none">По умолчанию у модели</option>}
+              {REASONING_LEVELS.filter(level => !gpt || level !== 'none').map(level => <option key={level}>{level}</option>)}
             </select>
           </label>
-          <label className="model-field">
+          {!gpt && <label className="model-field">
             <span>Дополнительные параметры запроса (JSON)</span>
             <textarea spellCheck={false} value={fields.extra_body} onChange={event => update('extra_body', event.target.value)} />
-          </label>
+          </label>}
         </>
       )}
       {(kind === 'main' || isAnalyzer) && (
         <fieldset>
           <legend>{isAnalyzer ? 'Типы медиа для анализа' : 'Нативное медиа'}</legend>
+          {gpt && <p className="model-hint">{isAnalyzer
+            ? 'Видео анализируется по кадрам. Для звука назначьте отдельный анализатор. Назначения аудио этой модели будут сняты.'
+            : 'Для голоса и видео используются назначенные медиа-анализаторы. Поддержка изображений и файлов зависит от модели.'}</p>}
           <p className="model-hint">{isAnalyzer
             ? 'Каждый тип можно назначить одной модели. Уже назначенные типы недоступны.'
             : 'Под каждым типом указан формат данных, который должна понимать основная модель.'}</p>
@@ -157,8 +221,8 @@ function ModelSettings({ kind, values, onSave, savedModels, analyzer, assigned =
                 {options.map(({ name, label, input }) => (
                   <label className="model-media-option" key={name}>
                     <span>{label}<small>{assigned.has(name) ? `${input} · занято` : input}</small></span>
-                    <input type="checkbox" role="switch" checked={nativeMedia[name] ?? false}
-                      disabled={assigned.has(name)}
+                    <input type="checkbox" role="switch" checked={!unavailable(name) && !!nativeMedia[name]}
+                      disabled={assigned.has(name) || unavailable(name)}
                       onChange={event => {
                         const enabled = event.target.checked;
                         setNativeMedia(previous => ({ ...previous, [name]: enabled }));
@@ -171,12 +235,14 @@ function ModelSettings({ kind, values, onSave, savedModels, analyzer, assigned =
         </fieldset>
       )}
       {error && <p role="alert" className="model-error">{error}</p>}
-      <button className="model-primary" type="submit" disabled={saving || (isAnalyzer && !analyzer && !Object.values(nativeMedia).some(Boolean))}>{saving ? 'Сохраняем…' : 'Сохранить изменения'}</button>
+      <button className="model-primary" type="submit" disabled={saving || invalidGPT ||
+        (isAnalyzer && !analyzer && !Object.keys(nativeMedia).some(name => nativeMedia[name] && !unavailable(name)))}>{saving ? 'Сохраняем…' : 'Сохранить изменения'}</button>
     </form>
   );
 }
 
-function MediaSettings({ analyzers, savedModels, onSave }: {
+function MediaSettings({ analyzers, savedModels, onSave, gptModels }: {
+  gptModels: ChatGPTModel[];
   analyzers: MediaAnalyzer[]; savedModels: SavedModel[]; onSave: (data: ModelData) => void;
 }) {
   const [editing, setEditing] = useState<MediaAnalyzer | 'new' | null>(null);
@@ -186,7 +252,7 @@ function MediaSettings({ analyzers, savedModels, onSave }: {
     return <>
       <button className="btn-subtle" type="button" onClick={() => setEditing(null)}>К списку моделей</button>
       <ModelSettings kind="media" values={analyzer ?? { temperature: 0.7, max_tokens: 8192 }}
-        savedModels={savedModels} analyzer={analyzer} assigned={assigned} onSave={data => {
+        savedModels={savedModels} gptModels={gptModels} analyzer={analyzer} assigned={assigned} onSave={data => {
           setEditing(null);
           onSave(data);
         }} />
@@ -196,7 +262,7 @@ function MediaSettings({ analyzers, savedModels, onSave }: {
   return <div className="model-form">
     {analyzers.map(row => (
       <button type="button" className="model-card" key={row.id} onClick={() => setEditing(row)}>
-        <strong>{row.model}</strong>
+        <strong>{row.provider === 'chatgpt' ? 'ChatGPT · ' : ''}{row.model}</strong>
         <span>{MEDIA_OPTIONS.filter(({ name }) => row.kinds.includes(name)).map(({ label }) => label).join(', ') || 'Типы ещё не назначены'}</span>
       </button>
     ))}
@@ -253,6 +319,7 @@ function SavedModelEditor({ entry, onSave, onClose }: {
 }
 
 export default function ModelControl() {
+  const plan = useChatGPT();
   const [config, setConfig] = useState<ModelData | null>(null);
   const [selected, setSelected] = useState<ModelKind | null>(null);
   const [editingSavedModel, setEditingSavedModel] = useState<SavedModel | 'new' | null>(null);
@@ -274,6 +341,7 @@ export default function ModelControl() {
     setMessage('');
     try {
       setTestResult(await testModel(testPrompt, 'main'));
+      void plan.sync();
     } catch (error) {
       setMessage(`Ошибка: ${String(error)}`);
     } finally {
@@ -288,8 +356,14 @@ export default function ModelControl() {
       <div className="model-cards">
         {MODELS.map(({ kind, title, purpose }) => {
           const settings = config?.[kind];
-          const names = kind === 'media' ? config?.media.analyzers.map(row => row.model)
-            : settings && [config?.[kind].model].filter(Boolean);
+          const label = (row: Record<string, unknown>) => {
+            if (row.provider !== 'chatgpt') return row.model as string;
+            const backup = savedModels.find(item => item.id === row.fallback_id);
+            if (plan.account?.reason) return backup ? 'Резерв · ' + backup.model : 'ChatGPT · пауза';
+            return 'ChatGPT · ' + row.model;
+          };
+          const names = kind === 'media' ? config?.media.analyzers.map(label)
+            : settings && [label(settings)].filter(Boolean);
           return (
             <button type="button" className="model-card" key={kind} disabled={!settings}
               aria-haspopup="dialog" onClick={() => { setMessage(''); setSelected(kind); }}>
@@ -300,6 +374,7 @@ export default function ModelControl() {
           );
         })}
       </div>
+      <ChatGPTPanel plan={plan} />
       {config?.saved_models && <section className="model-section">
         <h2>Сохранённые модели</h2>
         {savedModels.length > 0 && <div className="model-cards model-saved-list">
@@ -340,12 +415,12 @@ export default function ModelControl() {
       {selected && selectedModel && config && (
         <Modal title={selectedModel.title} onClose={() => setSelected(null)}>
           {selected === 'media' ? (
-            <MediaSettings analyzers={config.media.analyzers} savedModels={savedModels} onSave={data => {
+            <MediaSettings analyzers={config.media.analyzers} savedModels={savedModels} gptModels={plan.models} onSave={data => {
               setConfig(data);
               setMessage('Настройки сохранены.');
             }} />
           ) : <ModelSettings key={selected} kind={selected} values={config[selected]}
-            savedModels={savedModels} onSave={data => {
+            savedModels={savedModels} gptModels={plan.models} onSave={data => {
             setConfig(data);
             setSelected(current => current === selected ? null : current);
             setMessage('Настройки сохранены.');

@@ -16,7 +16,7 @@ from core.llm.embeddings import EmbeddingClient
 from core.memory.indexer import get_indexer
 from core.memory.message_archive import backfill_archive, order_context_messages
 from core.pipeline import ThinkPipeline
-from core.llm.client import LLMClient, LLMRequestError
+from core.llm.client import LLMRequestError
 from core.llm.alerts import report_llm_failure, run_alert_delivery
 from core.sleep.manager import (
     recover_from_crash,
@@ -224,13 +224,10 @@ class MilaUserbot:
             pass
 
     async def _ensure_summarizer(self):
-        """Lazy init of cheap summarizer LLM for daytime context compression."""
-        if self.summarizer_llm is None:
-            self.summarizer_llm = LLMClient(
-                model=settings.MAIN_LLM_MODEL,  # Use same model but with summarization prompt
-                api_base=settings.LLM_API_BASE,
-                api_key=settings.LLM_API_KEY
-            )
+        """Use the current main model and its provider for daytime summaries."""
+        from Mila_observatory.llm_manager import llm_manager
+
+        self.summarizer_llm = llm_manager.get_main_client()
 
     async def _compress_context(self, chat_id: str):
         """

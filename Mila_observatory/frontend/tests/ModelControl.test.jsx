@@ -9,6 +9,7 @@ vi.mock('../src/api/client');
 let view;
 afterEach(() => {
   act(() => view?.unmount());
+  vi.unstubAllGlobals();
   vi.resetAllMocks();
 });
 
@@ -72,5 +73,63 @@ it('fills the connection of a new media analyzer while keeping media assignments
   await submit();
   expect(api.saveMediaAnalyzer).toHaveBeenCalledWith(undefined, expect.objectContaining({
     model: entry.model, api_base: entry.api_base, kinds: ['photo'],
+  }));
+});
+
+it('keeps Decision separate and only saves the chosen GPT and optional reserve on submit', async () => {
+  const withSaved = { ...config, saved_models: [entry] };
+  vi.stubGlobal('localStorage', { getItem: () => '1' });
+  api.getModelConfig.mockResolvedValue(withSaved);
+  api.getChatGPTStatus.mockResolvedValue({ active: 'profile', pending: false, accounts: [
+    { id: 'profile', connected: true, enabled: true },
+  ] });
+  api.getChatGPTModels.mockResolvedValue([{ slug: 'alpha-gpt', display_name: 'Alpha' }]);
+  api.updateModelSettings.mockResolvedValue(withSaved);
+  await act(async () => { view = create(<ModelControl />); });
+  expect(api.updateModelSettings).not.toHaveBeenCalled();
+  clickButton('Ночная модель');
+  change(field(dialogForm(), 'Источник модели', 'select'), 'chatgpt');
+  expect(dialogForm().findAllByType('textarea')).toHaveLength(0);
+  change(field(dialogForm(), 'Модель ChatGPT', 'select'), 'alpha-gpt');
+  change(field(dialogForm(), 'Резервная модель', 'select'), entry.id);
+  expect(api.updateModelSettings).not.toHaveBeenCalled();
+  await submit();
+  const [role, params] = api.updateModelSettings.mock.calls[0];
+  expect(role).toBe('night');
+  expect(params).toMatchObject({ provider: 'chatgpt', model: 'alpha-gpt', fallback_id: entry.id });
+  expect(params).not.toHaveProperty('api_base');
+  expect(params).not.toHaveProperty('temperature');
+  clickButton('Decision-модель');
+  expect(dialogForm().findAllByType('option').some(option => option.props.value === 'chatgpt')).toBe(false);
+});
+
+it('shows which role has a backup while plan requests are paused', async () => {
+  vi.stubGlobal('localStorage', { getItem: () => '1' });
+  api.getModelConfig.mockResolvedValue({ ...config, saved_models: [entry],
+    main: { provider: 'chatgpt', model: 'alpha-gpt', fallback_id: entry.id },
+    night: { provider: 'chatgpt', model: 'beta-gpt' } });
+  api.getChatGPTStatus.mockResolvedValue({ active: 'profile', pending: false, accounts: [
+    { id: 'profile', connected: true, enabled: true, reason: 'limit', retry_at: 20 },
+  ] });
+  api.getChatGPTModels.mockResolvedValue([{ slug: 'alpha-gpt', display_name: 'Alpha' }]);
+  await act(async () => { view = create(<ModelControl />); });
+  const labels = view.root.findAllByProps({ className: 'model-card-id' }).map(node => node.props.children);
+  expect(labels).toContain('Резерв · ' + entry.model);
+  expect(labels).toContain('ChatGPT · пауза');
+});
+
+it('allows setting a reserve for an existing ChatGPT role when the catalog is unavailable', async () => {
+  const withGPT = { ...config, saved_models: [entry],
+    main: { provider: 'chatgpt', model: 'alpha-gpt', fallback_id: '' } };
+  api.getModelConfig.mockResolvedValue(withGPT);
+  api.updateModelSettings.mockResolvedValue(withGPT);
+  api.getChatGPTStatus.mockResolvedValue({ active: '', accounts: [], pending: false });
+  await act(async () => { view = create(<ModelControl />); });
+  clickButton('Основная модель');
+  change(field(dialogForm(), 'Резервная модель', 'select'), entry.id);
+  expect(dialogForm().findByProps({ type: 'submit' }).props.disabled).toBeFalsy();
+  await submit();
+  expect(api.updateModelSettings).toHaveBeenCalledWith('main', expect.objectContaining({
+    provider: 'chatgpt', model: 'alpha-gpt', fallback_id: entry.id,
   }));
 });

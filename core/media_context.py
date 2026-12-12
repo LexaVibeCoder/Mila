@@ -164,6 +164,8 @@ def _get_analyzer(kind: str) -> MediaAnalyzer | None:
 
 
 def _native_enabled(kind: str) -> bool:
+    if runtime_config.get("llm.provider") == "chatgpt" and kind not in ("photo", "document", "sticker"):
+        return False
     return runtime_config.get(f"llm.native_media.{kind}", NATIVE_MEDIA_DEFAULTS[kind]) is True
 
 
@@ -288,6 +290,7 @@ class MediaContext:
         if question:
             parts = [{"type": "text", "text": f"Вопрос о медиа: {question}"}, *parts]
         llm = LLMClient(model=analyzer.model, api_base=analyzer.api_base,
+                        provider=analyzer.provider, fallback_id=analyzer.fallback_id,
                         api_key=analyzer_api_key(analyzer), timeout=35,
                         reasoning_effort=analyzer.reasoning_effort, extra_body=analyzer.extra_body)
         try:

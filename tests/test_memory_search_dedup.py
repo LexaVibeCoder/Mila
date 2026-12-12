@@ -133,15 +133,19 @@ async def test_vector_search_shares_facts_but_excludes_synthetic(memory_db, monk
         def search(self, vec, k):
             return [0.0, 0.2], [3, 2]
 
+    rerank_calls = []
+
     class Reranker:
         async def rerank(self, query, documents):
+            rerank_calls.append((query, documents))
             return [(document, 1.0) for document in documents]
 
-    monkeypatch.setattr(reranker_module, "RerankerClient", Reranker)
+    monkeypatch.setattr(reranker_module, "reranker", Reranker())
     executor = ToolExecutor(Vector(), Embedder(), "user-1", "chat-1")
 
     result = await _search(executor, "source")
 
+    assert rerank_calls == [("source", ["alpha source"])]
     assert result["source"] == "faiss"
     assert [row["user_id"] for row in result["results"]] == ["user-2"]
     assert "user: User Two" in result["context_addon"]

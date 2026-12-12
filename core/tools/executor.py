@@ -713,8 +713,7 @@ class ToolExecutor:
 
                 if ordered:
                     try:
-                        from core.llm.reranker import RerankerClient
-                        reranker = RerankerClient()
+                        from core.llm.reranker import reranker
                         documents = [m.get("content", "") for m in ordered]
                         reranked = await reranker.rerank(query, documents)
                         seen = set()

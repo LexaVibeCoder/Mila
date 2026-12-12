@@ -137,6 +137,35 @@ cd ../..
 
 ---
 
+## Запуск через systemd (Linux)
+
+После локальной установки выполните скрипт от своего пользователя:
+
+```bash
+./start/systemd.sh              # интерактивный выбор
+./start/systemd.sh mila         # только юзербот
+./start/systemd.sh observatory  # только панель
+./start/systemd.sh both         # оба сервиса
+```
+
+Скрипт создаёт или обновляет выбранные пользовательские юниты в
+`${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user` и печатает команды для их
+запуска и автозагрузки. Перед запуском через systemd остановите уже работающий
+экземпляр выбранного сервиса, если он запущен вручную или в Docker.
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now mila.service mila-observatory.service
+journalctl --user -u mila.service -u mila-observatory.service -f
+```
+
+В командах указывайте только нужные сервисы. После переноса каталога проекта
+сгенерируйте юниты заново, выполните `daemon-reload` и перезапустите нужные
+сервисы командой `systemctl --user restart`. Для запуска до входа в систему
+и работы после выхода из неё включите `loginctl enable-linger "$USER"`.
+
+---
+
 ## Как это устроено
 
 ```

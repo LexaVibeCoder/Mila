@@ -1,9 +1,10 @@
 import { FormEvent, useEffect, useState } from 'react';
-import { getModelConfig, updateModelSettings, saveMediaAnalyzer, testModel, MediaAnalyzer, ModelData, TestQueryResult } from '../api/client';
+import {
+  deleteSavedModel, getModelConfig, saveMediaAnalyzer, saveModelConnection, testModel,
+  updateModelSettings, MediaAnalyzer, ModelData, ModelKind, SavedModel, TestQueryResult,
+} from '../api/client';
 import Modal from '../components/Modal';
 import './model-control.css';
-
-type ModelKind = keyof ModelData;
 
 const MODELS: { kind: ModelKind; title: string; purpose: string }[] = [
   { kind: 'main', title: 'Основная модель', purpose: 'Диалоги, инструменты и нативное медиа' },
@@ -40,9 +41,9 @@ const GENERATION: Field[] = [
   { name: 'max_tokens', label: 'Лимит токенов', type: 'number', min: '1' },
 ];
 
-function ModelSettings({ kind, values, onSave, analyzer, assigned = new Set<string>() }: {
+function ModelSettings({ kind, values, onSave, savedModels, analyzer, assigned = new Set<string>() }: {
   kind: ModelKind; values: Record<string, unknown>; onSave: (data: ModelData) => void;
-  analyzer?: MediaAnalyzer; assigned?: Set<string>;
+  savedModels: SavedModel[]; analyzer?: MediaAnalyzer; assigned?: Set<string>;
 }) {
   const generation = kind !== 'decision';
   const isAnalyzer = kind === 'media';
@@ -56,6 +57,7 @@ function ModelSettings({ kind, values, onSave, analyzer, assigned = new Set<stri
   );
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const savedModel = savedModels.find(row => row.model === fields.model && row.api_base === fields.api_base);
 
   function update(name: string, value: string) {
     setFields(previous => ({ ...previous, [name]: value }));
@@ -103,6 +105,16 @@ function ModelSettings({ kind, values, onSave, analyzer, assigned = new Set<stri
 
   return (
     <form className="model-form" onSubmit={save}>
+      {savedModels.length > 0 && <label className="model-field">
+        <span>Сохранённая модель</span>
+        <select value={savedModel?.id ?? ''} disabled={saving} onChange={event => {
+          const row = savedModels.find(item => item.id === event.target.value);
+          if (row) setFields(previous => ({ ...previous, model: row.model, api_base: row.api_base }));
+        }}>
+          <option value="" disabled>Выберите из сохранённых моделей</option>
+          {savedModels.map(row => <option key={row.id} value={row.id}>{row.model} · {row.api_base}</option>)}
+        </select>
+      </label>}
       {CONNECTION.map(field)}
       {isAnalyzer && <p className="model-hint">Ключ берётся из окружения. Пустой адрес использует адрес основной модели из окружения.</p>}
       {kind === 'decision' && <p className="model-hint">Базовый адрес OpenRouter Decisions API. Путь /decisions добавляется автоматически. Ключ берётся из окружения.</p>}
@@ -164,7 +176,9 @@ function ModelSettings({ kind, values, onSave, analyzer, assigned = new Set<stri
   );
 }
 
-function MediaSettings({ analyzers, onSave }: { analyzers: MediaAnalyzer[]; onSave: (data: ModelData) => void }) {
+function MediaSettings({ analyzers, savedModels, onSave }: {
+  analyzers: MediaAnalyzer[]; savedModels: SavedModel[]; onSave: (data: ModelData) => void;
+}) {
   const [editing, setEditing] = useState<MediaAnalyzer | 'new' | null>(null);
   const analyzer = editing && editing !== 'new' ? editing : undefined;
   const assigned = new Set(analyzers.filter(row => row.id !== analyzer?.id).flatMap(row => row.kinds));
@@ -172,7 +186,7 @@ function MediaSettings({ analyzers, onSave }: { analyzers: MediaAnalyzer[]; onSa
     return <>
       <button className="btn-subtle" type="button" onClick={() => setEditing(null)}>К списку моделей</button>
       <ModelSettings kind="media" values={analyzer ?? { temperature: 0.7, max_tokens: 8192 }}
-        analyzer={analyzer} assigned={assigned} onSave={data => {
+        savedModels={savedModels} analyzer={analyzer} assigned={assigned} onSave={data => {
           setEditing(null);
           onSave(data);
         }} />
@@ -191,14 +205,63 @@ function MediaSettings({ analyzers, onSave }: { analyzers: MediaAnalyzer[]; onSa
   </div>;
 }
 
+function SavedModelEditor({ entry, onSave, onClose }: {
+  entry?: SavedModel; onSave: (data: ModelData) => void; onClose: () => void;
+}) {
+  const [model, setModel] = useState(entry?.model ?? '');
+  const [apiBase, setApiBase] = useState(entry?.api_base ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function submit(action: () => Promise<ModelData>) {
+    setBusy(true);
+    setError('');
+    try {
+      onSave(await action());
+    } catch (exception) {
+      setError(exception instanceof Error ? exception.message : String(exception));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <Modal title={entry ? 'Изменить сохранённую модель' : 'Добавить свою модель'}
+    onClose={() => { if (!busy) onClose(); }}>
+    <form className="model-form" onSubmit={event => {
+      event.preventDefault();
+      void submit(() => saveModelConnection(entry?.id, { model: model.trim(), api_base: apiBase.trim() }));
+    }}>
+      <label className="model-field">
+        <span>Идентификатор модели</span>
+        <input required value={model} onChange={event => setModel(event.target.value)} />
+      </label>
+      <label className="model-field">
+        <span>Адрес API</span>
+        <input required type="url" placeholder="http://localhost:1234/v1" value={apiBase}
+          onChange={event => setApiBase(event.target.value)} />
+      </label>
+      {error && <p role="alert" className="model-error">{error}</p>}
+      <div className="model-actions">
+        <button className="model-primary" type="submit" disabled={busy || !model.trim() || !apiBase.trim()}>
+          Сохранить модель
+        </button>
+        {entry && <button className="btn-subtle" type="button" disabled={busy}
+          onClick={() => void submit(() => deleteSavedModel(entry.id))}>Удалить из списка</button>}
+      </div>
+    </form>
+  </Modal>;
+}
+
 export default function ModelControl() {
   const [config, setConfig] = useState<ModelData | null>(null);
   const [selected, setSelected] = useState<ModelKind | null>(null);
+  const [editingSavedModel, setEditingSavedModel] = useState<SavedModel | 'new' | null>(null);
   const [testPrompt, setTestPrompt] = useState('Say hello and introduce yourself briefly.');
   const [testResult, setTestResult] = useState<TestQueryResult | null>(null);
   const [testLoading, setTestLoading] = useState(false);
   const [message, setMessage] = useState('');
   const selectedModel = MODELS.find(item => item.kind === selected);
+  const savedModels = config?.saved_models ?? [];
 
   useEffect(() => {
     getModelConfig().then(setConfig).catch(error => setMessage(`Ошибка: ${String(error)}`));
@@ -237,7 +300,19 @@ export default function ModelControl() {
           );
         })}
       </div>
-      <section className="model-playground">
+      {config?.saved_models && <section className="model-section">
+        <h2>Сохранённые модели</h2>
+        {savedModels.length > 0 && <div className="model-cards model-saved-list">
+          {savedModels.map(row => <button type="button" className="model-card" key={row.id}
+            aria-haspopup="dialog" onClick={() => setEditingSavedModel(row)}>
+            <strong>{row.model}</strong>
+            <span>{row.api_base}</span>
+          </button>)}
+        </div>}
+        <button className="model-primary" type="button" aria-haspopup="dialog"
+          onClick={() => setEditingSavedModel('new')}>Добавить свою модель</button>
+      </section>}
+      <section className="model-section">
         <h2>Проверка основной модели</h2>
         <form className="model-form" onSubmit={runTest}>
           <label className="model-field">
@@ -255,14 +330,22 @@ export default function ModelControl() {
           </div>
         </div>}
       </section>
+      {editingSavedModel && <SavedModelEditor
+        entry={editingSavedModel === 'new' ? undefined : editingSavedModel}
+        onClose={() => setEditingSavedModel(null)}
+        onSave={data => {
+          setConfig(data);
+          setEditingSavedModel(null);
+        }} />}
       {selected && selectedModel && config && (
         <Modal title={selectedModel.title} onClose={() => setSelected(null)}>
           {selected === 'media' ? (
-            <MediaSettings analyzers={config.media.analyzers} onSave={data => {
+            <MediaSettings analyzers={config.media.analyzers} savedModels={savedModels} onSave={data => {
               setConfig(data);
               setMessage('Настройки сохранены.');
             }} />
-          ) : <ModelSettings key={selected} kind={selected} values={config[selected]} onSave={data => {
+          ) : <ModelSettings key={selected} kind={selected} values={config[selected]}
+            savedModels={savedModels} onSave={data => {
             setConfig(data);
             setSelected(current => current === selected ? null : current);
             setMessage('Настройки сохранены.');

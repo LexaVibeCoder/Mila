@@ -2,15 +2,17 @@
 .models-page h1 { margin-bottom: 20px; font-size: 24px; }
 .models-page > p { margin-bottom: 12px; }
 .model-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 12px; }
-.model-card, .model-playground { border: 1px solid var(--border); border-radius: 12px; background: var(--bg-card); }
+.model-card, .model-section { border: 1px solid var(--border); border-radius: 12px; background: var(--bg-card); }
 .model-card { display: grid; gap: 6px; padding: 18px; text-align: left; color: var(--text-primary); cursor: pointer; }
 .model-card:not(:disabled):hover { border-color: var(--accent-fill); background: var(--bg-hover); }
 .model-card:disabled { cursor: default; }
 .model-card strong { font-size: 16px; }
 .model-card span, .model-hint { color: var(--text-secondary); font-size: 13px; }
 .model-card .model-card-id { margin-top: 8px; color: var(--text-primary); overflow-wrap: anywhere; }
-.model-playground { padding: 18px; margin-top: 16px; }
-.model-playground h2 { margin-bottom: 12px; font-size: 16px; }
+.model-section { padding: 18px; margin-top: 16px; }
+.model-section h2 { margin-bottom: 12px; font-size: 16px; }
+.model-saved-list { margin-bottom: 12px; overflow-wrap: anywhere; }
+.model-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .model-form { display: grid; gap: 12px; }
 .model-field { display: grid; gap: 4px; min-width: 0; color: var(--text-secondary); font-size: 13px; }
 .model-field input, .model-field select, .model-field textarea {

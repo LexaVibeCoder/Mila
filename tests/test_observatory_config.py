@@ -77,3 +77,56 @@ async def test_observatory_persists_sleep_schedule_minutes(tmp_path, monkeypatch
         assert {key: reloaded[key] for key in update} == update
         assert (await client.post("/api/sleep/config", json={"end_minute": 60})).status_code == 422
         assert (await client.get("/api/sleep/config")).json()["end_minute"] == 30
+
+
+async def test_saved_models_can_be_reused_after_restart(tmp_path, monkeypatch):
+    import httpx
+    from Mila_observatory import llm_manager, runtime
+    from Mila_observatory.api import model
+    from Mila_observatory.server import create_app
+
+    monkeypatch.setattr(runtime, "RUNTIME_CONFIG_PATH", str(tmp_path / "runtime_config.json"))
+    monkeypatch.setattr(runtime.RuntimeConfig, "_instance", None)
+    config = runtime.RuntimeConfig()
+    monkeypatch.setattr(model, "runtime_config", config)
+    monkeypatch.setattr(llm_manager, "runtime_config", config)
+
+    transport = httpx.ASGITransport(app=create_app())
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        path = "/api/model/saved"
+        original = (await client.get("/api/model")).json()
+        assert original["saved_models"] == []
+
+        first = {"model": "org/alpha", "api_base": "http://model-host:8080/v1"}
+        second = {**first, "api_base": "https://example.invalid/v1"}
+        for invalid in ({**first, "model": " "}, {**first, "api_base": "model-host"}):
+            assert (await client.post(path, json=invalid)).status_code == 422
+
+        response = await client.post(path, json={**first, "model": " org/alpha "})
+        assert response.status_code == 201
+        [entry] = response.json()["saved_models"]
+        assert entry == {"id": entry["id"], **first}
+        assert response.json()["night"] == original["night"]
+        assert (await client.post(path, json=first)).status_code == 409
+
+        response = await client.post(path, json=second)
+        assert response.status_code == 201
+        _, other = response.json()["saved_models"]
+        assert other == {"id": other["id"], **second}
+
+        monkeypatch.setattr(runtime.RuntimeConfig, "_instance", None)
+        reloaded = runtime.RuntimeConfig()
+        assert reloaded.get("saved_models") == [entry, other]
+
+        await client.put("/api/model/night", json=first)
+        entry_path = f"{path}/{entry['id']}"
+        response = await client.put(entry_path, json={**first, "model": "org/beta"})
+        assert response.status_code == 200
+        assert response.json()["saved_models"][0] == {**entry, "model": "org/beta"}
+        assert {key: response.json()["night"][key] for key in first} == first
+
+        response = await client.delete(entry_path)
+        assert response.status_code == 200
+        assert response.json()["saved_models"] == reloaded.get("saved_models") == [other]
+        assert {key: response.json()["night"][key] for key in first} == first
+        assert (await client.put(entry_path, json=first)).status_code == 404

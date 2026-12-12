@@ -3,7 +3,7 @@ Pydantic models for Mila Observatory API.
 """
 
 from typing import Annotated, Any, Dict, List, Literal, Optional
-from pydantic import BaseModel, Field, PlainSerializer, StringConstraints
+from pydantic import BaseModel, Field, HttpUrl, PlainSerializer, StringConstraints, field_validator
 
 from core.local_time import local_iso
 from core.memory.portraits import MAX_ITEMS, MAX_ITEM_LENGTH
@@ -104,11 +104,28 @@ class MediaModelParams(DecisionModelParams):
     audio_api_base: Optional[str] = None
 
 
+class SavedModelParams(BaseModel):
+    model: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+    api_base: HttpUrl
+
+    @field_validator("api_base")
+    @classmethod
+    def check_api_base(cls, value: HttpUrl) -> HttpUrl:
+        if value.username is not None or value.password is not None:
+            raise ValueError("Укажите API-адрес без логина и пароля.")
+        return value
+
+
+class SavedModel(SavedModelParams):
+    id: str
+
+
 class ModelResponse(BaseModel):
     main: Dict[str, Any]
     night: Dict[str, Any] = Field(default_factory=dict)
     media: Dict[str, Any] = Field(default_factory=dict)
     decision: Dict[str, Any] = Field(default_factory=dict)
+    saved_models: List[SavedModel] = Field(default_factory=list)
 
 
 class TestQueryRequest(BaseModel):

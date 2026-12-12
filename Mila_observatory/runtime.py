@@ -135,6 +135,7 @@ class RuntimeConfig:
             },
             **{section: dict.fromkeys(fields) for section, fields in MODEL_ENV_FIELDS.items()},
             "media_analyzers": {},
+            "saved_models": [],
             # Tools (enabled/disabled)
             # silence is legacy (empty content = silence now), kept for compat.
             "tools": {
@@ -271,8 +272,8 @@ class RuntimeConfig:
             candidate = deepcopy(self._config)
             for key, value in self._strip_secret_updates(updates, prefix).items():
                 full_key = f"{prefix}.{key}" if prefix else key
-                if full_key.split(".", 1)[0] == "media_analyzers":
-                    continue  # Assignments require validation by save_media_analyzer().
+                if full_key.split(".", 1)[0] in {"media_analyzers", "saved_models"}:
+                    continue  # Managed by dedicated model endpoints.
                 self._deep_set(candidate, full_key, deepcopy(value))
             self._publish(candidate, updated_by)
             return True
@@ -304,6 +305,24 @@ class RuntimeConfig:
                 raise ValueError("Назначьте новой модели хотя бы один свободный тип медиа.")
             candidate = deepcopy(self._config)
             candidate["media_analyzers"][analyzer.id] = analyzer.model_dump(exclude={"id"})
+            self._publish(candidate, "observatory")
+
+    def update_saved_model(self, model_id: str, params: dict | None, *, create: bool = False) -> None:
+        """Change one catalog entry without overwriting concurrent edits to other entries."""
+        with self._lock, _config_write_lock():
+            self._maybe_auto_reload()
+            candidate = deepcopy(self._config)
+            entries = {row["id"]: row for row in candidate["saved_models"]}
+            if not create and model_id not in entries:
+                raise KeyError(model_id)
+            if params is None:
+                del entries[model_id]
+            else:
+                if any(key != model_id and row["model"] == params["model"]
+                       and row["api_base"] == params["api_base"] for key, row in entries.items()):
+                    raise ValueError("Модель с таким API-адресом уже сохранена.")
+                entries[model_id] = {"id": model_id, **params}
+            candidate["saved_models"] = list(entries.values())
             self._publish(candidate, "observatory")
 
     def reload(self) -> bool:

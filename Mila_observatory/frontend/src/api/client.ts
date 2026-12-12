@@ -73,11 +73,23 @@ export interface MediaAnalyzer extends Record<string, unknown> {
   kinds: string[];
 }
 
+export interface ModelConnection {
+  model: string;
+  api_base: string;
+}
+
+export interface SavedModel extends ModelConnection {
+  id: string;
+}
+
+export type ModelKind = 'main' | 'night' | 'media' | 'decision';
+
 export interface ModelData {
   main: Record<string, unknown>;
   night: Record<string, unknown>;
   media: { analyzers: MediaAnalyzer[] };
   decision: Record<string, unknown>;
+  saved_models: SavedModel[];
 }
 
 export interface TestQueryResult {
@@ -90,8 +102,14 @@ export interface TestQueryResult {
 }
 
 export const getModelConfig = () => request<ModelData>('/model');
-export const updateModelSettings = (kind: keyof ModelData, params: Record<string, unknown>) =>
+export const updateModelSettings = (kind: ModelKind, params: Record<string, unknown>) =>
   request<ModelData>(`/model/${kind}`, { method: 'PUT', body: JSON.stringify(params) });
+export const saveModelConnection = (id: string | undefined, params: ModelConnection) =>
+  request<ModelData>(id ? `/model/saved/${id}` : '/model/saved', {
+    method: id ? 'PUT' : 'POST', body: JSON.stringify(params),
+  });
+export const deleteSavedModel = (id: string) =>
+  request<ModelData>(`/model/saved/${id}`, { method: 'DELETE' });
 export const saveMediaAnalyzer = (id: string | undefined, params: Record<string, unknown>) =>
   request<ModelData>(id ? `/model/media/${id}` : '/model/media', {
     method: id ? 'PUT' : 'POST', body: JSON.stringify(params),

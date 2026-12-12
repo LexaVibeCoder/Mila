@@ -12,7 +12,7 @@ from fastapi import APIRouter, HTTPException, Path
 from typing import Annotated
 from Mila_observatory.models import (
     DecisionModelParams, MainModelParams, MediaModelParams, ModelParams, ModelResponse,
-    TestQueryRequest, TestQueryResponse,
+    SavedModelParams, TestQueryRequest, TestQueryResponse,
 )
 from Mila_observatory.llm_manager import llm_manager
 from Mila_observatory.api.dashboard import add_event
@@ -27,10 +27,42 @@ async def get_model_config():
     """Get current LLM model configuration."""
     main_params = llm_manager.get_main_params()
     night_params = llm_manager.get_night_params()
-    return ModelResponse(main=main_params, night=night_params,
-                         media={**runtime_config.get_model_section("media_llm"),
-                                "analyzers": [row.model_dump() for row in runtime_config.get_media_analyzers()]},
-                         decision=runtime_config.get_model_section("decision_llm"))
+    return ModelResponse(
+        main=main_params,
+        night=night_params,
+        media={
+            **runtime_config.get_model_section("media_llm"),
+            "analyzers": [row.model_dump() for row in runtime_config.get_media_analyzers()],
+        },
+        decision=runtime_config.get_model_section("decision_llm"),
+        saved_models=runtime_config.get("saved_models"),
+    )
+
+
+async def _update_saved_model(model_id: str, params: SavedModelParams | None, *, create: bool = False):
+    connection = params.model_dump(mode="json") if params is not None else None
+    try:
+        runtime_config.update_saved_model(model_id, connection, create=create)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Модель больше не доступна.") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return await get_model_config()
+
+
+@router.post("/api/model/saved", response_model=ModelResponse, status_code=201)
+async def create_saved_model(params: SavedModelParams):
+    return await _update_saved_model(uuid4().hex, params, create=True)
+
+
+@router.put("/api/model/saved/{model_id}", response_model=ModelResponse)
+async def update_saved_model(model_id: str, params: SavedModelParams):
+    return await _update_saved_model(model_id, params)
+
+
+@router.delete("/api/model/saved/{model_id}", response_model=ModelResponse)
+async def delete_saved_model(model_id: str):
+    return await _update_saved_model(model_id, None)
 
 
 @router.put("/api/model/main", response_model=ModelResponse)

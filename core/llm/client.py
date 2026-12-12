@@ -5,6 +5,8 @@ import random
 import openai
 from typing import List, Dict, Any, Optional
 from config import settings, normalize_api_base
+from core.llm import chatgpt
+from core.llm.chatgpt_auth import ChatGPTError
 
 
 class LLMRequestError(RuntimeError):
@@ -77,12 +79,15 @@ class LLMClient:
                  top_p: float = None, frequency_penalty: float = None,
                  presence_penalty: float = None, timeout: float = 90.0,
                  reasoning_effort: Optional[str] = None,
-                 extra_body: Optional[Dict[str, Any]] = None):
+                 extra_body: Optional[Dict[str, Any]] = None,
+                 provider: str = "api", fallback_id: str = ""):
+        self.provider = provider
+        self.fallback_id = fallback_id
         base = api_base or settings.LLM_API_BASE
         self.api_base = base
         self.client = openai.AsyncOpenAI(
             base_url=normalize_api_base(base),
-            api_key=api_key or settings.LLM_API_KEY,
+            api_key=api_key or settings.LLM_API_KEY or "not-required",
             timeout=timeout,
             max_retries=0,  # generate() owns the request retry budget.
         )
@@ -101,7 +106,12 @@ class LLMClient:
                     top_p: float = None, frequency_penalty: float = None,
                     presence_penalty: float = None, timeout: float | None = None,
                     reasoning_effort: Optional[str] = None,
-                    extra_body: Optional[Dict[str, Any]] = None):
+                    extra_body: Optional[Dict[str, Any]] = None,
+                    provider: str | None = None, fallback_id: str | None = None):
+        if provider is not None:
+            self.provider = provider
+        if fallback_id is not None:
+            self.fallback_id = fallback_id
         if timeout is not None:
             self.timeout = timeout
         if model is not None:
@@ -111,7 +121,7 @@ class LLMClient:
             self.api_base = api_base
             self.client = openai.AsyncOpenAI(
                 base_url=normalize_api_base(api_base),
-                api_key=settings.LLM_API_KEY,
+                api_key=settings.LLM_API_KEY or "not-required",
                 timeout=self.timeout,
                 max_retries=0,
             )
@@ -130,6 +140,45 @@ class LLMClient:
         if presence_penalty is not None:
             self.default_presence_penalty = presence_penalty
         print(f"[LLMClient] Reconfigured: model={self.model}, temp={self.default_temperature}")
+
+    async def _subscription(self, messages, tools, choice, **options):
+        from Mila_observatory.runtime import runtime_config
+
+        # Snapshot the role before I/O, since the panel may reconfigure it during a turn.
+        fallback_id, base, key = self.fallback_id, self.api_base, self.client.api_key
+        timeout = self.timeout
+        try:
+            return await chatgpt.generate(self.model, messages, tools, choice,
+                                          self.default_reasoning_effort, timeout)
+        except ChatGPTError as exc:
+            failure = LLMRequestError(exc.status, {"attempts": [{
+                "http_status": exc.status, "outcome": exc.reason or "chatgpt_error",
+                "request_id": exc.request_id,
+            }]}, message=str(exc))
+            if not fallback_id or exc.reason not in ("limit", "unavailable"):
+                raise failure from None
+            reason = exc.reason
+
+        saved = next((row for row in runtime_config.get("saved_models", [])
+                      if row["id"] == fallback_id), None)
+        if not saved:
+            raise LLMRequestError(failure.status_code, failure.diagnostics,
+                                  message=f"{failure} Резервная модель удалена.")
+        # Never pass the plan token or the role's key to a different API.
+        target = normalize_api_base(saved["api_base"])
+        if target != normalize_api_base(base):
+            key = settings.LLM_API_KEY if target == normalize_api_base(settings.LLM_API_BASE) else ""
+        backup = LLMClient(model=saved["model"], api_base=target, api_key=key or "not-required",
+                           timeout=timeout)
+        try:
+            result = await backup.generate(messages, tools=tools, tool_choice=choice, **options)
+        except LLMRequestError as exc:
+            exc.diagnostics.update(fallback_model=saved["model"], fallback_reason=reason)
+            raise
+        finally:
+            await backup.client.close()
+        result["provider"].update(fallback_model=saved["model"], fallback_reason=reason)
+        return result
 
     async def generate(
         self,
@@ -153,6 +202,12 @@ class LLMClient:
 
         if system_prompt:
             messages = [{"role": "system", "content": system_prompt}] + messages
+
+        if self.provider == "chatgpt":
+            return await self._subscription(
+                messages, tools, tool_choice, temperature=temperature, max_tokens=max_tokens,
+                max_retries=max_retries, retry_delay=retry_delay, allow_audio_fallback=allow_audio_fallback,
+            )
 
         kwargs = dict(
             model=self.model,

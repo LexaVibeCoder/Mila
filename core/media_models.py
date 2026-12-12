@@ -2,7 +2,7 @@
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
 MediaKind = Literal["photo", "video", "video_note", "voice", "audio", "animation", "sticker", "document"]
 MEDIA_KINDS: tuple[MediaKind, ...] = (
@@ -17,12 +17,20 @@ class AnalyzerSettings(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     model: str = Field(min_length=1)
+    provider: Literal["api", "chatgpt"] = "api"
+    fallback_id: str = Field(default="", pattern=r"^[a-zA-Z0-9_-]{0,64}$")
     api_base: str = ""
     temperature: float = Field(default=0.7, ge=0, le=2)
     max_tokens: int = Field(default=8192, ge=1)
     reasoning_effort: Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"] | None = None
     extra_body: dict[str, Any] = Field(default_factory=dict)
     kinds: list[MediaKind] = Field(default_factory=list, max_length=len(MEDIA_KINDS))
+
+    @model_validator(mode="after")
+    def check_audio(self):
+        if self.provider == "chatgpt" and any(kind in AUDIO_KINDS for kind in self.kinds):
+            raise ValueError("Для аудио нужен отдельный анализатор с поддержкой звука.")
+        return self
 
     @field_validator("kinds")
     @classmethod

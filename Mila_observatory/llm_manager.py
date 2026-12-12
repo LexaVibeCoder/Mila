@@ -49,6 +49,8 @@ class LLMManager:
 
         # Track current parameters for display (secrets are never exposed)
         self._main_params = {
+            "provider": "api",
+            "fallback_id": "",
             "model": settings.MAIN_LLM_MODEL,
             "api_base": settings.LLM_API_BASE,
             "temperature": settings.MAIN_LLM_TEMPERATURE,
@@ -76,6 +78,8 @@ class LLMManager:
     def get_night_params(self) -> Dict[str, Any]:
         """Get current night LLM parameters (runtime config is source of truth)."""
         night = {
+            "provider": runtime_config.get("night_llm.provider", "api"),
+            "fallback_id": runtime_config.get("night_llm.fallback_id", ""),
             "model": runtime_config.get("night_llm.model"),
             "api_base": runtime_config.get("night_llm.api_base"),
             "temperature": runtime_config.get("night_llm.temperature"),
@@ -89,7 +93,7 @@ class LLMManager:
     def configure_night(self, params: Dict[str, Any]) -> None:
         """Reconfigure night LLM (persisted to runtime config; picked up by
         night worker on next run via auto-reload — no restart needed)."""
-        valid_fields = {"model", "api_base", "temperature",
+        valid_fields = {"provider", "fallback_id", "model", "api_base", "temperature",
                        "max_tokens", "top_p", "frequency_penalty", "presence_penalty",
                        "tool_choice", "reasoning_effort", "extra_body"}
         updates = {key: value for key, value in params.items() if key in valid_fields}
@@ -98,7 +102,7 @@ class LLMManager:
 
     def configure_main(self, params: Dict[str, Any]) -> None:
         """Reconfigure main LLM client with new parameters."""
-        valid_fields = {"model", "api_base", "temperature",
+        valid_fields = {"provider", "fallback_id", "model", "api_base", "temperature",
                        "max_tokens", "top_p", "frequency_penalty", "presence_penalty",
                        "tool_choice", "reasoning_effort", "extra_body"}
 
@@ -152,7 +156,7 @@ class LLMManager:
                 "success": True,
                 "response": response.get("thoughts", ""),
                 "timing": f"{elapsed:.2f}s",
-                "model": client.model,
+                "model": (response.get("provider") or {}).get("fallback_model") or client.model,
                 "client_type": client_type,
             }
         except Exception as e:
@@ -170,10 +174,11 @@ class LLMManager:
     def _apply_runtime_overrides(self, client: LLMClient, config_prefix: str) -> None:
         """Apply runtime config overrides to an LLM client."""
         overrides = {}
-        for field in ["model", "api_base", "temperature",
+        section = runtime_config.get(config_prefix, {})
+        for field in ["provider", "fallback_id", "model", "api_base", "temperature",
                        "max_tokens", "top_p", "frequency_penalty", "presence_penalty",
                        "reasoning_effort", "extra_body"]:
-            value = runtime_config.get(f"{config_prefix}.{field}")
+            value = section.get(field)
             if value is not None:
                 overrides[field] = value
 

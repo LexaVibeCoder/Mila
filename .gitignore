@@ -15,6 +15,7 @@ start/.venv-session/
 
 # Databases
 data/
+**/chatgpt/accounts.json*
 *.db
 *.sqlite
 

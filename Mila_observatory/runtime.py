@@ -107,6 +107,8 @@ class RuntimeConfig:
         self._config: Dict[str, Any] = {
             # LLM
             "llm": {
+                "provider": "api",
+                "fallback_id": "",
                 "model": None,
                 "api_base": None,
                 "temperature": None,
@@ -125,6 +127,8 @@ class RuntimeConfig:
             },
             # Night LLM
             "night_llm": {
+                "provider": "api",
+                "fallback_id": "",
                 "model": None,
                 "api_base": None,
                 "temperature": None,

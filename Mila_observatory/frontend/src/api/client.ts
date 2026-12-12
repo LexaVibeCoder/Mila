@@ -738,3 +738,34 @@ export const deleteTestChatDiaryEntry = (sessionId: string, entryId: number) =>
     `/test-chat/sessions/${encodeURIComponent(sessionId)}/diary/${entryId}`,
     { method: 'DELETE' },
   );
+
+// ChatGPT plan. OAuth credentials stay on the server.
+export interface ChatGPTAccount {
+  id: string;
+  email: string;
+  connected: boolean;
+  enabled: boolean;
+  reason: '' | 'limit' | 'unavailable';
+  retry_at: number;
+}
+
+export interface ChatGPTStatus {
+  active: string;
+  accounts: ChatGPTAccount[];
+  pending: boolean;
+  error: string;
+}
+
+export interface ChatGPTModel {
+  slug: string;
+  display_name: string;
+}
+
+export const getChatGPTStatus = () => request<ChatGPTStatus>('/chatgpt');
+export const getChatGPTModels = () => request<ChatGPTModel[]>('/chatgpt/models');
+export const startChatGPTLogin = (account: string) =>
+  request<{ url: string }>('/chatgpt/login', { method: 'POST', body: JSON.stringify({ account }) });
+export const changeChatGPTAccount = (action: 'logout' | 'cancel' | 'select' | 'resume', account: string) =>
+  request<ChatGPTStatus>(`/chatgpt/${action}`, { method: 'POST', body: JSON.stringify({ account }) });
+export const completeChatGPTLogin = (url: string) =>
+  request<ChatGPTStatus>('/chatgpt/complete', { method: 'POST', body: JSON.stringify({ url }) });

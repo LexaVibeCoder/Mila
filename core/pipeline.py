@@ -17,7 +17,6 @@ Each turn produces a detailed JSON log saved to LOG_DIR.
 
 import json
 import os
-import re
 import time
 import traceback
 import uuid
@@ -27,6 +26,7 @@ from typing import List, Dict, Any, Optional, AsyncGenerator
 
 from config import settings
 from core.local_time import now_local
+from core.replies import split_reply_bubbles, strip_leading_timestamp
 from core.pipeline_logs import PIPELINE_LOG_LIMIT, pipeline_log_files
 from core.action_journal import get_journal_context
 from core.delivery import TurnContext
@@ -109,39 +109,6 @@ REST_CONTENT_REMINDER = (
     "For a one-line note use the send_message tool once. "
     "To skip, return an empty reply with no tool calls."
 )
-
-# "[YYYY-MM-DD HH:MM(:SS)]" copied from history metadata by the model.
-_TIMESTAMP_RE = r"\[\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?\]"
-_LEADING_TIMESTAMP_RE = re.compile(rf"^{_TIMESTAMP_RE}\s*")
-# Bubble boundary: a blank line, or a newline followed by a line-leading
-# timestamp. The model sometimes marks a wanted split with its own timestamp
-# instead of a blank line.
-_BUBBLE_BREAK_RE = re.compile(rf"\n\s*\n+|\n(?=\s*{_TIMESTAMP_RE})")
-
-
-def _strip_leading_timestamp(text: str) -> str:
-    return _LEADING_TIMESTAMP_RE.sub("", text or "", count=1)
-
-
-def split_reply_bubbles(raw: str) -> list[str]:
-    """Split a plain-text dialog reply into bubbles.
-
-    Boundaries are blank lines and a newline followed by a line-leading
-    "[date time]" marker: the model sometimes uses its own timestamp to mark
-    where a new bubble should start. Single newlines stay inside a bubble.
-    An empty list means no answer.
-    """
-    if not raw:
-        return []
-    text = raw.replace("\r\n", "\n").replace("\r", "\n").strip()
-    if not text:
-        return []
-    bubbles: list[str] = []
-    for part in _BUBBLE_BREAK_RE.split(text):
-        cleaned = _strip_leading_timestamp(part.strip())
-        if cleaned:
-            bubbles.append(cleaned)
-    return bubbles
 
 
 def _context_delta(previous: list[dict], current: list[dict]) -> dict:
@@ -894,9 +861,13 @@ class ThinkPipeline:
             if send_tool_reply is not None and not has_search and not has_peek and not has_media \
                     and not presence_switched:
                 # Single note — final, without changing the dialog focus.
+                text = strip_leading_timestamp(send_tool_reply["text"])
+                if not text:
+                    yield {"kind": "silence", "reason": "empty reply"}
+                    return
                 if turn is not None:
                     turn.allow(send_tool_reply.get("chat_id"))
-                yield {"kind": "reply_tool", "action": send_tool_reply}
+                yield {"kind": "reply_tool", "action": {**send_tool_reply, "text": text}}
                 return
 
         raise IterationLimitError(f"Pipeline iteration limit reached ({max_iterations})")

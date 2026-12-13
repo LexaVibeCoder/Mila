@@ -6,6 +6,7 @@ from core.context.buffer import (
     peek_oldest_messages_by_tokens, compress_messages_into_summary,
     get_total_entries, get_total_message_tokens
 )
+from core.context.history import build_dialog_history
 from core.chat_activity import chat_activity
 from core.db import ensure_chat_exists
 from core.delivery import is_chat_target
@@ -361,55 +362,11 @@ class MilaUserbot:
               f"Total entries: {get_total_entries(chat_id)}.")
 
     def _build_histories(self, chat_id: str) -> tuple[list[dict], list[dict]]:
-        """
-        Build two separate histories from the CONTEXT BUFFER (not raw chunks):
-
-        1. user_visible_history — only messages that were actually sent to Telegram
-        2. agent_internal_history — IDENTICAL to user_visible_history
-
-        The context buffer contains only messages that are part of the active
-        context window, plus summaries of older conversation segments.
-
-        Uses token-based limit: only messages within CONTEXT_MAX_TOKENS are included.
-        Summaries are always included (they're already compressed).
-
-        Silent (unsent) assistant entries (content="") are SKIPPED entirely.
-        """
+        """Render the token-limited history, retaining media IDs only internally."""
         context_entries = order_context_messages(
             chat_id, get_context_within_token_limit(chat_id, settings.CONTEXT_MAX_TOKENS))
-
-        user_visible = []
-        agent_internal = []
-
-        for entry in context_entries:
-            content_raw = entry.get("content", "") or ""
-            ts = format_created_at_local(entry.get("created_at", ""))
-            time_prefix = ""
-            if ts and entry["type"] != "summary":
-                time_prefix = f"[{ts}] "
-
-            if entry["type"] == "summary":
-                # Summary entries are injected as a system-like context block
-                summary_block = f"[Summary previous conversation:]\n{content_raw}"
-                user_visible.append({
-                    "role": "system",
-                    "content": summary_block
-                })
-                agent_internal.append({
-                    "role": "system",
-                    "content": summary_block
-                })
-            else:
-                user_visible.append({
-                    "role": "assistant" if entry.get("role") == "assistant" else "user",
-                    "content": f"{time_prefix}{content_raw}"
-                })
-                agent_internal.append({
-                    "role": "assistant" if entry.get("role") == "assistant" else "user",
-                    "content": f"{time_prefix}{content_raw}",
-                    "_chunk_id": entry.get("source_chunk_id"),
-                })
-
+        agent_internal = build_dialog_history(context_entries)
+        user_visible = [{"role": msg["role"], "content": msg["content"]} for msg in agent_internal]
         return user_visible, agent_internal
 
     def _resolve_roles_in_histories(self, histories: list[dict], chat_id: str) -> list[dict]:

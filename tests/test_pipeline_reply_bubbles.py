@@ -98,6 +98,30 @@ def test_leading_timestamp_is_stripped_from_each_bubble():
     assert split_reply_bubbles(raw) == ["первое", "второе"]
 
 
+def test_round_and_repeated_metadata_prefixes():
+    raw = "  (2030-01-02 09:00:01) alpha\n[2030-01-02 09:01] (2030-01-02T09:02) beta"
+    assert split_reply_bubbles(raw) == ["alpha", "beta"]
+    assert split_reply_bubbles("(2030-01-02 09:03)") == []
+
+
+def test_only_full_leading_timestamps_are_metadata():
+    raw = "(09:00) alpha (2030-01-02 10:00) [2030-01-02 11:00]"
+    assert split_reply_bubbles(raw) == [raw]
+
+
+@pytest.mark.parametrize("body, expected", [("alpha", ["alpha"]), ("", [])])
+async def test_note_strips_copied_time_before_reply(make_pipeline, monkeypatch, body, expected):
+    text = f"(2030-01-02 09:00) {body}"
+    pipeline, fake = make_pipeline([_tool("send_message", json.dumps({"text": text}), "call-1")])
+    monkeypatch.setattr(pipeline, "_execute_single_action", AsyncMock(return_value={
+        "type": "send_message", "status": "ready", "chat_id": "chat-1",
+        "text": text,
+    }))
+    result = await pipeline.process_message("input", [], [], sandbox=True)
+    assert result["reply_texts"] == expected
+    assert result["success"] and len(fake.calls) == 1
+
+
 def test_timestamp_after_single_newline_starts_a_new_bubble():
     raw = "первое\n[2026-09-07 18:39] второе"
     assert split_reply_bubbles(raw) == ["первое", "второе"]

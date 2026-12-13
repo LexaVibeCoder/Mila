@@ -12,11 +12,60 @@ import logging
 import mimetypes
 import os
 from dataclasses import dataclass
-from typing import Optional
+from typing import Callable, Optional
 
 from pytdbot import types
 
 from core.events import Notification
+
+
+async def set_online(client, online: bool) -> bool:
+    """Set the account's online option and report whether TDLib accepted it."""
+    try:
+        async with asyncio.timeout(5):
+            result = await client.setOption(
+                name="online", value=types.OptionValueBoolean(value=online),
+            )
+        return isinstance(result, types.Ok)
+    except Exception as exc:
+        print(f"[TG] Could not set online={online}: {type(exc).__name__}")
+        return False
+
+
+async def mark_chat_read(
+    client, chat_id: int, message_id: int | None = None, *,
+    still_focused: Callable[[], bool] | None = None,
+) -> bool:
+    """Advance the private chat's inbox marker through a message or the latest one."""
+    try:
+        async with asyncio.timeout(5):
+            if message_id is None:
+                chat = await client.getChat(chat_id=chat_id)
+                if isinstance(chat, types.Error):
+                    return False
+                if not chat.unread_count:
+                    return True
+                last = chat.last_message
+                if last is None or last.sending_state is not None:
+                    # A local pending send can't advance TDLib's inbox marker.
+                    history = await client.getChatHistory(chat_id=chat_id, limit=100)
+                    if isinstance(history, types.Error):
+                        return False
+                    last = next((msg for msg in history.messages
+                                 if msg.sending_state is None), None)
+                if last is None:
+                    return False
+                message_id = last.id
+            if still_focused is not None and not still_focused():
+                return False
+            result = await client.viewMessages(
+                chat_id=chat_id, message_ids=[message_id],
+                source=types.MessageSourceNotification(), force_read=True,
+            )
+        return isinstance(result, types.Ok)
+    except Exception as exc:
+        print(f"[TG] Could not mark chat read: {type(exc).__name__}")
+        return False
 
 
 @dataclass

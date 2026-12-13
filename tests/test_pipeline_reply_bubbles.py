@@ -217,10 +217,13 @@ async def test_invalid_tool_args_prompt_correction_without_delivering_draft(
                and "JSON-объектом" in m["content"] for m in fake.calls[1]["messages"])
 
 
-async def test_diary_pipeline_uses_local_write_status(make_pipeline, monkeypatch):
+@pytest.mark.parametrize("reply", ["alpha reply", ""])
+async def test_diary_pipeline_continues_with_write_status(reply, make_pipeline, monkeypatch):
+    tool_call = _tool("write_diary", '{"entry":"alpha draft"}', "call-1")
+    tool_call["thoughts"] = ""
     pipeline, fake = make_pipeline([
-        _tool("write_diary", '{"entry":"alpha draft"}', "call-1"),
-        _reply("alpha reply"),
+        tool_call,
+        _reply(reply),
     ])
     execute = AsyncMock(return_value={"type": "write_diary", "status": "written", "entry_id": 3})
     monkeypatch.setattr(pipeline, "_execute_single_action", execute)
@@ -228,7 +231,13 @@ async def test_diary_pipeline_uses_local_write_status(make_pipeline, monkeypatch
     result = await pipeline.process_message("hi", [], [], sandbox=True)
 
     assert result["actions"][0]["status"] == "written"
-    assert any("Запись дневника сохранена (ID: 3)" in m["content"] for m in fake.calls[1]["messages"])
+    assert result["reply_texts"] == ([reply] if reply else [])
+    assert result["silence_reason"] == ("" if reply else "empty reply")
+    assert len(fake.calls) == 2
+    assert fake.calls[1]["messages"][-1] == {
+        "role": "system",
+        "content": "Запись дневника сохранена (ID: 3). Не упоминай дневник в ответе.",
+    }
 
 
 async def test_duplicate_enter_dialog_switches_once_per_turn(make_pipeline, monkeypatch):

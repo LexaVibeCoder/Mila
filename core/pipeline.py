@@ -110,13 +110,6 @@ REST_CONTENT_REMINDER = (
     "To skip, return an empty reply with no tool calls."
 )
 
-DIALOG_REPLY_REMINDER = (
-    "PROTOCOL: in dialog reply with plain text only. "
-    "Separate message bubbles with a blank line. "
-    "An empty reply means no answer."
-)
-
-
 # "[YYYY-MM-DD HH:MM(:SS)]" copied from history metadata by the model.
 _TIMESTAMP_RE = r"\[\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?\]"
 _LEADING_TIMESTAMP_RE = re.compile(rf"^{_TIMESTAMP_RE}\s*")
@@ -905,16 +898,6 @@ class ThinkPipeline:
                     turn.allow(send_tool_reply.get("chat_id"))
                 yield {"kind": "reply_tool", "action": send_tool_reply}
                 return
-
-            if has_search or has_peek or has_media or presence_switched:
-                continue
-
-            # Diary-only turn with no verdict yet: re-call.
-            messages.append({"role": "system", "content": (
-                "No answer yet. "
-                + (DIALOG_REPLY_REMINDER if state == "dialog"
-                   else "Answer via tools or skip with an empty reply.")
-            )})
 
         raise IterationLimitError(f"Pipeline iteration limit reached ({max_iterations})")
 

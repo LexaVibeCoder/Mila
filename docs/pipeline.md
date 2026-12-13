@@ -49,7 +49,7 @@ process_message_stream() / process_message()
     │       ├── search_memory → инъекция результатов/ошибки → повтор
     │       ├── peek_recent_chats → инъекция чатов → повтор
     │       ├── write/update_diary → инъекция результата → повтор
-    │       └── иначе → reminder и следующий круг
+    │       └── иначе → следующий круг с результатами вызовов
     │
     └── исчерпание max_iterations без решения → error с кодом iteration_limit
 ```

@@ -21,7 +21,9 @@ import uuid
 from datetime import datetime
 from typing import Optional
 
-from core.context.buffer import _get_conn, now_local
+from core.context.buffer import _get_conn
+from core.context.history import build_dialog_history
+from core.local_time import now_local
 
 DEFAULT_USER_NAME = "Собеседник"
 DEFAULT_STATE = "dialog"
@@ -36,7 +38,7 @@ _SLUG_RE = re.compile(r"[^\w\-]+", re.UNICODE)
 
 
 def _now() -> str:
-    # Same local timestamp format as the real context buffer.
+    # Test sessions store local wall time, unlike the UTC Telegram buffer.
     return now_local().strftime("%Y-%m-%d %H:%M:%S")
 
 
@@ -391,11 +393,7 @@ def build_history(session_id: str) -> list[dict]:
             "ORDER BY id ASC",
             (str(session_id),),
         ).fetchall()
-        return [
-            {"role": r["role"],
-             "content": f"[{r['created_at']}] {r['content']}"}
-            for r in rows if (r["content"] or "").strip()
-        ]
+        return build_dialog_history([dict(row) for row in rows], local_timestamps=True)
     finally:
         conn.close()
 

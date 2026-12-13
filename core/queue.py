@@ -8,7 +8,6 @@ interrupt a human mid-typing.
 """
 
 import asyncio
-import re
 import time
 import uuid
 from contextlib import aclosing
@@ -27,23 +26,12 @@ from core.media_context import ALBUM_QUIET_SECONDS, register_media
 from core.context.buffer import push_message
 from core.needs.tracker import get_tracker as get_needs_tracker
 from core.presence import get_presence
+from core.replies import strip_leading_timestamp
 from core.tg_adapter import (
     normalize_event,
     parse_chat_action_update, is_typing_like_action, is_cancel_action,
     notify_pipeline_error,
 )
-
-
-# Model sometimes copies the "[YYYY-MM-DD HH:MM:SS]" metadata prefix from
-# history context into its reply. That prefix is system metadata, never speech.
-_LEADING_TIMESTAMP_RE = re.compile(
-    r"^\[\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?\]\s*"
-)
-
-
-def strip_leading_timestamp(text: str) -> str:
-    """Remove a leading '[date time]' copied from history context."""
-    return _LEADING_TIMESTAMP_RE.sub("", text or "", count=1)
 
 
 class MessageCoordinate:
@@ -466,8 +454,7 @@ class MessageCoordinate:
                 The destination comes from the turn's focus or explicit note.
                 """
                 nonlocal sent_any
-                cleans = [strip_leading_timestamp((t or "").strip())
-                          for t in (texts or [])]
+                cleans = [strip_leading_timestamp(t) for t in (texts or [])]
                 cleans = [c for c in cleans if c]
                 if not cleans:
                     print("\n[Skip] Empty reply — no answer")

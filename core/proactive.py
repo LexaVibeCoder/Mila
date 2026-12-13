@@ -15,7 +15,6 @@ Chat ordering: oldest activity first, freshest last (bottom of context).
 from __future__ import annotations
 
 import asyncio
-import re
 import time
 import uuid
 from contextlib import aclosing
@@ -24,9 +23,8 @@ from typing import Any
 
 from core.delivery import TurnContext, deliver_messages
 from core.pipeline import save_pipeline_log
+from core.replies import strip_leading_timestamp
 from core.tg_adapter import notify_pipeline_error
-
-_LEADING_TS_RE = re.compile(r"^\[\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?\]\s*")
 
 _proactive_task: asyncio.Task | None = None
 _last_run_ts: float = 0.0
@@ -309,7 +307,7 @@ async def _run_proactive_turn_locked(bot, trace: dict, details: dict) -> dict:
     except Exception:
         pass
 
-    cleans = [_LEADING_TS_RE.sub("", (t or "").strip()) for t in reply_texts]
+    cleans = [strip_leading_timestamp(t) for t in reply_texts]
     cleans = [c for c in cleans if c]
     if not cleans:
         return {"success": True, "reply_texts": [], "silence_reason": "empty reply"}

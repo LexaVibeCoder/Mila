@@ -20,11 +20,18 @@ from __future__ import annotations
 
 import sqlite3
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Callable, Optional
 
 from core.db import get_conn
 
 VALID_STATES = ("rest", "dialog", "working", "sleep")
+_change_listener: Callable[[], None] | None = None
+
+
+def set_presence_change_listener(listener: Callable[[], None] | None) -> None:
+    """Wake the local Telegram status watcher after a committed transition."""
+    global _change_listener
+    _change_listener = listener
 
 
 def _ensure_table(conn: sqlite3.Connection) -> None:
@@ -102,6 +109,9 @@ def _set(state: str, focus_chat_id: Optional[str] = None,
     finally:
         conn.close()
 
+    if not same_target and _change_listener is not None:
+        _change_listener()
+
     # Sleep is journaled by the sleep manager, which knows the real duration
     # and whether the sleep actually started. Other transitions are written
     # here so auto-rest and manual Observatory changes are covered too.
@@ -149,6 +159,8 @@ def mute_chat(chat_id: str, duration_minutes: int, note: str = "") -> tuple[date
             presence = _row_to_dict(conn.execute("SELECT * FROM presence_state WHERE id=1").fetchone())
     finally:
         conn.close()
+    if _change_listener is not None:
+        _change_listener()
     event_line = _journal_transition(prev, "rest", None, None, note, now)
     if event_line:
         presence["journal_event"] = event_line

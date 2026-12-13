@@ -13,7 +13,7 @@ from core.bot import MilaUserbot
 from core.chat_deletion import delete_chat
 from core.context import buffer
 from core.memory.indexer import MemoryIndexer
-from core.presence import mute_chat
+from core.presence import enter_dialog, mute_chat
 from core.sleep import manager as sleep_manager
 
 
@@ -46,7 +46,26 @@ def _client():
             type=types.ChatTypePrivate(user_id=101), title="Chat 1")),
         getUser=AsyncMock(return_value=types.User(first_name="User", last_name="")),
         sendChatAction=AsyncMock(),
+        viewMessages=AsyncMock(return_value=types.Ok()),
     )
+
+
+async def test_only_incoming_messages_in_the_focused_chat_are_marked_read(capture_bot):
+    client = _client()
+    capture_bot.handle_text_message = AsyncMock()
+
+    await capture_bot.handle_new_message(client, _message(1))
+    enter_dialog("202", journal=False)
+    await capture_bot.handle_new_message(client, _message(2))
+    client.viewMessages.assert_not_awaited()
+
+    enter_dialog("101", journal=False)
+    await capture_bot.handle_new_message(client, _message(3))
+    kwargs = client.viewMessages.await_args.kwargs
+    assert kwargs["chat_id"] == 101
+    assert kwargs["message_ids"] == [3]
+    assert kwargs["force_read"] is True
+    assert client.viewMessages.await_count == 1
 
 
 @pytest.mark.parametrize("sleeping", [False, True])

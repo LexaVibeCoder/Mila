@@ -17,7 +17,7 @@ from typing import Awaitable, Callable, Optional
 from core.chat_activity import chat_activity
 from core.context.buffer import push_message
 from core.memory.indexer import get_indexer
-from core.tg_adapter import send_text, send_typing
+from core.tg_adapter import mark_chat_read, send_text, send_typing
 
 # Identifiers that are not Telegram chats (pipeline/queue pseudo-chats).
 PSEUDO_CHATS = frozenset({"", "proactive", "system"})
@@ -185,6 +185,7 @@ async def _deliver(client, target, cleans, my_user_id, indexer, via, full_respon
     # journal is about state/location and deliberate outbound notes, not every
     # reply. Record after a real send, not when the tool merely returns ready.
     if sent and via == "send_message_brush_off":
+        await mark_chat_read(client, int(target))
         try:
             from core.action_journal import record_send_message
             record_send_message(target, " ".join(sent_texts))

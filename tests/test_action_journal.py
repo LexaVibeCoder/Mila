@@ -119,6 +119,7 @@ def test_send_message_text_is_truncated(database):
 @pytest.mark.asyncio
 async def test_delivery_journals_only_send_message(database, monkeypatch):
     import core.delivery as delivery
+    from unittest.mock import AsyncMock
 
     async def fake_send_text(client, chat_id, text):
         return None
@@ -134,6 +135,8 @@ async def test_delivery_journals_only_send_message(database, monkeypatch):
     monkeypatch.setattr(delivery, "send_typing", fake_send_typing)
     monkeypatch.setattr(delivery.random, "uniform", lambda a, b: 0)
     monkeypatch.setattr(delivery, "push_message", lambda *a, **k: None)
+    mark_read = AsyncMock()
+    monkeypatch.setattr(delivery, "mark_chat_read", mark_read)
 
     await delivery.deliver_messages(
         client=None, target="10001", bubbles=["hello"], my_user_id="me",
@@ -141,6 +144,7 @@ async def test_delivery_journals_only_send_message(database, monkeypatch):
     await delivery.deliver_messages(
         client=None, target="10001", bubbles=["ordinary reply"],
         my_user_id="me", indexer=_Indexer(), via="bubbles")
+    mark_read.assert_awaited_once_with(None, 10001)
 
     conn = db.get_conn()
     try:

@@ -8,6 +8,7 @@ from core.context.buffer import (
 )
 from core.chat_activity import chat_activity
 from core.db import ensure_chat_exists
+from core.delivery import is_chat_target
 from core.events import Notification
 from core.llm.summary_guard import (
     SUMMARY_LANGUAGE_RULES, SUMMARY_STYLE_RULES, add_period_prefix, contains_cjk
@@ -22,10 +23,14 @@ from core.sleep.manager import (
     recover_from_crash,
     start_auto_sleep_scheduler
 )
-from core.presence import start_auto_rest_scheduler, stop_auto_rest_scheduler
+from core.presence import (
+    get_presence, is_in_dialog_with, set_presence_change_listener,
+    start_auto_rest_scheduler, stop_auto_rest_scheduler,
+)
 from core.queue import MessageCoordinate
 from core.tg_adapter import (
     classify_message_content, extract_sender_user_id, get_private_chat,
+    mark_chat_read, set_online,
 )
 from core.tg_auth import register_auth_handlers
 from core.media_context import MediaContext, add_saved_descriptions
@@ -57,6 +62,7 @@ class MilaUserbot:
         self._ready = asyncio.Event()
         self._periodic_save_task: asyncio.Task | None = None
         self._heartbeat_task: asyncio.Task | None = None
+        self._telegram_presence_task: asyncio.Task | None = None
         self._memory_maintenance_task: asyncio.Task | None = None
         self._media_task: asyncio.Task | None = None
 
@@ -150,6 +156,10 @@ class MilaUserbot:
 
         self._periodic_save_task = asyncio.create_task(self.periodic_save())
         self._heartbeat_task = asyncio.create_task(self._heartbeat_loop())
+        changed = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        set_presence_change_listener(lambda: loop.call_soon_threadsafe(changed.set))
+        self._telegram_presence_task = asyncio.create_task(self._watch_telegram_presence(changed))
         self._alert_task = asyncio.create_task(run_alert_delivery(self.app, self.me.id))
         # Startup repair + retry queue for failed embeddings (M1/M2).
         self._memory_maintenance_task = asyncio.create_task(
@@ -168,6 +178,36 @@ class MilaUserbot:
             start_proactive_scheduler(self)
         except Exception as e:
             print(f"[Proactive] scheduler start failed: {e}")
+
+    async def _watch_telegram_presence(self, changed: asyncio.Event) -> None:
+        """Mirror the saved dialogue focus onto the authorized Telegram session."""
+        online = None
+        read_focus = None
+        while True:
+            changed.clear()
+            try:
+                presence = get_presence()
+                focus = presence["focus_chat_id"] if presence["state"] == "dialog" else None
+                should_be_online = is_chat_target(focus)
+                if online != should_be_online:
+                    accepted = await set_online(self.app, should_be_online)
+                    online = should_be_online if accepted else None
+                if should_be_online:
+                    focus_key = (focus, presence["updated_at"])
+                    if read_focus != focus_key and await mark_chat_read(
+                        self.app, int(focus), still_focused=lambda: is_in_dialog_with(focus),
+                    ):
+                        read_focus = focus_key
+                else:
+                    read_focus = None
+            except Exception as exc:
+                print(f"[TG] Could not sync presence: {type(exc).__name__}")
+            try:
+                # Retry failures and catch writes from the Observatory process.
+                async with asyncio.timeout(5):
+                    await changed.wait()
+            except TimeoutError:
+                pass
 
     async def _heartbeat_loop(self):
         """Fresh data/bot_heartbeat = healthy for compose healthcheck."""
@@ -392,6 +432,8 @@ class MilaUserbot:
             return
         if not message.is_outgoing:
             await self.handle_text_message(client, message)
+            if is_in_dialog_with(str(message.chat_id)):
+                await mark_chat_read(client, message.chat_id, message.id)
             return
 
         # Notifications written to Saved Messages can carry diagnostics.
@@ -410,8 +452,9 @@ class MilaUserbot:
             )
 
     async def stop(self):
+        set_presence_change_listener(None)
         for attr in ("_periodic_save_task", "_heartbeat_task", "_alert_task",
-                     "_memory_maintenance_task"):
+                     "_memory_maintenance_task", "_telegram_presence_task"):
             task = getattr(self, attr, None)
             if task is not None:
                 task.cancel()
@@ -460,4 +503,6 @@ class MilaUserbot:
             self.text_memory.save()
         except Exception as e:
             print(f"[Stop Save Error] {e}")
+        if self.me is not None and not isinstance(self.me, types.Error):
+            await set_online(self.app, False)
         await self.app.stop()

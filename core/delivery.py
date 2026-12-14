@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import random
+import uuid
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Optional
 
@@ -47,11 +48,58 @@ class TurnContext:
     proactive: bool = False
     _granted: list[str] = field(default_factory=list, repr=False)
 
+    _group: object | None = field(default=None, init=False, repr=False)
+    _route: GroupRoute | None = field(default=None, init=False, repr=False)
+
+    @classmethod
+    def for_group(cls, data, route: GroupRoute):
+        """Freeze only the audience and labels actually displayed in this model turn."""
+        visit = data.visit
+        turn = cls(uuid.uuid4().hex, visit.key.chat_id, "", {
+            "state": "dialog", "focus_chat_id": visit.key.chat_id,
+            "focus_topic_id": visit.key.topic_id, "generation": visit.generation,
+        })
+        turn._group, turn._route = data, route
+        return turn
+
+    def group_plan(self, choice: str, args: dict) -> GroupPlan | None:
+        """Consume the selection once. An invalid reply never becomes public speech."""
+        from contextlib import closing
+        from core import db
+        from core.groups.attention import blocked
+        from core.tools.executor import group_speech_allowed
+
+        data, route = self._group, self._route
+        self._group = self._route = None
+        if data is None or not route or not route.can_send or route.key != data.visit.key:
+            return None
+        text = args.get("text")
+        if not isinstance(text, str) or not text.strip() or len(text) > 4096:
+            return None
+        parent = None
+        if choice == "reply_in_group" and set(args) == {"message_ref", "text"}:
+            ref = args.get("message_ref")
+            parent = data.labels.get(ref) if isinstance(ref, str) else None
+            if (not parent or not parent.candidate or parent not in data.seen or
+                    parent.key != data.visit.key or blocked(parent.author_id)):
+                return None
+        elif choice != "plain_text" or set(args) != {"text"}:
+            return None
+        if not group_speech_allowed(reply=bool(parent)):
+            return None
+        with closing(db.get_conn()) as conn:
+            if not data.valid(conn):
+                return None
+        return GroupPlan(self.turn_id, data.visit.policy, route, data.visit.snapshot,
+                         "reply_in_group" if parent else "dialog", (text,), data.seen,
+                         parent=parent, through=data.through)
+
     def __post_init__(self) -> None:
         self.set_presence(self.presence)
 
     def set_presence(self, presence: dict) -> None:
         """Refresh the turn's focus after its own successful transition."""
+        self._group = self._route = None
         self.presence = dict(presence)
         self._granted.clear()
         if self.mode == "dialog" and self.presence.get("focus_topic_id") is None:
@@ -68,7 +116,7 @@ class TurnContext:
     def allow(self, chat_id: str | None) -> None:
         """Explicitly allow one more delivery target for this turn."""
         cid = str(chat_id or "").strip()
-        if is_chat_target(cid) and cid not in self._granted:
+        if self.presence.get('focus_topic_id') is None and is_chat_target(cid) and cid not in self._granted:
             self._granted.append(cid)
 
     def resolve_target(self, requested: str | None = None) -> Optional[str]:
@@ -149,6 +197,9 @@ def _permitted(controller, plan: GroupPlan) -> bool:
     from core.groups.queue import focus_snapshot
     from contextlib import closing
 
+    from core.tools.executor import group_speech_allowed
+    if not group_speech_allowed(reply=bool(plan.parent)) or (plan.parent and attention.blocked(plan.parent.author_id)):
+        return False
     if (controller.stopped or not plan.policy.active or not plan.policy.current() or
             plan.key != plan.route.key or not plan.route.can_send or not attention.awake() or
             focus_snapshot() != plan.focus or not plan.seen):

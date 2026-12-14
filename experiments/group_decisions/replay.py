@@ -123,15 +123,31 @@ def summarize(events: tuple[ReplayEvent, ...]) -> dict[str, int]:
     }
 
 
+def _load_saved_results() -> dict:
+    document = _read_json(HERE / "top_models_results.json")
+    if not isinstance(document, dict) or "results" not in document:
+        raise ValueError("top_models_results.json: missing results")
+    return document["results"]
+
+
+def _load_saved_dataset(dataset: str, results: dict) -> tuple[ReplayEvent, ...]:
+    if dataset not in DATASETS:
+        raise ValueError(f"unknown dataset {dataset!r}")
+    return replay_dataset(dataset, _read_json(HERE / DATASETS[dataset]), results)
+
+
+def load_saved_events(dataset: str) -> tuple[ReplayEvent, ...]:
+    """Load the selected synthetic dataset with its saved Liquid decisions."""
+    return _load_saved_dataset(dataset, _load_saved_results())
+
+
 def main() -> int:
     """Print the observed counts and fail if the report cannot be reproduced."""
     try:
-        document = _read_json(HERE / "top_models_results.json")
-        if not isinstance(document, dict) or "results" not in document:
-            raise ValueError("top_models_results.json: missing results")
+        results = _load_saved_results()
         counts = {
-            dataset: summarize(replay_dataset(dataset, _read_json(HERE / filename), document["results"]))
-            for dataset, filename in DATASETS.items()
+            dataset: summarize(_load_saved_dataset(dataset, results))
+            for dataset in DATASETS
         }
     except ValueError as exc:
         print(f"Replay failed: {exc}", file=sys.stderr)

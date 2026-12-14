@@ -63,6 +63,8 @@ def _decode(conn, row) -> GroupEvent:
         archived = conn.execute("SELECT content FROM chunks WHERE chunk_id=? AND chat_id=?",
                                 (row["chunk_id"], row["chat_id"])).fetchone()
         text = archived[0] if archived else ""
+        if meta["kind"] != "text":
+            text = text.removeprefix(f"[{meta['kind']}]").lstrip()
     return GroupEvent(ConversationKey(row["chat_id"], row["topic_id"]), row["message_id"],
                       row["author_id"], row["sent"], text or "", row["version"], row["seq"],
                       row["received"], parent_id=row["parent_id"], **meta)

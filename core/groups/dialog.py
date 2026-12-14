@@ -8,7 +8,7 @@ import uuid
 from contextlib import closing
 
 from core import db
-from core.groups import attention, budget, context, focus, inbox, models, roster
+from core.groups import archive, attention, budget, context, focus, inbox, models, roster
 from core.tools.executor import single_action
 
 log = logging.getLogger(__name__)
@@ -50,7 +50,7 @@ def schedule(visit, events, me, now) -> tuple[float | None, int]:
     return max(0, due-now), events[-1].seq
 
 
-def commit_read(conn, data: context.GroupContext, now) -> bool:
+def commit_read(conn, data: context.GroupContext, now, me) -> bool:
     """The displayed set and its frontier are committed together, even for silence."""
     if not data.valid(conn) or not attention.awake():
         return False
@@ -61,6 +61,8 @@ def commit_read(conn, data: context.GroupContext, now) -> bool:
         return False
     conn.executemany("INSERT OR IGNORE INTO group_seen VALUES(?,?,?,?,?,?,?)", (
         (*e.key.ids, *e.ref, e.seq, data.visit.generation, now) for e in data.seen))
+    for event in data.seen:
+        archive.save(conn, event, me, generation=data.visit.generation, now=now)
     inbox.release(conn, data.visit.owner)
     return True
 
@@ -103,7 +105,7 @@ class Dialog:
         """Commit a successful display before acting on the resulting choice."""
         with closing(db.get_conn()) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
-            if not commit_read(conn, data, self.clock()):
+            if not commit_read(conn, data, self.clock(), self.controller.bot.me):
                 return "cancelled"
         return choice
 

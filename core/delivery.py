@@ -192,7 +192,7 @@ async def _check_route(controller, plan):
 async def deliver_group(controller, plan: GroupPlan) -> str:
     """Grant a single attempt per part. Any ambiguity stops the rest of the draft."""
     from core import tg_adapter
-    from core.groups import outbox
+    from core.groups import archive, outbox
 
     if not plan.parts or any(not text.strip() or len(text) > 4096 for text in plan.parts):
         return "invalid_arguments"
@@ -217,6 +217,7 @@ async def deliver_group(controller, plan: GroupPlan) -> str:
             status = outbox.settle(plan, i, result)
             if status != "confirmed":
                 return "partial" if i else status
+            archive.confirmed(controller, plan, i, result.confirmed_id)
     return "confirmed"
 
 

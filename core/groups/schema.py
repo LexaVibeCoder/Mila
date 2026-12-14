@@ -36,10 +36,13 @@ def init_groups(conn: sqlite3.Connection) -> None:
         );
     """)
     # All historical records belong to the legacy (private/test) path.
+    add_columns(conn, "group_profiles", sync_offset="INTEGER NOT NULL DEFAULT 0",
+                sync_started="REAL", sync_due="REAL NOT NULL DEFAULT 0",
+                roster_complete="INTEGER NOT NULL DEFAULT 0")
     add_columns(conn, "users", actor_kind="TEXT NOT NULL DEFAULT 'user'")
     add_columns(conn, "chat_members", member_kind="TEXT NOT NULL DEFAULT 'user'",
                 member_status="TEXT NOT NULL DEFAULT 'member'", public_name="TEXT",
-                observed_via="TEXT", first_seen="REAL", last_seen="REAL")
+                observed_via="TEXT", roster_seen="REAL", first_seen="REAL", last_seen="REAL")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_members_user ON chat_members(user_id, chat_id)")
     add_columns(conn, "group_access", options="TEXT NOT NULL DEFAULT '{}'")
     add_columns(conn, "chats", chat_kind="TEXT NOT NULL DEFAULT 'private'")
@@ -82,7 +85,11 @@ def bind_route(conn: sqlite3.Connection, route: GroupRoute) -> None:
     conn.execute("""
         INSERT INTO group_profiles(chat_id, telegram_group_id, member_count, migrated_from)
         VALUES(?,?,?,?) ON CONFLICT(chat_id) DO UPDATE SET
-            member_count=excluded.member_count,
+            member_count=CASE WHEN excluded.member_count>0 THEN excluded.member_count
+                              ELSE group_profiles.member_count END,
+            roster_complete=CASE WHEN excluded.member_count>0
+                AND excluded.member_count!=group_profiles.member_count THEN 0
+                ELSE group_profiles.roster_complete END,
             migrated_from=coalesce(group_profiles.migrated_from, excluded.migrated_from)
     """, (chat, route.telegram_group_id, route.member_count, previous))
     conn.execute("""

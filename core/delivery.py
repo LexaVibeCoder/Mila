@@ -217,10 +217,22 @@ def _permitted(controller, plan: GroupPlan) -> bool:
                 (not plan.parent or plan.parent in plan.seen and inbox.current(conn, plan.parent)))
 
 
-async def _check_route(controller, plan):
-    from core.groups import outbox, roster
+def _conflict(controller, plan):
+    from contextlib import closing
+    from core import db
+    from core.groups import freshness, outbox
     if not _permitted(controller, plan):
         return "cancelled"
+    with closing(db.get_conn()) as conn:
+        if outbox.limited(conn, plan):
+            return "rate_limited"
+        return freshness.conflict(conn, plan, controller.bot.me)
+
+
+async def _check_route(controller, plan):
+    from core.groups import outbox, roster
+    if reason := _conflict(controller, plan):
+        return reason
     try:
         async with asyncio.timeout(8):
             route = await roster.resolve_route(controller.bot.app, plan.key)
@@ -228,6 +240,8 @@ async def _check_route(controller, plan):
                     route.telegram_group_id != plan.route.telegram_group_id or route.kind != plan.route.kind):
                 return "access_denied"
             if route.slow_mode:
+                if reason := _conflict(controller, plan):
+                    return reason
                 details = await controller.bot.app.getSupergroupFullInfo(supergroup_id=int(route.telegram_group_id))
                 delay = getattr(details, "slow_mode_delay_expires_in", None)
                 if delay is None:
@@ -237,7 +251,7 @@ async def _check_route(controller, plan):
                     return "rate_limited"
     except Exception:
         return "access_denied"
-    return None if _permitted(controller, plan) else "cancelled"
+    return _conflict(controller, plan)
 
 
 async def deliver_group(controller, plan: GroupPlan) -> str:
@@ -252,7 +266,13 @@ async def deliver_group(controller, plan: GroupPlan) -> str:
             return before
         if refused := await _check_route(controller, plan):
             return refused
+        if controller.typing.waiting(plan, controller.bot.me):
+            await asyncio.sleep(.8)
+            if refused := await _check_route(controller, plan):
+                return refused
         typing = await tg_adapter.group_typing(controller.bot.app, plan.route)
+        if typing.status == "failed":
+            return "access_denied"
         if typing.retry_after:
             outbox.pause(plan.key.chat_id, typing.retry_after)
             return "rate_limited"

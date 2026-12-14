@@ -48,6 +48,7 @@ class GroupOptions(BaseModel):
     topics: list[str] = Field(default_factory=lambda: ["0"], max_length=256)
     providers: list[Provider] = Field(default_factory=list, max_length=6)
     initiative: bool = False
+    sends_per_minute: int = Field(default=10, ge=0, le=60)
     mute_until: float = Field(default=0, ge=0, le=253402300799)
     limits: Limits = Field(default_factory=Limits)
     archive_days: int = Field(default=30, ge=1, le=365)

@@ -1,0 +1,73 @@
+"""Detect only updates which can change the meaning or audience of a draft."""
+from __future__ import annotations
+
+import time
+
+from pytdbot import types as td
+
+from core.groups import attention, inbox
+from core.groups.normalize import provisional_key
+from core.tg_adapter import is_cancel_action, is_typing_like_action
+
+
+def target(plan, me):
+    """Native parent, otherwise the most recent explicit caller or participant."""
+    if plan.parent:
+        return plan.parent
+    if plan.notice:
+        return plan.notice.primary.event
+    candidates = sorted((e for e in plan.seen if e.candidate), key=lambda x: -x.seq)
+    return next((e for e in candidates if attention.mentions_account(e, me)
+                 or e.parent_author == str(me.id)), candidates[0] if candidates else None)
+
+
+def conflict(conn, plan, me):
+    """A missing target is terminal. A correction can request one fresh decision."""
+    recipient = target(plan, me)
+    if not recipient or attention.blocked(recipient.author_id):
+        return "cancelled"
+    by_id = {e.message_id: e for e in plan.seen}
+    thread = {recipient.message_id}
+    for _ in range(4):
+        thread |= {by_id[mid].parent_id for mid in thread if mid in by_id and by_id[mid].parent_id}
+    for mid in thread.intersection(by_id):
+        if not inbox.current(conn, by_id[mid]):
+            return "rebuild" if inbox.message(conn, plan.key, mid) else "cancelled"
+    through = plan.through or max(e.seq for e in plan.seen)
+    for event in inbox.timeline(conn, plan.key, after=through):
+        if event.outgoing and event.author_kind == "self":
+            # Never answer over a manual outgoing from another Telegram session.
+            sent = conn.execute("SELECT 1 FROM group_sends WHERE turn_id=? AND confirmed_id=?",
+                                (plan.turn_id, event.message_id)).fetchone()
+            if not sent:
+                return "cancelled"
+        if event.author_kind not in ("unknown", "user") or event.automatic or event.service:
+            continue
+        if (event.author_id == recipient.author_id or event.parent_id in thread or
+                event.message_id in thread or attention.mentions_account(event, me) or
+                not event.forwarded and event.parent_author == str(me.id)):
+            return "rebuild"
+    return None
+
+
+class Typing:
+    """Short-lived hints indexed by the exact topic and user, never a global timer."""
+    def __init__(self):
+        self.until = {}
+
+    def update(self, update):
+        if not isinstance(update.sender_id, td.MessageSenderUser) or not (key := provisional_key(update)):
+            return
+        now = time.monotonic()
+        identity = key, str(update.sender_id.user_id)
+        if is_cancel_action(update.action):
+            self.until.pop(identity, None)
+        elif is_typing_like_action(update.action):
+            if len(self.until) >= 128:
+                self.until = {k: v for k, v in self.until.items() if v > now}
+            if len(self.until) < 128:
+                self.until[identity] = now + 4
+
+    def waiting(self, plan, me):
+        actor = target(plan, me)
+        return bool(actor and self.until.get((plan.key, actor.author_id), 0) > time.monotonic())

@@ -121,6 +121,12 @@ class MilaUserbot:
                 my_id = None
                 if self.me is not None:
                     my_id = getattr(self.me, "id", None)
+                from core.groups.normalize import provisional_key
+                from core.groups.policy import policy_for
+                key = provisional_key(update)
+                if key and (policy := policy_for(key)) and policy.active:
+                    self.groups.typing.update(update)
+                    return
                 await self.messages.handle_typing_update(c, update, my_id=my_id)
             except Exception:
                 pass

@@ -14,7 +14,7 @@ from pytdbot import types as td
 from core import db
 from core.chat_activity import chat_activity
 from core.events import ConversationKey, GroupEvent, GroupRoute
-from core.groups import archive, attention, audit, bookmarks, budget, dialog, dispatch, focus, inbox, members, roster
+from core.groups import archive, attention, audit, bookmarks, budget, dialog, dispatch, focus, freshness, inbox, members, roster
 from core.groups.normalize import identify, normalize, provisional_key, with_content
 from core.groups.notices import Notices
 from core.groups.policy import Policy, group_defaults, policy_for
@@ -46,6 +46,7 @@ class GroupController:
         self.focus_changed = asyncio.Event()
         self.dialog = dialog.Dialog(self)
         self.model_lock = asyncio.Lock()
+        self.typing = freshness.Typing()
 
     def start(self):
         """Begin bounded background work once the Telegram account is known."""

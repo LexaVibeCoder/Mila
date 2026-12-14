@@ -89,6 +89,11 @@ class MilaUserbot:
             if update.message.is_outgoing:
                 await self.handle_new_message(c, update.message)
 
+        @self.app.on_updateUser()
+        async def _on_account_update(c: Client, update: types.UpdateUser):
+            if self.me and update.user and update.user.id == self.me.id:
+                self.me = update.user
+
         @self.app.on_updateChatMember()
         async def _on_member(c: Client, update: types.UpdateChatMember):
             self.groups.member_update(c, update)

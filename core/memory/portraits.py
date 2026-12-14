@@ -107,8 +107,8 @@ def portrait_context(user_id: str, chat_id: str | None, state: str, own_id: str 
             return ""
         rows = conn.execute(
             _PORTRAIT_SELECT + """
-            JOIN chunks latest ON latest.rowid = (
-                SELECT rowid FROM chunks WHERE chat_id=p.user_id AND type='raw'
+            JOIN private_chunks latest ON latest.rowid = (
+                SELECT rowid FROM private_chunks WHERE chat_id=p.user_id AND type='raw'
                     AND coalesce(kind,'text')!='silence' AND trim(content)!=''
                     AND user_id IN (p.user_id, ?)
                 ORDER BY time_start DESC LIMIT 1

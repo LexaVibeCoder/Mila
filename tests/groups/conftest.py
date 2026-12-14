@@ -106,3 +106,22 @@ def invitation(enabled, bot, database):
     with database:
         database.execute("UPDATE group_notices SET ready=0")
     return signal
+
+
+@pytest.fixture
+def originals(enabled, database, bot):
+    """Factory for synthetic displayed originals, shared across memory tests."""
+    from core.events import GroupEvent
+    from core.groups import archive, inbox, members
+
+    def save(mid, text="alpha", *, author="101", key=None, at=None, generation=1, **fields):
+        key = key or enabled.key
+        own = author == "42"
+        with database:
+            row = inbox.accept(database, GroupEvent(
+                key, str(mid), author, at if at is not None else int(mid), text,
+                author_kind="self" if own else "user", outgoing=own, **fields))
+            members.observe_sender(database, row)
+            archive.save(database, row, bot.me, generation=generation)
+        return row
+    return save

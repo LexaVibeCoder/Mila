@@ -38,3 +38,24 @@ def forum():
         getSupergroup=AsyncMock(return_value=group),
         getForumTopic=AsyncMock(return_value=topic),
     )
+
+
+@pytest.fixture
+def runtime(tmp_path, monkeypatch):
+    from Mila_observatory import runtime as module
+
+    monkeypatch.setattr(module, "RUNTIME_CONFIG_PATH", str(tmp_path / "test-config.json"))
+    monkeypatch.setattr(module.RuntimeConfig, "_instance", None)
+    instance = module.RuntimeConfig()
+    monkeypatch.setattr(module, "runtime_config", instance)
+    return instance
+
+
+@pytest.fixture
+def enabled(runtime, group):
+    from core.groups.policy import GroupOptions, configure_group, policy_for
+
+    runtime.set_group_defaults({"mode": "active", "external": True})
+    configure_group(group.chat_id, GroupOptions(mode="active", topics=[group.topic_id],
+                                               providers=["main", "liquid", "night"]))
+    return policy_for(group)

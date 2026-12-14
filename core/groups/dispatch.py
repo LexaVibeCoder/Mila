@@ -88,7 +88,8 @@ async def dispatch(controller) -> bool:
         controller.record(signal, "notification", "shown")
     outcome = "internal_error"
     try:
-        choice, args = await choose(controller, notice, occupation)
+        async with controller.model_lock:
+            choice, args = await choose(controller, notice, occupation)
         async with controller.bot.messages.turn_lock:
             if not notice.valid(controller):
                 outcome = "cancelled"

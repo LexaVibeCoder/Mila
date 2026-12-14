@@ -7,7 +7,7 @@ from contextlib import closing
 from datetime import datetime
 
 from core import db
-from core.groups import inbox, liquid
+from core.groups import audience, inbox, liquid
 from core.groups.queue import focus_snapshot
 from core.groups.tokens import shorten
 from core.local_time import local_zone, now_local
@@ -39,6 +39,7 @@ def preview(controller, notice, occupation: dict) -> dict:
         rows = inbox.timeline(conn, notice.key, after=event.seq)
         for row in rows:
             if (row.candidate and row.message_id not in thread and
+                    audience.permits_original(conn, signal.policy, row) and
                     (row.parent_id in thread or row.author_id == event.author_id)):
                 lines.append(row)
                 thread.add(row.message_id)

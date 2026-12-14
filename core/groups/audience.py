@@ -204,3 +204,59 @@ def visible(conn, target: Audience, kind: Kind, subject: str = "", *, limit=6, n
         if allowed(conn, target, kind, item_id, now=now):
             result.append({"id": item_id, "body": body})
     return result
+
+
+def permits_original(conn, policy, event) -> bool:
+    """Constrain original text and media to the exact topic and the current roster."""
+    from core.groups import inbox
+    if event.key != policy.key or policy.muted or not inbox.current(conn, event):
+        return False
+    if policy.mode == "shadow":
+        # This connection is the isolated, version-bound shadow buffer.
+        from core.groups.attention import blocked
+        return not blocked(event.author_id)
+    row = conn.execute("""
+        SELECT audience_version FROM group_profiles WHERE chat_id=? AND NOT EXISTS (
+            SELECT 1 FROM users WHERE user_id=? AND relationship_type='blocked')
+    """, (event.key.chat_id, event.author_id)).fetchone()
+    return bool(row and row[0] == event.audience_version)
+
+
+def card(conn, target: Audience, subject: str, *, grants=None):
+    """Render the public portion of a member's card without disclosing any private nicknames."""
+    from core.relationships import incoming_count, relationship_tier
+    from core.groups.tokens import shorten
+
+    if (not target.current(conn) or not target.policy or
+            not member(conn, target.policy.key.chat_id, subject)):
+        return {}
+    row = conn.execute("SELECT sentiment,relationship_type FROM users WHERE user_id=?", (subject,)).fetchone()
+    n = incoming_count(conn, subject)
+    tier = relationship_tier(row[0] or 0, row[1], n)
+    result = {"tone": tier.key if n or row[0] or row[1] not in ("auto", None) else "unknown"}
+    details = []
+    for kind in ("portrait", "fact", "plan", "hint"):
+        for item in visible(conn, target, kind, subject, limit=3):
+            if item["body"] not in details and len(details) < 4:
+                details.append(shorten(item["body"], 150))
+                if grants is not None:
+                    grants.append((kind, item["id"]))
+    if details:
+        result["details"] = details
+    return result
+
+
+def private_continuation(conn, subject: str):
+    """Only self-disclosures, never a transcript or another participant's statement."""
+    target = Audience(peer=subject)
+    result = []
+    for row in conn.execute("""
+        SELECT DISTINCT m.mem_id,m.content FROM memories m JOIN memory_evidence e ON m.mem_id=e.item_id
+        WHERE m.user_id=? AND m.private_origin=0 AND m.fact_status='current' AND e.scope IN ('author','public')
+        ORDER BY m.time DESC
+    """, (subject,)):
+        if allowed(conn, target, "fact", row[0]):
+            result.append(row[1][:220])
+            if len(result) == 4:
+                break
+    return result

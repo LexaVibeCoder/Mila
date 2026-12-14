@@ -61,8 +61,7 @@ def save(conn, event, me, *, generation=None, now=None) -> str | None:
         INSERT INTO group_message_meta(chat_id,topic_id,message_id,chunk_id,author_id,author_kind,
             parent_id,parent_author,version,sent,shown,generation,direct,outgoing,forwarded,quoted,
             automatic,service,turn_id,audience_version)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
-               (SELECT audience_version FROM group_profiles WHERE chat_id=?))
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(chat_id,message_id) DO UPDATE SET
             version=excluded.version,direct=excluded.direct,parent_author=excluded.parent_author,
             quoted=excluded.quoted,forwarded=excluded.forwarded,
@@ -71,7 +70,7 @@ def save(conn, event, me, *, generation=None, now=None) -> str | None:
     """, (chat, topic, event.message_id, chunk, event.author_id, event.author_kind, event.parent_id,
           event.parent_author, event.version, event.sent, time.time() if now is None else now,
           generation, direct, own, event.forwarded, event.quoted, event.automatic, bool(event.service),
-          receipt[0] if receipt else None, chat))
+          receipt[0] if receipt else None, event.audience_version))
     conn.execute("UPDATE group_inbox SET body=NULL, chunk_id=? WHERE seq=?", (chunk, event.seq))
     return chunk
 

@@ -92,7 +92,7 @@ class TurnContext:
                 return None
         return GroupPlan(self.turn_id, data.visit.policy, route, data.visit.snapshot,
                          "reply_in_group" if parent else "dialog", (text,), data.seen,
-                         parent=parent, through=data.through)
+                         parent=parent, through=data.through, grants=data.grants)
 
     def __post_init__(self) -> None:
         self.set_presence(self.presence)
@@ -156,6 +156,7 @@ class GroupPlan:
     parent: GroupEvent | None = None
     notice: object | None = None
     through: int = 0
+    grants: tuple[tuple[str, str], ...] = ()
 
     @property
     def key(self):
@@ -193,7 +194,7 @@ def plan_brush_off(controller, notice, args: dict) -> GroupPlan | None:
 
 def _permitted(controller, plan: GroupPlan) -> bool:
     from core import db
-    from core.groups import attention, inbox, outbox
+    from core.groups import attention, audience, inbox, outbox
     from core.groups.queue import focus_snapshot
     from contextlib import closing
 
@@ -213,7 +214,9 @@ def _permitted(controller, plan: GroupPlan) -> bool:
         return False
     with closing(db.get_conn()) as conn:
         return (not outbox.paused(conn, plan.key.chat_id) and
-                all(e.key == plan.key for e in plan.seen) and
+                all(audience.permits_original(conn, plan.policy, e) for e in plan.seen) and
+                all(audience.allowed(conn, audience.Audience(plan.policy), kind, item)
+                    for kind, item in plan.grants) and
                 (not plan.parent or plan.parent in plan.seen and inbox.current(conn, plan.parent)))
 
 

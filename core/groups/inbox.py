@@ -192,6 +192,11 @@ def accept(conn, event: GroupEvent, *, now: float | None = None,
     if old:
         # Keep applicable bookmark holds, revoke version-bound grants by changing seq.
         conn.execute("DELETE FROM group_holds WHERE chat_id=? AND message_id=? AND priority>1", (chat, mid))
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE name='group_profiles'").fetchone():
+        profile = conn.execute("SELECT audience_version FROM group_profiles WHERE chat_id=?", (chat,)).fetchone()
+        if profile:
+            event = replace(event, audience_version=profile[0] if not old else json.loads(
+                old["payload"]).get("audience_version", 0))
     meta = asdict(event)
     for field in ("key", "message_id", "author_id", "sent", "text", "version", "seq", "received", "parent_id"):
         del meta[field]

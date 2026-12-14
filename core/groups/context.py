@@ -13,7 +13,7 @@ from pytdbot import types as td
 from config import settings
 from core import db
 from core.events import GroupEvent
-from core.groups import bookmarks, budget, inbox, models, roster
+from core.groups import audience, bookmarks, budget, inbox, models, roster
 from core.groups.attention import awake, mentions_account
 from core.groups.focus import Visit
 from core.groups.normalize import normalize, provisional_key
@@ -42,10 +42,14 @@ class GroupContext:
     messages: list[dict]
     new: tuple[GroupEvent, ...]
     media: tuple[GroupEvent, ...]
+    grants: tuple[tuple[str, str], ...] = ()
 
     def valid(self, conn):
         """Check exact displayed revisions, including their retained parents."""
-        return self.visit.current(conn) and all(inbox.current(conn, event) for event in self.seen)
+        return (self.visit.current(conn)
+                and all(audience.permits_original(conn, self.visit.policy, e) for e in self.seen)
+                and all(audience.allowed(conn, audience.Audience(self.visit.policy), kind, item)
+                        for kind, item in self.grants))
 
 
 def speaker(event: GroupEvent) -> str:
@@ -62,7 +66,8 @@ def _direct(event, me) -> bool:
 
 
 def _sources(conn, visit, through, me):
-    rows = inbox.timeline(conn, visit.key, through=through)
+    rows = [e for e in inbox.timeline(conn, visit.key, through=through)
+            if audience.permits_original(conn, visit.policy, e)]
     by_id = {row.message_id: row for row in rows}
     initial = not visit.seen_seq
     anchor = by_id.get(visit.anchor_id) if initial else None
@@ -79,7 +84,7 @@ def _sources(conn, visit, through, me):
     protect = set(mandatory)
     if initial:
         for row in bookmarks.anchors(conn, anchor):
-            if row.seq <= through:
+            if row.seq <= through and audience.permits_original(conn, visit.policy, row):
                 selected[row.message_id] = row
         last = next((e for e in reversed(rows) if e.author_kind == "self" and e.outgoing), None)
         if last:
@@ -90,7 +95,8 @@ def _sources(conn, visit, through, me):
             if not current.parent_id:
                 break
             parent = by_id.get(current.parent_id) or inbox.message(conn, visit.key, current.parent_id)
-            if not parent or parent.seq > through or int(parent.message_id) >= int(current.message_id):
+            if (not parent or parent.seq > through or int(parent.message_id) >= int(current.message_id)
+                    or not audience.permits_original(conn, visit.policy, parent)):
                 break
             selected[parent.message_id] = parent
             if event in fresh and (event == anchor or _direct(event, me)):
@@ -99,7 +105,7 @@ def _sources(conn, visit, through, me):
     return rows, sorted(selected.values(), key=lambda e: int(e.message_id)), fresh, protect
 
 
-def _cards(conn, visit, events):
+def _cards(conn, visit, events, grants):
     result = {}
     for event in events:
         label = speaker(event)
@@ -110,19 +116,25 @@ def _cards(conn, visit, events):
         """, (visit.key.chat_id, event.author_id, event.author_kind)).fetchone()
         result[label] = {"name": shorten((row[0] if row else None) or event.author_name or label, 60),
                          "role": (row[1] if row else event.author_kind)}
+        if len(result) <= 6 and event.author_kind == "user":
+            result[label].update(audience.card(conn, audience.Audience(visit.policy),
+                                               event.author_id, grants=grants))
     return result
 
 
-def _header(conn, visit, ordered):
+def _header(conn, visit, ordered, grants):
     profile = conn.execute("""
         SELECT chat_name, name, group_class FROM chats JOIN group_profiles USING(chat_id)
         JOIN group_topics USING(chat_id) WHERE chat_id=? AND topic_id=?
     """, visit.key.ids).fetchone()
     if not profile:
         raise ContextChanged("route")
+    summaries = audience.visible(conn, audience.Audience(visit.policy), "summary", limit=1)
+    grants.extend(("summary", item["id"]) for item in summaries)
     return {"group": shorten(profile[0] or "", 100), "topic": shorten(profile[1], 70),
             "type": profile[2], "initiative": visit.policy.options.initiative,
-            "people": _cards(conn, visit, ordered), "summaries": []}
+            "people": _cards(conn, visit, ordered, grants),
+            "summaries": [shorten(row["body"], 600) for row in summaries]}
 
 
 def _render(visit, rows, selected, new, header, descriptions, length):
@@ -172,7 +184,8 @@ def build(conn, visit: Visit, through: int, me, *, tools=(), limit=None, descrip
         raise ContextChanged("focus")
     rows, selected, fresh, protected = _sources(conn, visit, through, me)
     priority = sorted(selected, key=lambda e: (e.message_id != visit.anchor_id, not _direct(e, me), -e.seq))
-    header = _header(conn, visit, priority)
+    grants = []
+    header = _header(conn, visit, priority, grants)
     system = "\n\n".join(load_prompt(name) for name in
                          ("groups/interests", "persona/voice", "groups/dialog"))
     available = min(6000, settings.MAX_CONTEXT_TOKENS - count(system) - count(encoded(tools))
@@ -186,7 +199,7 @@ def build(conn, visit: Visit, through: int, me, *, tools=(), limit=None, descrip
         if sum(count(m["content"]) + 10 for m in messages) <= available:
             return GroupContext(visit, through, tuple(selected), labels,
                                 [{"role": "system", "content": system}, *messages],
-                                tuple(fresh), tuple(_media(selected)))
+                                tuple(fresh), tuple(_media(selected)), tuple(grants))
         if header["summaries"]:
             header["summaries"].pop(0)
         elif len(header["people"]) > 6:
@@ -252,7 +265,7 @@ async def describe(controller, visit, event):
     if not part or not visit.current():
         return None
     with closing(db.get_conn()) as conn:
-        if not inbox.current(conn, event):
+        if not audience.permits_original(conn, visit.policy, event):
             return None
 
     async def request(usage):

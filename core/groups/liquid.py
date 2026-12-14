@@ -6,7 +6,7 @@ from contextlib import closing
 
 from core import db
 from core.events import GroupEvent
-from core.groups import inbox
+from core.groups import audience, inbox
 from core.groups.attention import Signal, mentions_account
 from core.groups.tokens import count, encoded, shorten
 from core.llm.decision import decide_choice
@@ -44,20 +44,21 @@ def build_state(conn, signal: Signal, me, *, anchors: tuple[GroupEvent, ...] = (
                 limit: int = INPUT_LIMIT, history_size: int = 5, album: tuple[GroupEvent, ...] = ()) -> dict:
     """Build only from current, earlier rows. Never include a profile or a Telegram label."""
     event = signal.event
-    if not inbox.current(conn, event):
+    if not audience.permits_original(conn, signal.policy, event):
         raise ValueError("Stale group event")
     if any(part.key != event.key or part.author_id != event.author_id or part.album_id != event.album_id
-           or part.seq > event.seq or not inbox.current(conn, part) for part in album):
+           or part.seq > event.seq or not audience.permits_original(conn, signal.policy, part) for part in album):
         raise ValueError("Invalid album")
     first = album[0] if album else event
     history = inbox.timeline(conn, event.key, through=first.seq - 1, before_id=first.message_id,
                              limit=min(5, max(0, history_size)))
+    history = [e for e in history if audience.permits_original(conn, signal.policy, e)]
     seen = {e.message_id for e in (*history, *album)}
     parent = inbox.message(conn, event.key, event.parent_id) if event.parent_id else None
     extras = []
     for row in (parent, *anchors):
         if (row and row.key == event.key and row.message_id not in seen and row.seq < event.seq
-                and int(row.message_id) < int(event.message_id) and inbox.current(conn, row)):
+                and int(row.message_id) < int(event.message_id) and audience.permits_original(conn, signal.policy, row)):
             extras.append(row)
             seen.add(row.message_id)
             if len(extras) == 2:

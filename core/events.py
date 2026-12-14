@@ -14,6 +14,38 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 
+@dataclass(frozen=True, slots=True, order=True)
+class ConversationKey:
+    """A plain group has one conversation. A forum has one per explicit topic."""
+
+    chat_id: str
+    topic_id: str = "0"
+
+    def __post_init__(self):
+        if not self.chat_id or not isinstance(self.chat_id, str):
+            raise ValueError("Missing chat ID")
+        if not isinstance(self.topic_id, str) or not self.topic_id.isdecimal():
+            raise ValueError("Missing topic ID")
+
+    @property
+    def ids(self) -> tuple[str, str]:
+        return (self.chat_id, self.topic_id)
+
+
+@dataclass(frozen=True, slots=True)
+class GroupRoute:
+    """Telegram-confirmed identity and permissions, before local policy."""
+
+    key: ConversationKey
+    kind: str
+    telegram_group_id: str
+    title: str = ""
+    topic_name: str = ""
+    can_send: bool = False
+    member_count: int = 0
+    upgraded_from: str | None = None
+
+
 @dataclass
 class Notification:
     kind: str  # text | photo | voice | video | sticker | ...

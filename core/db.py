@@ -123,8 +123,12 @@ def init_db():
         detail TEXT NOT NULL
     );
     """)
-    conn.commit()
-    conn.close()
+    from core.groups.schema import init_groups
+    try:
+        init_groups(conn)
+        conn.commit()
+    finally:
+        conn.close()
     # Lightweight migrations for multimodality (safe on existing DBs).
     _migrate_multimedia()
     _init_relationship_tracking()

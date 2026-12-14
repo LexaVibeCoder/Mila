@@ -1,0 +1,74 @@
+"""Group schema and binding of Telegram-confirmed conversations."""
+
+import sqlite3
+
+from core.events import GroupRoute
+
+
+def add_columns(conn: sqlite3.Connection, table: str, **definitions: str) -> None:
+    """Upgrade a table under the schema write lock using internal names only."""
+    columns = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+    for column, definition in definitions.items():
+        if column not in columns:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+
+
+def init_groups(conn: sqlite3.Connection) -> None:
+    """Install on first run or migrate without inferring chat types from IDs."""
+    conn.executescript("""
+        BEGIN IMMEDIATE;
+        CREATE TABLE IF NOT EXISTS group_profiles (
+            chat_id TEXT PRIMARY KEY REFERENCES chats(chat_id) ON DELETE CASCADE,
+            telegram_group_id TEXT NOT NULL,
+            migrated_from TEXT UNIQUE REFERENCES chats(chat_id) ON DELETE SET NULL,
+            member_count INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS group_topics (
+            chat_id TEXT NOT NULL REFERENCES group_profiles(chat_id) ON DELETE CASCADE,
+            topic_id TEXT NOT NULL,
+            name TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY (chat_id, topic_id)
+        );
+    """)
+    # All historical records belong to the legacy (private/test) path.
+    add_columns(conn, "chats", chat_kind="TEXT NOT NULL DEFAULT 'private'")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_chat_kind ON chats(chat_kind, chat_id)")
+
+
+def bind_route(conn: sqlite3.Connection, route: GroupRoute) -> None:
+    """Persist an enabled route without reassigning history or widening access."""
+    chat, topic = route.key.ids
+    if route.kind not in ("basic_group", "supergroup", "forum"):
+        raise ValueError("Unsupported group")
+    if (topic != "0") != (route.kind == "forum"):
+        raise ValueError("Inconsistent topic")
+    old = conn.execute("""
+        SELECT c.chat_kind, g.telegram_group_id FROM chats c
+        LEFT JOIN group_profiles g USING(chat_id) WHERE chat_id=?
+    """, (chat,)).fetchone()
+    if old and (old[1] != route.telegram_group_id or
+                (old[0] != route.kind and {old[0], route.kind} != {"forum", "supergroup"})):
+        raise ValueError("Chat identity changed")
+    previous = None
+    if route.upgraded_from and route.kind in ("supergroup", "forum"):
+        row = conn.execute("""
+            SELECT chat_id FROM group_profiles JOIN chats USING(chat_id)
+            WHERE chat_kind='basic_group' AND telegram_group_id=?
+        """, (route.upgraded_from,)).fetchone()
+        if row:
+            previous = row[0]
+    conn.execute("""
+        INSERT INTO chats(chat_id, chat_kind, chat_name) VALUES(?,?,?)
+        ON CONFLICT(chat_id) DO UPDATE SET chat_name=excluded.chat_name,
+            chat_kind=excluded.chat_kind
+    """, (chat, route.kind, route.title))
+    conn.execute("""
+        INSERT INTO group_profiles(chat_id, telegram_group_id, member_count, migrated_from)
+        VALUES(?,?,?,?) ON CONFLICT(chat_id) DO UPDATE SET
+            member_count=excluded.member_count,
+            migrated_from=coalesce(group_profiles.migrated_from, excluded.migrated_from)
+    """, (chat, route.telegram_group_id, route.member_count, previous))
+    conn.execute("""
+        INSERT INTO group_topics(chat_id, topic_id, name) VALUES(?,?,?)
+        ON CONFLICT(chat_id, topic_id) DO UPDATE SET name=excluded.name
+    """, (chat, topic, route.topic_name))

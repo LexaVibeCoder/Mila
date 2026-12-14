@@ -156,7 +156,8 @@ def _allows(conn, target, row, subject, now):
                                (key.chat_id,)).fetchone()
         return bool(version and (version[0] == row["audience_version"] or row["scope"] == "public"))
     if row["scope"] == "participants":
-        return target.peer in json.loads(row["participants"]) and row["item_kind"] == "plan"
+        return (target.peer in json.loads(row["participants"]) and row["item_kind"] == "plan"
+                and member(conn, key.chat_id, target.peer))
     return (row["scope"] in ("author", "public") and
             row["author_id"] == subject == target.peer)
 
@@ -247,7 +248,7 @@ def card(conn, target: Audience, subject: str, *, grants=None):
     tier = relationship_tier(row[0] or 0, row[1], n)
     result = {"tone": tier.key if n or row[0] or row[1] not in ("auto", None) else "unknown"}
     details = []
-    for kind in ("portrait", "fact", "plan", "hint"):
+    for kind in ("plan", "portrait", "fact", "hint"):
         for item in visible(conn, target, kind, subject, limit=3):
             if item["body"] not in details and len(details) < 4:
                 details.append(shorten(item["body"], 150))
@@ -261,7 +262,7 @@ def card(conn, target: Audience, subject: str, *, grants=None):
 def private_continuation(conn, subject: str):
     """Only self-disclosures, never a transcript or another participant's statement."""
     target = Audience(peer=subject)
-    result = []
+    result = ["Моё обещание: " + r["body"][:180] for r in visible(conn, target, "plan", limit=2)]
     for row in conn.execute("""
         SELECT DISTINCT m.mem_id,m.content FROM memories m JOIN memory_evidence e ON m.mem_id=e.item_id
         WHERE m.user_id=? AND m.private_origin=0 AND m.fact_status='current' AND e.scope IN ('author','public')

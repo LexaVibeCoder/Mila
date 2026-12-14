@@ -1191,3 +1191,27 @@ def single_action(message: dict, tools: list[dict]) -> tuple[str, dict]:
         return name, args
     except (AttributeError, KeyError, TypeError, ValueError):
         return "invalid_arguments", {}
+
+
+def group_speech_allowed(*, reply=False) -> bool:
+    """Live switch for speech in a group, including the native reply tool."""
+    from Mila_observatory.runtime import runtime_config
+
+    flags = runtime_config.get("tools", {})
+    return flags.get("send_message", True) is True and (not reply or flags.get("reply_in_group", True) is True)
+
+
+def group_reply_tools(labels: dict) -> list:
+    """Expose turn-local labels for participant messages, never Telegram IDs."""
+    targets = [ref for ref, row in labels.items() if row.candidate]
+    if not targets or not group_speech_allowed(reply=True):
+        return []
+    return [{"type": "function", "function": {
+        "name": "reply_in_group", "description": "Ответить одному участнику на показанную реплику",
+        "parameters": {
+            "type": "object", "additionalProperties": False,
+            "properties": {"message_ref": {"type": "string", "enum": targets},
+                           "text": {"type": "string", "maxLength": 4096}},
+            "required": ["message_ref", "text"],
+        },
+    }}]

@@ -7,9 +7,10 @@ import time
 import uuid
 from contextlib import closing
 
-from core import db
+from core import db, delivery
 from core.groups import archive, attention, budget, context, focus, inbox, models, roster
-from core.tools.executor import single_action
+from core.llm.persona import load_prompt
+from core.tools.executor import group_reply_tools, single_action
 
 log = logging.getLogger(__name__)
 
@@ -90,16 +91,31 @@ class Dialog:
 
     def tools(self, data=None):
         """Only explicit group tools may be offered in this turn."""
-        return []
+        return group_reply_tools(data.labels) if data else []
 
     async def generate(self, data):
         """Fresh model request per batch. A provider failure never counts as silence."""
         tools = self.tools(data)
 
+        messages = list(data.messages)
+
         async def request(usage):
-            return await models.complete(data.messages, tools, usage, limit=1024)
+            return await models.complete(messages, tools, usage, limit=1024)
         message = await budget.call(data.visit.policy, "main", request)
-        return single_action(message, tools)
+        choice, args = single_action(message, tools)
+        if choice == "unknown_ref":
+            with closing(db.get_conn()) as conn:
+                if not data.valid(conn):
+                    return "cancelled", {}
+            tools = self.tools(data)
+            if not tools:
+                return "forbidden_tool", {}
+            messages.append({"role": "user", "content": load_prompt("groups/refresh")})
+            retry = await budget.call(data.visit.policy, "main", request)
+            choice, args = single_action(retry, tools)
+            if choice != "reply_in_group":
+                return "unknown_ref", {}
+        return choice, args
 
     async def apply(self, data, route, choice, args):
         """Commit a successful display before acting on the resulting choice."""
@@ -111,6 +127,15 @@ class Dialog:
         for event in data.new:
             self.controller.record(attention.Signal(data.visit.policy, route, event, "focused"),
                                    "read", "published" if published else "internal")
+        if choice in ("plain_text", "reply_in_group"):
+            plan = delivery.TurnContext.for_group(data, route).group_plan(choice, args)
+            if not plan:
+                return "grant_denied"
+            result = await delivery.deliver_group(self.controller, plan)
+            for event in data.new:
+                self.controller.record(attention.Signal(data.visit.policy, route, event, "focused"),
+                                       "delivery", result)
+            return choice if result == "confirmed" else result
         return choice
 
     async def process(self, visit, through):
@@ -122,7 +147,7 @@ class Dialog:
             focus.leave(visit.generation, "access_denied")
             return "access_denied"
         try:
-            data = await context.prepare(controller, visit, through, tools=self.tools())
+            data = await context.prepare(controller, visit, through, tools=self.tools)
             with closing(db.get_conn()) as conn, conn:
                 conn.execute("BEGIN IMMEDIATE")
                 if not data.valid(conn):

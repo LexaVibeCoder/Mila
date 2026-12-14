@@ -16,7 +16,7 @@ CODES = set("""
     forbidden_tool wrong_target invalid_arguments invalid_response unknown_ref incomplete
     missing_key unsupported_provider access_denied rate_limited http_error timeout provider_error
     provider_pause budget_exhausted budget_pending price_unknown internal_error
-    enter_dialog send_message covered requeue grant_denied entry_unavailable gateway_unavailable
+    reply_in_group enter_dialog send_message covered requeue grant_denied entry_unavailable gateway_unavailable
     confirmed failed partial pending unknown
 """.split())
 

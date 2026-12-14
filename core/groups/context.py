@@ -268,6 +268,10 @@ async def prepare(controller, visit, through, *, tools=()) -> GroupContext:
     if not visit.seen_seq:
         await _fetch_parents(controller, visit, through)
     with closing(db.get_conn()) as conn:
+        if callable(tools):
+            # Reserve space for all possible labels and one repair hint before choosing media.
+            draft = build(conn, visit, through, controller.bot.me)
+            tools = [*tools(draft), load_prompt("groups/refresh")]
         context = build(conn, visit, through, controller.bot.me, tools=tools)
     descriptions = {}
     if visit.policy.permits("media") and visit.policy.permits("main"):

@@ -285,6 +285,16 @@ def build_main_llm_system_prompt(user_id: str, chat_id: str = None, my_user_id: 
             portraits = ""
         if portraits:
             parts.append(portraits)
+        if state == "dialog" and user_id == effective_chat_id and user_id != my_user_id:
+            from core.groups.audience import private_continuation
+            from core.groups.tokens import encoded
+            try:
+                with closing(get_conn()) as conn:
+                    shared = private_continuation(conn, user_id)
+                if shared:
+                    parts.append(_load("groups/continuation") + encoded(shared))
+            except OperationalError:
+                pass
 
     # Internal state (fatigue/boredom/social need) belongs with the state
     # blocks, before the action journal.

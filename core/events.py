@@ -129,6 +129,7 @@ class GroupEvent:
     automatic: bool = False
     outgoing: bool = False
     service: str = ""
+    audience_version: int = 0
 
     @property
     def candidate(self) -> bool:

@@ -421,6 +421,9 @@ def is_group_chat(chat_id: str) -> bool:
     """Check persisted chat identity without inferring it from a numeric ID."""
     conn = get_conn()
     try:
+        # A standalone executor can run before initialisation. No registered group then exists.
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='chats'").fetchone():
+            return False
         return bool(conn.execute(
             "SELECT 1 FROM chats WHERE chat_id=? AND chat_kind!='private'", (chat_id,),
         ).fetchone())

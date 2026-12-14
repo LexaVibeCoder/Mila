@@ -414,6 +414,10 @@ class ToolExecutor:
     async def execute_action(self, action: Dict) -> Dict:
         action_type = action.get("action_type", "")
         params = action.get("params", {})
+        if not self.sandbox:
+            from core.db import is_group_chat
+            if is_group_chat(self.chat_id):
+                return {"type": action_type, "status": "error", "error": "Group grant required"}
 
         if action_type == "send_message":
             return await self._handle_send_message(params)

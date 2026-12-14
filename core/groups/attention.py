@@ -10,7 +10,7 @@ from pytdbot import types as td
 
 from core import db
 from core.events import GroupEvent, GroupRoute
-from core.groups import inbox
+from core.groups import audience, inbox
 from core.groups.normalize import provisional_key
 from core.groups.policy import Policy
 
@@ -65,7 +65,7 @@ class Signal:
                 not awake() or blocked(self.event.author_id)):
             return False
         with controller.stores.open(self.policy) as conn:
-            if not inbox.current(conn, self.event):
+            if not audience.permits_original(conn, self.policy, self.event):
                 return False
             if self.reason == "reply_to_self":
                 return (self.event.parent_author == str(controller.bot.me.id) and

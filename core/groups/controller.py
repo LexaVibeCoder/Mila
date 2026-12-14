@@ -14,7 +14,7 @@ from pytdbot import types as td
 from core import db
 from core.chat_activity import chat_activity
 from core.events import ConversationKey, GroupEvent, GroupRoute
-from core.groups import inbox, members, roster
+from core.groups import attention, inbox, members, roster
 from core.groups.normalize import identify, normalize, provisional_key, with_content
 from core.groups.policy import Policy, group_defaults, policy_for
 from core.groups.schema import bind_route
@@ -132,7 +132,8 @@ class GroupController:
             if event.parent_id:
                 parent = inbox.message(conn, event.key, event.parent_id)
                 if parent:
-                    event = replace(event, parent_author=parent.author_id)
+                    if parent.author_kind in ("user", "self", "bot"):
+                        event = replace(event, parent_author=parent.author_id)
             return inbox.accept(conn, event)
 
     async def _finish(self, client, policy: Policy, route: GroupRoute, event: GroupEvent):
@@ -150,7 +151,20 @@ class GroupController:
     async def on_candidate(self, policy: Policy, route: GroupRoute, event: GroupEvent):
         """Entry point for attention after admission, independent of the private queue."""
 
-    def _existing(self, chat: str, mid: str):
+        signal = await attention.classify(self, policy, route, event)
+        if signal and signal.valid(self):
+            if signal.direct:
+                self.notify(signal)
+            else:
+                self.background(signal)
+
+    def notify(self, signal: attention.Signal):
+        """Submit a verified invitation to the account queue."""
+
+    def background(self, signal: attention.Signal):
+        """Submit a non-addressed message for a background decision."""
+
+    def _existing(self, chat: str, mid: str, *, include_parent: bool = False):
         for shadow in (False, True):
             if shadow and chat not in self.stores.shadow:
                 continue
@@ -158,6 +172,9 @@ class GroupController:
                 conn = self.stores.shadow[chat][1] if shadow else live
                 row = conn.execute("SELECT topic_id FROM group_inbox WHERE chat_id=? AND message_id=?",
                                    (chat, mid)).fetchone()
+                if not row and include_parent:
+                    row = conn.execute("SELECT topic_id FROM group_inbox WHERE chat_id=? AND parent_id=?",
+                                       (chat, mid)).fetchone()
             if row:
                 policy = policy_for(ConversationKey(chat, row[0]))
                 if policy and (policy.mode == "shadow") == shadow:
@@ -173,7 +190,7 @@ class GroupController:
         for message_id in update.message_ids or []:
             mid = str(message_id)
             pending = self._pending.pop((chat, mid), None)
-            policy = policy_for(pending.event.key) if pending else self._existing(chat, mid)
+            policy = policy_for(pending.event.key) if pending else self._existing(chat, mid, include_parent=True)
             if policy:
                 with self.stores.open(policy, write=True) as conn:
                     if policy.current():

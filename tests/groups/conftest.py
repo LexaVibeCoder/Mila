@@ -59,3 +59,31 @@ def enabled(runtime, group):
     configure_group(group.chat_id, GroupOptions(mode="active", topics=[group.topic_id],
                                                providers=["main", "liquid", "night"]))
     return policy_for(group)
+
+
+@pytest.fixture
+def bot(forum):
+    from core.bot import MilaUserbot
+    from core.groups.controller import GroupController
+    from core.queue import MessageCoordinate
+
+    bot = MilaUserbot.__new__(MilaUserbot)
+    bot.me = td.User(id=42, usernames=td.Usernames(active_usernames=["test_account"]))
+    bot.app = forum
+    bot.messages = MessageCoordinate(bot)
+    bot.groups = GroupController(bot)
+    bot.handle_text_message = AsyncMock()
+    forum.getUser = AsyncMock(return_value=td.User(
+        id=101, type=td.UserTypeRegular(), first_name="user-1"))
+    return bot
+
+
+@pytest.fixture
+def telegram():
+    def message(mid=1, **overrides):
+        args = dict(chat_id=-10, sender_id=td.MessageSenderUser(user_id=101), date=123,
+                    content=td.MessageText(text=td.FormattedText(text="alpha")),
+                    topic_id=td.MessageTopicForum(forum_topic_id=3))
+        return td.Message(id=mid, **{**args, **overrides})
+
+    return message

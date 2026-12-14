@@ -1,0 +1,187 @@
+"""Account-level boundary between TDLib updates and the group decision pipeline."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from weakref import WeakValueDictionary
+from contextlib import closing
+from dataclasses import dataclass, replace
+from time import time
+
+from pytdbot import types as td
+
+from core import db
+from core.chat_activity import chat_activity
+from core.events import ConversationKey, GroupEvent, GroupRoute
+from core.groups import inbox
+from core.groups.normalize import identify, normalize, provisional_key, with_content
+from core.groups.policy import Policy, group_defaults, policy_for
+from core.groups.schema import bind_route
+from core.groups.store import Stores
+from core.tg_adapter import get_chat, group_route
+
+log = logging.getLogger(__name__)
+
+
+@dataclass
+class _Pending:
+    event: GroupEvent
+
+
+class GroupController:
+    """Keep admission ordered per group, independently of private workers and LLMs."""
+
+    def __init__(self, bot):
+        self.bot = bot
+        self.stores = Stores()
+        self._locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+        self._pending: dict[tuple[str, str], _Pending] = {}
+        self._tasks: set[asyncio.Task] = set()
+        self.stopped = False
+
+    def spawn(self, coro):
+        """Own background tasks and report only failure classes, never update data."""
+        if self.stopped:
+            coro.close()
+            return None
+        task = asyncio.create_task(coro)
+        self._tasks.add(task)
+
+        def finished(done):
+            self._tasks.discard(done)
+            if not done.cancelled() and (exc := done.exception()) is not None:
+                log.error("Group worker failed (%s)", type(exc).__name__)
+
+        task.add_done_callback(finished)
+        return task
+
+    async def close(self):
+        """Revoke pending admissions before cancelling workers."""
+        self.stopped = True
+        self._pending.clear()
+        tasks = list(self._tasks)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        self.stores.close()
+
+    async def resolve(self, client, message):
+        """Return a private chat to the legacy path, or consume an approved group update."""
+        key = provisional_key(message)
+        policy = policy_for(key) if key else None
+        if not policy or not getattr(self.bot.me, "id", None):
+            return await get_chat(client, message.chat_id)
+        identity = key.chat_id, str(message.id)
+        event = normalize(key, message, str(self.bot.me.id))
+        previous = self._pending.get(identity)
+        if previous and event.version <= previous.event.version:
+            return None
+        if self.stopped or len(self._pending) >= 2000:
+            return None
+        # Reserve synchronously before getChat/getUser so an intervening deletion wins.
+        claim = self._pending[identity] = _Pending(event)
+        try:
+            async with self._locks.setdefault(key.chat_id, asyncio.Lock()):
+                if self._pending.get(identity) is not claim or not policy.current():
+                    return None
+                chat = await get_chat(client, message.chat_id)
+                if isinstance(getattr(chat, "type", None), td.ChatTypePrivate):
+                    return chat
+                if self._pending.get(identity) is not claim or not policy.current():
+                    return None
+                route = await group_route(client, chat, message)
+                if not route or route.key != key or self._pending.get(identity) is not claim:
+                    return None
+                async with chat_activity(key.chat_id):
+                    if self._pending.get(identity) is not claim or self.stopped or not policy.current():
+                        return None
+                    registered = self._register(policy, route, claim.event)
+                    self._pending.pop(identity)
+            if registered:
+                await self._finish(client, policy, route, registered)
+        except Exception as exc:
+            log.error("Group admission failed (%s)", type(exc).__name__)
+        finally:
+            if self._pending.get(identity) is claim:
+                self._pending.pop(identity, None)
+        return None
+
+    def _register(self, policy, route, event):
+        with self.stores.open(policy, write=True) as conn:
+            if not policy.current():
+                return None
+            if policy.mode == "active":
+                bind_route(conn, route)
+            if event.parent_id:
+                parent = inbox.message(conn, event.key, event.parent_id)
+                if parent:
+                    event = replace(event, parent_author=parent.author_id)
+            return inbox.accept(conn, event)
+
+    async def _finish(self, client, policy: Policy, route: GroupRoute, event: GroupEvent):
+        event = await identify(client, event)
+        if self.stopped or not policy.current():
+            return
+        with self.stores.open(policy, write=True) as conn:
+            if not policy.current() or not inbox.enrich(conn, event):
+                return
+        if not policy.muted and event.candidate:
+            await self.on_candidate(policy, route, event)
+
+    async def on_candidate(self, policy: Policy, route: GroupRoute, event: GroupEvent):
+        """Entry point for attention after admission, independent of the private queue."""
+
+    def _existing(self, chat: str, mid: str):
+        for shadow in (False, True):
+            if shadow and chat not in self.stores.shadow:
+                continue
+            with closing(db.get_conn()) as live:
+                conn = self.stores.shadow[chat][1] if shadow else live
+                row = conn.execute("SELECT topic_id FROM group_inbox WHERE chat_id=? AND message_id=?",
+                                   (chat, mid)).fetchone()
+            if row:
+                policy = policy_for(ConversationKey(chat, row[0]))
+                if policy and (policy.mode == "shadow") == shadow:
+                    return policy
+        return None
+
+    def delete(self, update):
+        """Ignore local cache eviction. Permanent deletions carry no topic."""
+        if (self.stopped or update.from_cache or not update.is_permanent
+                or group_defaults()[0].mode == "off"):
+            return
+        chat = str(update.chat_id)
+        for message_id in update.message_ids or []:
+            mid = str(message_id)
+            pending = self._pending.pop((chat, mid), None)
+            policy = policy_for(pending.event.key) if pending else self._existing(chat, mid)
+            if policy:
+                with self.stores.open(policy, write=True) as conn:
+                    if policy.current():
+                        inbox.remove(conn, chat, mid)
+
+    def edit(self, update):
+        """Apply TDLib content changes without generating a second invitation."""
+        if self.stopped or group_defaults()[0].mode == "off":
+            return
+        chat, mid = str(update.chat_id), str(update.message_id)
+        pending = self._pending.get((chat, mid))
+        policy = policy_for(pending.event.key) if pending else self._existing(chat, mid)
+        if not policy:
+            return
+        with self.stores.open(policy, write=True) as conn:
+            if not policy.current():
+                return
+            original = inbox.message(conn, policy.key, mid)
+            if not original and not pending:
+                return
+            event = original or pending.event
+            updated = with_content(event, update.new_content)
+            if updated == event:
+                return
+            updated = replace(updated, version=max(event.version + 1, int(time())))
+            if original:
+                inbox.accept(conn, updated)
+            else:
+                pending.event = updated

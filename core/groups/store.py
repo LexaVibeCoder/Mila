@@ -4,7 +4,7 @@ import sqlite3
 from contextlib import closing, contextmanager
 
 from core import db
-from core.groups import bookmarks, inbox
+from core.groups import bookmarks, inbox, notices
 from core.groups.policy import Policy
 
 
@@ -28,6 +28,7 @@ class Stores:
                 conn.execute("PRAGMA foreign_keys=ON")
                 inbox.install(conn)
                 bookmarks.install(conn)
+                notices.install(conn)
                 self.shadow[chat] = (policy.version, conn)
             conn = self.shadow[chat][1]
             with conn:

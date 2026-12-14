@@ -158,11 +158,14 @@ def _backfill_batch(chat_id: str, rows: list[sqlite3.Row]) -> int:
     count = 0
     with closing(db.get_conn()) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
+        if conn.execute("SELECT 1 FROM chats WHERE chat_id=? AND chat_kind!='private'",
+                        (chat_id,)).fetchone():
+            return 0
         for row in rows:
             if row["kind"] == "silence":
                 continue
             if row["source_chunk_id"] and conn.execute(
-                "SELECT 1 FROM chunks WHERE chunk_id=? AND chat_id=? "
+                "SELECT 1 FROM private_chunks WHERE chunk_id=? AND chat_id=? "
                 "AND TRIM(content) != ''",
                 (row["source_chunk_id"], chat_id),
             ).fetchone():
@@ -195,7 +198,7 @@ _SELECT = """
            a.role, a.telegram_message_id, a.context_entry_id, ca.alias AS chat_alias,
            ch.chat_name, COALESCE(NULLIF(u.preferred_name, ''), u.user_name) AS user_name,
            m.media_key AS media_id, m.description AS media_description
-    FROM chunks AS c
+    FROM private_chunks AS c
     LEFT JOIN message_archive AS a ON a.chunk_id = c.chunk_id
     LEFT JOIN media_assets AS m ON m.chunk_id = c.chunk_id
     LEFT JOIN chats AS ch ON ch.chat_id = c.chat_id

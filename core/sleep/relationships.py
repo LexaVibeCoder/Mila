@@ -40,7 +40,7 @@ def _utc(raw):
 def _decay_anchor(conn, peer):
     # Both sides of a private chat count as contact, including media-only messages.
     row = conn.execute("""
-        SELECT (SELECT max(time_start) FROM chunks WHERE chat_id=? AND type='raw'
+        SELECT (SELECT max(time_start) FROM private_chunks WHERE chat_id=? AND type='raw'
                 AND coalesce(kind,'text')!='silence' AND trim(content)!='') AS contact,
                (SELECT created_at FROM user_attitude_history WHERE user_id=?
                 AND changed_by='manual' ORDER BY id DESC LIMIT 1) AS manual,
@@ -90,7 +90,7 @@ async def process_relationships(session_id: str) -> tuple[bool, str]:
             with closing(get_conn()) as conn:
                 rows = conn.execute("""
                     SELECT p.id, c.user_id, substr(c.content,1,1000) AS text
-                    FROM relationship_pending p JOIN chunks c ON c.chunk_id=p.chunk_id
+                    FROM relationship_pending p JOIN private_chunks c ON c.chunk_id=p.chunk_id
                     WHERE p.chat_id=? AND p.id<=? AND c.user_id IN (?,?)
                     ORDER BY p.id LIMIT ?
                 """, (peer, end, peer, own_id, BATCH_SIZE)).fetchall()

@@ -456,7 +456,7 @@ def get_recent_chunks(chat_id: str, limit: int = 30) -> list[dict]:
     try:
         cur = conn.cursor()
         cur.execute(
-            "SELECT chunk_id, user_id, content, llm_full_response, type, time_start FROM chunks WHERE chat_id=? ORDER BY time_start ASC LIMIT ? OFFSET (SELECT MAX(0, COUNT(*)-?) FROM chunks WHERE chat_id=?)",
+            "SELECT chunk_id, user_id, content, llm_full_response, type, time_start FROM private_chunks WHERE chat_id=? ORDER BY time_start ASC LIMIT ? OFFSET (SELECT MAX(0, COUNT(*)-?) FROM private_chunks WHERE chat_id=?)",
             (chat_id, limit, limit, chat_id)
         )
         rows = cur.fetchall()
@@ -539,7 +539,7 @@ def get_recent_media(chat_id: str, kinds: list[str] | tuple[str, ...] = ("photo"
             cur = conn.cursor()
             cur.execute(
                 f"SELECT chunk_id, user_id, content, kind, media_path, time_start "
-                f"FROM chunks WHERE chat_id=? AND kind IN ({placeholders}) "
+                f"FROM private_chunks WHERE chat_id=? AND kind IN ({placeholders}) "
                 f"AND media_path IS NOT NULL AND media_path != '' "
                 f"ORDER BY time_start DESC LIMIT ?",
                 (chat_id, *kinds, limit * 3),
@@ -805,7 +805,7 @@ def get_chunk(chunk_id: str) -> dict | None:
     conn = get_conn()
     try:
         row = conn.execute(
-            "SELECT * FROM chunks WHERE chunk_id=?", (chunk_id,)).fetchone()
+            "SELECT * FROM private_chunks WHERE chunk_id=?", (chunk_id,)).fetchone()
         return dict(row) if row else None
     finally:
         conn.close()
@@ -896,7 +896,7 @@ def get_pending_chunks(limit: int = 500) -> list[dict]:
     conn = get_conn()
     try:
         rows = conn.execute(
-            "SELECT chunk_id, content FROM chunks "
+            "SELECT chunk_id, content FROM private_chunks "
             "WHERE faiss_id IS NULL AND content IS NOT NULL AND TRIM(content) != '' "
             "AND COALESCE(kind, 'text') != 'silence' "
             "ORDER BY time_start ASC LIMIT ?",
@@ -944,7 +944,7 @@ def get_all_chunk_faiss_ids() -> set[int]:
     conn = get_conn()
     try:
         rows = conn.execute(
-            "SELECT faiss_id FROM chunks WHERE faiss_id IS NOT NULL").fetchall()
+            "SELECT faiss_id FROM private_chunks WHERE faiss_id IS NOT NULL").fetchall()
         return {int(r["faiss_id"]) for r in rows}
     finally:
         conn.close()
@@ -954,7 +954,7 @@ def get_indexable_chunks() -> list[dict]:
     conn = get_conn()
     try:
         rows = conn.execute(
-            "SELECT chunk_id, content, faiss_id FROM chunks "
+            "SELECT chunk_id, content, faiss_id FROM private_chunks "
             "WHERE content IS NOT NULL AND TRIM(content) != '' "
             "AND COALESCE(kind, 'text') != 'silence'"
         ).fetchall()
@@ -981,7 +981,7 @@ def count_indexable_chunks() -> int:
     conn = get_conn()
     try:
         row = conn.execute(
-            "SELECT COUNT(*) AS cnt FROM chunks "
+            "SELECT COUNT(*) AS cnt FROM private_chunks "
             "WHERE content IS NOT NULL AND TRIM(content) != '' "
             "AND COALESCE(kind, 'text') != 'silence'").fetchone()
         return int(row["cnt"] or 0)
@@ -1024,7 +1024,7 @@ def get_chunks_by_faiss_ids(faiss_ids: list[int]) -> list[dict]:
     try:
         placeholders = ",".join("?" for _ in faiss_ids)
         rows = conn.execute(
-            f"SELECT chunk_id, faiss_id FROM chunks WHERE faiss_id IN ({placeholders})",
+            f"SELECT chunk_id, faiss_id FROM private_chunks WHERE faiss_id IN ({placeholders})",
             faiss_ids,
         ).fetchall()
         return [dict(r) for r in rows]
@@ -1145,7 +1145,7 @@ def get_all_chat_ids_from_chunks() -> list[str]:
     """Get all distinct chat IDs from chunks table."""
     conn = get_conn()
     try:
-        cur = conn.execute("SELECT DISTINCT chat_id FROM chunks")
+        cur = conn.execute("SELECT DISTINCT chat_id FROM private_chunks")
         return [r["chat_id"] for r in cur.fetchall()]
     finally:
         conn.close()

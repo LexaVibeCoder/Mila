@@ -33,6 +33,12 @@ def init_groups(conn: sqlite3.Connection) -> None:
     # All historical records belong to the legacy (private/test) path.
     add_columns(conn, "chats", chat_kind="TEXT NOT NULL DEFAULT 'private'")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_chat_kind ON chats(chat_kind, chat_id)")
+    # Name rowid explicitly: portrait cursors must retain their original ordering.
+    conn.execute("""
+        CREATE VIEW IF NOT EXISTS private_chunks AS
+        SELECT c.rowid AS rowid, c.* FROM chunks c JOIN chats h ON h.chat_id=c.chat_id
+        WHERE h.chat_kind='private'
+    """)
 
 
 def bind_route(conn: sqlite3.Connection, route: GroupRoute) -> None:

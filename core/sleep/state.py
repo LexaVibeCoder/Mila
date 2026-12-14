@@ -534,11 +534,11 @@ def get_active_dialogs_since_last_sleep() -> List[str]:
 
         if last_sleep_time:
             cur = conn.execute(
-                "SELECT DISTINCT chat_id FROM chunks WHERE time_start > ?",
+                "SELECT DISTINCT chat_id FROM private_chunks WHERE time_start > ?",
                 (last_sleep_time,)
             )
         else:
-            cur = conn.execute("SELECT DISTINCT chat_id FROM chunks")
+            cur = conn.execute("SELECT DISTINCT chat_id FROM private_chunks")
 
         return [r["chat_id"] for r in cur.fetchall()]
     finally:
@@ -557,7 +557,7 @@ def get_active_dialogs_detail() -> List[Dict[str, Any]]:
         if last_sleep_time:
             cur = conn.execute(
                 """SELECT chat_id, COUNT(*) as message_count, MAX(time_start) as last_message_time
-                   FROM chunks 
+                   FROM private_chunks
                    WHERE time_start > ?
                    GROUP BY chat_id
                    ORDER BY message_count DESC""",
@@ -566,7 +566,7 @@ def get_active_dialogs_detail() -> List[Dict[str, Any]]:
         else:
             cur = conn.execute(
                 """SELECT chat_id, COUNT(*) as message_count, MAX(time_start) as last_message_time
-                   FROM chunks 
+                   FROM private_chunks
                    GROUP BY chat_id
                    ORDER BY message_count DESC"""
             )

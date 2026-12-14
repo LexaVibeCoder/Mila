@@ -62,7 +62,7 @@ def init_media() -> None:
                    (chunk_id, chat_id, media_key, message_id, kind, retired)
             SELECT c.chunk_id, c.chat_id, c.chunk_id, a.telegram_message_id, c.kind,
                    CASE WHEN c.media_path IS NULL THEN 1 ELSE 0 END
-              FROM chunks c LEFT JOIN message_archive a USING (chunk_id)
+              FROM private_chunks c LEFT JOIN message_archive a USING (chunk_id)
              WHERE c.type='raw' AND c.kind IN
                    ('photo','voice','audio','video','video_note','animation','sticker','document')
                AND (c.media_path IS NOT NULL OR a.telegram_message_id IS NOT NULL)
@@ -98,7 +98,7 @@ def _group_rows(chat_id: str, key: str) -> list[dict]:
     with closing(db.get_conn()) as conn:
         return [dict(row) for row in conn.execute("""
             SELECT m.*, c.content, c.media_path AS legacy_path FROM media_assets m
-            JOIN chunks c USING (chunk_id) WHERE m.chat_id=? AND m.media_key=?
+            JOIN private_chunks c USING (chunk_id) WHERE m.chat_id=? AND m.media_key=?
             ORDER BY m.message_id, m.rowid
         """, (chat_id, key))]
 
@@ -113,7 +113,7 @@ def stored_media_descriptions(chunk_ids) -> dict[str, tuple[str, str]]:
         for start in range(0, len(ids), 400):
             batch = ids[start:start + 400]
             for row in conn.execute(
-                f"""SELECT chunk_id, media_key, description FROM media_assets
+                f"""SELECT chunk_id, media_key, description FROM media_assets JOIN private_chunks USING(chunk_id)
                      WHERE description IS NOT NULL AND chunk_id IN ({','.join('?' for _ in batch)})""",
                 batch,
             ):
@@ -146,7 +146,7 @@ def _turn_groups(chat_id: str, visible: set[str]) -> tuple[dict[str, list[dict]]
         """, (chat_id, MAX_AGE_MESSAGES - 1)).fetchone()
         rows = conn.execute(f"""
             SELECT m.*, c.content, c.media_path AS legacy_path FROM media_assets m
-            JOIN chunks c USING (chunk_id)
+            JOIN private_chunks c USING (chunk_id)
             WHERE m.chat_id=?
               AND m.media_key IN (
                   SELECT media_key FROM media_assets WHERE chat_id=?
@@ -597,7 +597,7 @@ class MediaContext:
                              and now - rows[-1]["registered_at"] >= ALBUM_QUIET_SECONDS})
         with closing(db.get_conn()) as conn:
             pending = conn.execute("""
-                SELECT m.chat_id, m.media_key FROM media_assets m JOIN chunks c USING (chunk_id)
+                SELECT m.chat_id, m.media_key FROM media_assets m JOIN private_chunks c USING (chunk_id)
                 WHERE retired=1 AND description IS NULL AND retry_at<=? AND registered_at<?
                   AND (registered_at>0 OR c.media_path IS NOT NULL)
                 GROUP BY m.chat_id, m.media_key ORDER BY min(registered_at)

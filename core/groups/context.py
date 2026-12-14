@@ -13,7 +13,7 @@ from pytdbot import types as td
 from config import settings
 from core import db
 from core.events import GroupEvent
-from core.groups import audience, bookmarks, budget, inbox, models, roster
+from core.groups import audience, bookmarks, budget, inbox, models, plans, roster
 from core.groups.attention import awake, mentions_account
 from core.groups.focus import Visit
 from core.groups.normalize import normalize, provisional_key
@@ -135,12 +135,11 @@ def _header(conn, visit, ordered, grants):
     """, visit.key.ids).fetchone()
     if not profile:
         raise ContextChanged("route")
-    summaries = audience.visible(conn, audience.Audience(visit.policy), "summary", limit=1)
-    grants.extend(("summary", item["id"]) for item in summaries)
+    summaries = plans.brief(conn, visit.policy, grants)
     return {"group": shorten(profile[0] or "", 100), "topic": shorten(profile[1], 70),
             "type": profile[2], "initiative": visit.policy.options.initiative,
             "people": _cards(conn, visit, ordered, grants),
-            "summaries": [shorten(row["body"], 600) for row in summaries]}
+            "summaries": summaries}
 
 
 def _render(visit, rows, selected, new, header, descriptions, length):

@@ -25,6 +25,7 @@ class Finding(analysis.Strict):
     text: str = Field(min_length=1, max_length=360)
     evidence: list[str] = Field(min_length=1, max_length=12)
     date: str | None = None
+    updates: str | None = None
 
 
 class Summary(analysis.Strict):
@@ -49,10 +50,16 @@ def check(episode, summary):
                 or any(r.author != who for r in rows) or item.kind == "mila_role" and not all(r.own for r in rows)):
             raise ValueError("invalid_reference")
         text = " ".join(r.text for r in rows).casefold()
+        if item.updates:
+            previous = episode.sources.get(item.updates)
+            if not previous or int(previous.mid) >= min(int(r.mid) for r in rows):
+                raise ValueError("invalid_predecessor")
         if analysis.negative(text) and not analysis.negative(item.text) and item.kind not in ("rejected", "cancelled"):
             raise ValueError("negation_lost")
         if item.date:
             day = date.fromisoformat(item.date)
+            if day == date.max:
+                raise ValueError("invalid_date")
             anchor = datetime.fromtimestamp(rows[0].sent, local_zone()).date()
             if "завтра" in text and day != anchor + timedelta(days=1):
                 raise ValueError("invalid_date")

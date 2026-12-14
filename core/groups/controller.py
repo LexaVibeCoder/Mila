@@ -17,6 +17,7 @@ from core.events import ConversationKey, GroupEvent, GroupRoute
 from core.groups import attention, bookmarks, inbox, members, roster
 from core.groups.normalize import identify, normalize, provisional_key, with_content
 from core.groups.policy import Policy, group_defaults, policy_for
+from core.groups.queue import DecisionQueue
 from core.groups.schema import bind_route
 from core.groups.store import Stores
 from core.tg_adapter import get_chat, group_route
@@ -35,6 +36,7 @@ class GroupController:
     def __init__(self, bot):
         self.bot = bot
         self.stores = Stores()
+        self.decisions = DecisionQueue(self)
         self._locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         self._pending: dict[tuple[str, str], _Pending] = {}
         self._tasks: set[asyncio.Task] = set()
@@ -73,6 +75,7 @@ class GroupController:
         """Revoke pending admissions before cancelling workers."""
         self.stopped = True
         self._pending.clear()
+        self.decisions.discard()
         tasks = list(self._tasks)
         for task in tasks:
             task.cancel()
@@ -165,6 +168,15 @@ class GroupController:
 
     def background(self, signal: attention.Signal):
         """Submit a non-addressed message for a background decision."""
+
+        self.decisions.submit(signal)
+
+    async def decide(self, signal: attention.Signal, state: dict) -> str:
+        """Fail closed until the budgeted provider is available."""
+        return "unavailable"
+
+    def record(self, signal: attention.Signal, stage: str, reason: str):
+        """Receive a structured outcome without producing a transcript."""
 
     def _existing(self, chat: str, mid: str, *, include_parent: bool = False):
         for shadow in (False, True):

@@ -36,6 +36,11 @@ def init_groups(conn: sqlite3.Connection) -> None:
         );
     """)
     # All historical records belong to the legacy (private/test) path.
+    add_columns(conn, "users", actor_kind="TEXT NOT NULL DEFAULT 'user'")
+    add_columns(conn, "chat_members", member_kind="TEXT NOT NULL DEFAULT 'user'",
+                member_status="TEXT NOT NULL DEFAULT 'member'", public_name="TEXT",
+                observed_via="TEXT", first_seen="REAL", last_seen="REAL")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_members_user ON chat_members(user_id, chat_id)")
     add_columns(conn, "group_access", options="TEXT NOT NULL DEFAULT '{}'")
     add_columns(conn, "chats", chat_kind="TEXT NOT NULL DEFAULT 'private'")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_chat_kind ON chats(chat_kind, chat_id)")

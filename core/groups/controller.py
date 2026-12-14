@@ -14,7 +14,7 @@ from pytdbot import types as td
 from core import db
 from core.chat_activity import chat_activity
 from core.events import ConversationKey, GroupEvent, GroupRoute
-from core.groups import inbox
+from core.groups import inbox, members
 from core.groups.normalize import identify, normalize, provisional_key, with_content
 from core.groups.policy import Policy, group_defaults, policy_for
 from core.groups.schema import bind_route
@@ -126,6 +126,8 @@ class GroupController:
         with self.stores.open(policy, write=True) as conn:
             if not policy.current() or not inbox.enrich(conn, event):
                 return
+            if policy.mode == "active":
+                members.observe_sender(conn, event)
         if not policy.muted and event.candidate:
             await self.on_candidate(policy, route, event)
 

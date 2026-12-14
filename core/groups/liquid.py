@@ -41,14 +41,18 @@ def _relationships(chat_id: str, aliases: dict[str, str], me: str) -> dict:
 
 
 def build_state(conn, signal: Signal, me, *, anchors: tuple[GroupEvent, ...] = (),
-                limit: int = INPUT_LIMIT, history_size: int = 5) -> dict:
+                limit: int = INPUT_LIMIT, history_size: int = 5, album: tuple[GroupEvent, ...] = ()) -> dict:
     """Build only from current, earlier rows. Never include a profile or a Telegram label."""
     event = signal.event
     if not inbox.current(conn, event):
         raise ValueError("Stale group event")
-    history = inbox.timeline(conn, event.key, through=event.seq - 1, before_id=event.message_id,
+    if any(part.key != event.key or part.author_id != event.author_id or part.album_id != event.album_id
+           or part.seq > event.seq or not inbox.current(conn, part) for part in album):
+        raise ValueError("Invalid album")
+    first = album[0] if album else event
+    history = inbox.timeline(conn, event.key, through=first.seq - 1, before_id=first.message_id,
                              limit=min(5, max(0, history_size)))
-    seen = {e.message_id for e in history}
+    seen = {e.message_id for e in (*history, *album)}
     parent = inbox.message(conn, event.key, event.parent_id) if event.parent_id else None
     extras = []
     for row in (parent, *anchors):
@@ -83,6 +87,8 @@ def build_state(conn, signal: Signal, me, *, anchors: tuple[GroupEvent, ...] = (
     state = {"identity": load_prompt("groups/interests").strip(),
              "initiative": signal.policy.options.initiative, "event": line(event),
              "history": [line(e) for e in history]}
+    if len(album) > 1:
+        state["event"]["text"] = shorten(" ".join(part.body for part in album), 1000)
     if extras:
         state["anchors"] = [line(e) for e in extras]
     state["relationships"] = _relationships(event.key.chat_id, aliases, own)

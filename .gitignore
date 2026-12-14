@@ -54,6 +54,7 @@ npm-debug.log*
 # IDE / agent specific files
 .vscode/
 .opencode/
+.codex/
 
 #Telegram (TDLib / pytdbot)
 data/tdlib/

@@ -10,7 +10,8 @@ from contextlib import closing
 from core import db, delivery
 from core.groups import archive, attention, budget, context, focus, inbox, models, roster
 from core.llm.persona import load_prompt
-from core.tools.executor import group_reply_tools, single_action
+from core.tools.executor import group_reply_tools, group_visit_tools, single_action
+from core.needs.tracker import get_tracker
 
 log = logging.getLogger(__name__)
 
@@ -84,6 +85,12 @@ class Dialog:
         visit = focus.active()
         if not visit or visit.policy != policy:
             return False
+        if (event.seq > visit.entry_seq and context._direct(event, self.controller.bot.me)
+                and any(not token.startswith("@") for token in event.text.split())
+                and not attention.blocked(event.author_id) and attention.awake()):
+            with closing(db.get_conn()) as conn, conn:
+                if inbox.current(conn, event):
+                    focus.contact(conn, visit.generation, event.received)
         signal = attention.Signal(policy, route, event, "focused")
         self.controller.record(signal, "route", "focused")
         self.controller.focus_changed.set()
@@ -91,13 +98,17 @@ class Dialog:
 
     def tools(self, data=None):
         """Only explicit group tools may be offered in this turn."""
-        return group_reply_tools(data.labels) if data else []
+        review = data is not None and self.clock() >= data.visit.renew_at
+        speech = group_reply_tools(data.labels) if data and not review else []
+        return [*speech, *group_visit_tools(review=review)]
 
     async def generate(self, data):
         """Fresh model request per batch. A provider failure never counts as silence."""
         tools = self.tools(data)
 
         messages = list(data.messages)
+        if self.clock() >= data.visit.renew_at:
+            messages.append({"role": "user", "content": load_prompt("groups/review")})
 
         async def request(usage):
             return await models.complete(messages, tools, usage, limit=1024)
@@ -126,10 +137,30 @@ class Dialog:
                 if parent and not inbox.message(conn, parent.key, parent.message_id):
                     return "cancelled"
                 return "rebuild" if data.visit.current(conn) else "cancelled"
+        get_tracker().group_activity(spoke=False)
         published = await self.controller.bot.mark_group_read(data)
         for event in data.new:
             self.controller.record(attention.Signal(data.visit.policy, route, event, "focused"),
                                    "read", "published" if published else "internal")
+        if not data.visit.current():
+            return "cancelled"
+        review = self.clock() >= data.visit.renew_at
+        permitted = {t["function"]["name"] for t in group_visit_tools(review=review)}
+        if choice in ("mute_chat", "enter_rest", "stay_in_group") and choice not in permitted:
+            choice = "forbidden_tool"
+        if choice == "mute_chat":
+            from core.groups.policy import configure_group
+            policy = data.visit.policy
+            options = policy.options.model_copy(update={"mute_until": time.time() + 60 * args["duration_minutes"]})
+            configure_group(policy.key.chat_id, options, expected_version=int(policy.version.split(":")[-1]))
+            self.controller.decisions.discard(policy.key.chat_id)
+            return "muted"
+        if choice == "stay_in_group" and review:
+            focus.renew(data.visit, self.clock())
+            return "stay_in_group"
+        if choice == "enter_rest" or review:
+            focus.leave(data.visit.generation, "enter_rest" if choice == "enter_rest" else "review_timeout")
+            return "enter_rest"
         if choice in ("plain_text", "reply_in_group"):
             plan = delivery.TurnContext.for_group(data, route).group_plan(choice, args)
             if not plan:
@@ -187,6 +218,9 @@ class Dialog:
         now = self.clock()
         if not visit:
             return None
+        if now >= focus.idle_deadline(visit):
+            focus.leave(visit.generation, "idle" if visit.last_contact else "silent_timeout")
+            return None
         if self.generation != visit.generation:
             self.generation, self.retry_at = visit.generation, 0
         if self.retry_at > now:
@@ -197,6 +231,11 @@ class Dialog:
             focus.leave(visit.generation, "overload")
             return None
         wait, through = schedule(visit, events, self.controller.bot.me, now)
+        if now >= visit.renew_at:
+            if wait is None:
+                focus.leave(visit.generation, "review_timeout")
+                return None
+            wait = 0
         if wait != 0:
             return wait
         async with self.controller.model_lock:
@@ -213,6 +252,9 @@ class Dialog:
                         outcome = "silence"
         current = focus.active()
         if current and current.generation == visit.generation and current.seen_seq == visit.seen_seq:
+            if self.clock() >= current.renew_at:
+                focus.leave(current.generation, "review_timeout")
+                return None
             if outcome in ("access_denied", "budget_exhausted", "price_unknown", "missing_key",
                            "unsupported_provider"):
                 focus.leave(visit.generation, outcome)
@@ -236,6 +278,10 @@ class Dialog:
                 await asyncio.sleep(0)
                 continue
             try:
+                current = focus.active()
+                if current:
+                    remaining = max(.01, min(focus.idle_deadline(current), current.renew_at) - self.clock())
+                    delay = min(delay, remaining) if delay else remaining
                 await asyncio.wait_for(changed.wait(), delay)
             except TimeoutError:
                 pass

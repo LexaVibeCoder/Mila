@@ -311,7 +311,10 @@ def clear_group(chat_id: str) -> bool:
 
 def disable_group(chat_id: str) -> bool:
     """Revoke future processing without deleting membership or history."""
+    from core.groups import focus
     with closing(db.get_conn()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        focus.revoke(conn, chat_id, "disabled")
         return bool(conn.execute(
             "UPDATE group_access SET mode='off', version=version+1 WHERE chat_id=?", (chat_id,),
         ).rowcount)

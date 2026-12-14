@@ -26,6 +26,8 @@ def install(conn):
             chat_id TEXT PRIMARY KEY, until REAL NOT NULL
         );
     """)
+    from core.groups.schema import add_columns
+    add_columns(conn, "group_sends", generation="INTEGER")
 
 
 def _pause(conn, chat, seconds):
@@ -77,10 +79,11 @@ def reserve(plan, part: int) -> int | None:
             return None
         inserted = conn.execute("""
             INSERT OR IGNORE INTO group_sends(turn_id,part,total,chat_id,topic_id,policy_version,
-                                             via,parent_id,sending_id,status,created,updated)
-            VALUES(?,?,?,?,?,?,?,?,?,'unknown',?,?)
+                                             via,parent_id,sending_id,status,created,updated,generation)
+            VALUES(?,?,?,?,?,?,?,?,?,'unknown',?,?,?)
         """, (plan.turn_id, part, len(plan.parts), *plan.key.ids, plan.policy.version, plan.via,
-              plan.parent.message_id if plan.parent and not part else "", sending_id, now, now))
+              plan.parent.message_id if plan.parent and not part else "", sending_id, now, now,
+              plan.focus[-1] if not plan.notice else None))
         return sending_id if inserted.rowcount else None
 
 
@@ -95,6 +98,12 @@ def _settle(conn, row, result):
             confirmed_id=?, updated=? WHERE turn_id=? AND part=?
     """, (result.status, result.temporary_id or None, result.confirmed_id or None,
           time.time(), row["turn_id"], row["part"])).rowcount
+    if ok and result.status == "confirmed":
+        from core.groups import focus
+        from core.needs.tracker import get_tracker
+        if row["generation"] is not None:
+            focus.contact(conn, row["generation"], time.time())
+        get_tracker().group_activity(spoke=True)
     return result.status if ok else row["status"]
 
 

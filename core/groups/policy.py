@@ -1,0 +1,144 @@
+"""Versioned group access. An operator must enable both the account and the chat."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+from contextlib import closing, nullcontext
+from dataclasses import dataclass
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from core import db
+from core.events import ConversationKey
+
+Mode = Literal["off", "shadow", "active"]
+Provider = Literal["liquid", "main", "night", "embeddings", "reranker", "media"]
+
+
+class Limits(BaseModel):
+    """Daily per-group limits. A zero limit stops that type of request."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+    liquid: int = Field(default=250, ge=0, le=100000)
+    main: int = Field(default=40, ge=0, le=10000)
+    night: int = Field(default=20, ge=0, le=10000)
+    embeddings: int = Field(default=100, ge=0, le=10000)
+    reranker: int = Field(default=30, ge=0, le=10000)
+    media: int = Field(default=10, ge=0, le=10000)
+    usd: float | None = Field(default=None, ge=0, le=10000)
+
+
+class GroupDefaults(BaseModel):
+    """Upper bound on what explicitly configured groups may do."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    mode: Mode = "off"
+    external: bool = False
+    decision_model: str = Field(default="liquid/d1.3-ultra", min_length=1, max_length=160)
+
+
+class GroupOptions(BaseModel):
+    """Operator settings, separate from data observed in Telegram."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+    mode: Mode = "off"
+    topics: list[str] = Field(default_factory=lambda: ["0"], max_length=256)
+    providers: list[Provider] = Field(default_factory=list, max_length=6)
+    initiative: bool = False
+    mute_until: float = Field(default=0, ge=0, le=253402300799)
+    limits: Limits = Field(default_factory=Limits)
+    archive_days: int = Field(default=30, ge=1, le=365)
+    diagnostic_days: int = Field(default=7, ge=1, le=90)
+
+    @field_validator("topics")
+    @classmethod
+    def validate_topics(cls, values: list[str]) -> list[str]:
+        if any(not t.isascii() or not t.isdecimal() or len(t) > 10 or
+               str(int(t)) != t or int(t) > 2147483647 for t in values):
+            raise ValueError("Invalid forum topic")
+        return list(dict.fromkeys(values))
+
+
+@dataclass(frozen=True, slots=True)
+class Policy:
+    """Snapshot for a single operation. Compare again after every await."""
+
+    key: ConversationKey
+    mode: Mode
+    version: str
+    muted: bool
+    providers: frozenset[str]
+    options: GroupOptions
+    decision_model: str
+
+    @property
+    def active(self) -> bool:
+        return self.mode == "active" and not self.muted
+
+    def permits(self, provider: Provider) -> bool:
+        """Shadow can simulate decisions, never archive or process nightly data."""
+        return (not self.muted and provider in self.providers and
+                (self.mode == "active" or self.mode == "shadow" and provider in ("liquid", "main")))
+
+    def current(self, *, conn=None, now: float | None = None) -> bool:
+        """Even toggling off and back on invalidates this snapshot."""
+        return self == policy_for(self.key, conn=conn, now=now)
+
+
+def group_defaults() -> tuple[GroupDefaults, str]:
+    """Fail closed if a file replacement is unreadable or has invalid settings."""
+    from Mila_observatory.runtime import runtime_config
+
+    try:
+        values, version = runtime_config.group_defaults()
+        return GroupDefaults.model_validate(values), version
+    except (ValueError, TypeError, OSError, AttributeError):
+        return GroupDefaults(), "disabled"
+
+
+def configure_group(chat_id: str, options: GroupOptions, *, expected_version: int | None = None) -> int:
+    """Save explicit pre-authorization, without adding a chat or a participant."""
+    if (not chat_id or not chat_id.lstrip("-").isascii() or not chat_id.lstrip("-").isdecimal()
+            or len(chat_id) > 20 or str(int(chat_id)) != chat_id or not 0 < abs(int(chat_id)) < 2**63):
+        raise ValueError("Invalid chat ID")
+    with closing(db.get_conn()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT version FROM group_access WHERE chat_id=?", (chat_id,)).fetchone()
+        if expected_version is not None and (row[0] if row else 0) != expected_version:
+            raise ValueError("Access changed")
+        return conn.execute("""
+            INSERT INTO group_access(chat_id, mode, options) VALUES(?,?,?)
+            ON CONFLICT(chat_id) DO UPDATE SET mode=excluded.mode, options=excluded.options,
+                version=version+1 RETURNING version
+        """, (chat_id, options.mode, options.model_dump_json(exclude={"mode"}))).fetchone()[0]
+
+
+def read_options(row) -> GroupOptions:
+    """Deserialize only validated permissions. Old or corrupt rows cannot enable access."""
+    try:
+        return GroupOptions(mode=row["mode"], **json.loads(row["options"]))
+    except (TypeError, ValueError):
+        return GroupOptions()
+
+
+def policy_for(key: ConversationKey, *, conn: sqlite3.Connection | None = None,
+               now: float | None = None) -> Policy | None:
+    """Resolve the most restrictive policy, before recording any group event."""
+    defaults, version = group_defaults()
+    if defaults.mode == "off":
+        return None
+    with closing(db.get_conn()) if conn is None else nullcontext(conn) as current:
+        row = current.execute("SELECT * FROM group_access WHERE chat_id=?", (key.chat_id,)).fetchone()
+    if not row:
+        return None
+    options = read_options(row)
+    if options.mode == "off" or key.topic_id not in options.topics:
+        return None
+    mode = "shadow" if "shadow" in (defaults.mode, options.mode) else "active"
+    muted = options.mute_until > (time.time() if now is None else now)
+    return Policy(key, mode, f"{version}:{row['version']}", muted,
+                  frozenset(options.providers if defaults.external else ()), options,
+                  defaults.decision_model)

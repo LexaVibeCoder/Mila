@@ -143,9 +143,81 @@ def plan_brush_off(controller, notice, args: dict) -> GroupPlan | None:
                      notice=notice)
 
 
+def _permitted(controller, plan: GroupPlan) -> bool:
+    from core import db
+    from core.groups import attention, inbox, outbox
+    from core.groups.queue import focus_snapshot
+    from contextlib import closing
+
+    if (controller.stopped or not plan.policy.active or not plan.policy.current() or
+            plan.key != plan.route.key or not plan.route.can_send or not attention.awake() or
+            focus_snapshot() != plan.focus or not plan.seen):
+        return False
+    if plan.notice:
+        if (plan.via != "send_message_brush_off" or plan.notice.key != plan.key or
+                plan.notice.token != plan.turn_id or len(plan.parts) != 1 or
+                not plan.notice.valid(controller)):
+            return False
+    elif plan.focus[:2] != plan.key.ids or plan.via not in ("dialog", "reply_in_group"):
+        return False
+    with closing(db.get_conn()) as conn:
+        return (not outbox.paused(conn, plan.key.chat_id) and
+                all(e.key == plan.key for e in plan.seen) and
+                (not plan.parent or plan.parent in plan.seen and inbox.current(conn, plan.parent)))
+
+
+async def _check_route(controller, plan):
+    from core.groups import outbox, roster
+    if not _permitted(controller, plan):
+        return "cancelled"
+    try:
+        async with asyncio.timeout(8):
+            route = await roster.resolve_route(controller.bot.app, plan.key)
+            if (not route or not route.can_send or route.key != plan.key or
+                    route.telegram_group_id != plan.route.telegram_group_id or route.kind != plan.route.kind):
+                return "access_denied"
+            if route.slow_mode:
+                details = await controller.bot.app.getSupergroupFullInfo(supergroup_id=int(route.telegram_group_id))
+                delay = getattr(details, "slow_mode_delay_expires_in", None)
+                if delay is None:
+                    return "access_denied"
+                if delay > 0:
+                    outbox.pause(plan.key.chat_id, delay)
+                    return "rate_limited"
+    except Exception:
+        return "access_denied"
+    return None if _permitted(controller, plan) else "cancelled"
+
+
 async def deliver_group(controller, plan: GroupPlan) -> str:
-    """Only the topic-aware gateway may accept a group grant."""
-    return "gateway_unavailable"
+    """Grant a single attempt per part. Any ambiguity stops the rest of the draft."""
+    from core import tg_adapter
+    from core.groups import outbox
+
+    if not plan.parts or any(not text.strip() or len(text) > 4096 for text in plan.parts):
+        return "invalid_arguments"
+    async with chat_activity(plan.key.chat_id):
+        if before := outbox.previous(plan.turn_id):
+            return before
+        if refused := await _check_route(controller, plan):
+            return refused
+        typing = await tg_adapter.group_typing(controller.bot.app, plan.route)
+        if typing.retry_after:
+            outbox.pause(plan.key.chat_id, typing.retry_after)
+            return "rate_limited"
+        await asyncio.sleep(random.uniform(0.3, 1.0))
+        for i, text in enumerate(plan.parts):
+            if refused := await _check_route(controller, plan):
+                return "partial" if i else refused
+            sending_id = outbox.reserve(plan, i)
+            if not sending_id:
+                return outbox.previous(plan.turn_id) or "cancelled"
+            result = await tg_adapter.send_group_text(controller.bot.app, plan.route, text,
+                parent_id=plan.parent.message_id if not i and plan.parent else "", sending_id=sending_id)
+            status = outbox.settle(plan, i, result)
+            if status != "confirmed":
+                return "partial" if i else status
+    return "confirmed"
 
 
 async def deliver_messages(

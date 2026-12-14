@@ -12,6 +12,7 @@ from core.db import ensure_chat_exists
 from core.delivery import is_chat_target
 from core.events import Notification
 from core.groups.controller import GroupController
+from core.groups import outbox
 from core.llm.summary_guard import (
     SUMMARY_LANGUAGE_RULES, SUMMARY_STYLE_RULES, add_period_prefix, contains_cjk
 )
@@ -87,7 +88,12 @@ class MilaUserbot:
             # The sending coroutine may be cancelled while TDLib is still
             # delivering the message. The archive deduplicates by Telegram ID.
             if update.message.is_outgoing:
+                outbox.acknowledge(update)
                 await self.handle_new_message(c, update.message)
+
+        @self.app.on_updateMessageSendFailed()
+        async def _on_td_send_failed(c: Client, update: types.UpdateMessageSendFailed):
+            outbox.acknowledge(update, failed=True)
 
         @self.app.on_updateUser()
         async def _on_account_update(c: Client, update: types.UpdateUser):
@@ -403,6 +409,7 @@ class MilaUserbot:
     async def handle_new_message(self, client: Client, message: types.Message):
         """Only verified private chats can reach the private capture path."""
         if message.is_outgoing and (message.sending_state or message.scheduling_state):
+            outbox.bind_pending(message)
             return
         groups = getattr(self, "groups", None)
         chat = await groups.resolve(client, message) if groups else await get_chat(client, message.chat_id)

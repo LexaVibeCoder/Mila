@@ -126,12 +126,13 @@ def init_db():
     from core.groups.schema import init_groups
     try:
         init_groups(conn)
-        from core.groups import audit, bookmarks, budget, inbox, notices
+        from core.groups import audit, bookmarks, budget, inbox, notices, outbox
         audit.install(conn)
         budget.install(conn)
         inbox.install(conn)
         bookmarks.install(conn)
         notices.install(conn)
+        outbox.install(conn)
         bookmarks.prune(conn)
         inbox.prune(conn, startup=True)
         conn.commit()

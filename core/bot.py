@@ -89,6 +89,10 @@ class MilaUserbot:
             if update.message.is_outgoing:
                 await self.handle_new_message(c, update.message)
 
+        @self.app.on_updateChatMember()
+        async def _on_member(c: Client, update: types.UpdateChatMember):
+            self.groups.member_update(c, update)
+
         @self.app.on_updateMessageContent()
         async def _on_content(c: Client, update: types.UpdateMessageContent):
             self.groups.edit(update)
@@ -157,6 +161,7 @@ class MilaUserbot:
         )
         self.pipeline.media_context = MediaContext(self.app)
         self._media_task = asyncio.create_task(self.pipeline.media_context.run())
+        self.groups.start()
 
         if settings.TD_DATABASE_ENCRYPTION_KEY == "mila-tdlib-key-change-me":
             print(

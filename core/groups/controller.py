@@ -14,7 +14,7 @@ from pytdbot import types as td
 from core import db
 from core.chat_activity import chat_activity
 from core.events import ConversationKey, GroupEvent, GroupRoute
-from core.groups import inbox, members
+from core.groups import inbox, members, roster
 from core.groups.normalize import identify, normalize, provisional_key, with_content
 from core.groups.policy import Policy, group_defaults, policy_for
 from core.groups.schema import bind_route
@@ -39,6 +39,19 @@ class GroupController:
         self._pending: dict[tuple[str, str], _Pending] = {}
         self._tasks: set[asyncio.Task] = set()
         self.stopped = False
+
+    def start(self):
+        """Begin bounded background work once the Telegram account is known."""
+        self.spawn(roster.run(self))
+
+    def member_update(self, client, update):
+        """Ignore private, unconfigured and shadow membership updates."""
+        if self.stopped or not getattr(self.bot.me, "id", None):
+            return
+        for key in roster.configured_chats():
+            if key.chat_id == str(update.chat_id) and (policy := policy_for(key)):
+                self.spawn(roster.update_member(client, policy, update.new_chat_member, str(self.bot.me.id)))
+                break
 
     def spawn(self, coro):
         """Own background tasks and report only failure classes, never update data."""
@@ -100,6 +113,9 @@ class GroupController:
                     self._pending.pop(identity)
             if registered:
                 await self._finish(client, policy, route, registered)
+                if registered.service and policy.mode == "active" and policy.current():
+                    self.spawn(roster.service_members(client, policy, message.content,
+                                                      registered.author_id, str(self.bot.me.id)))
         except Exception as exc:
             log.error("Group admission failed (%s)", type(exc).__name__)
         finally:

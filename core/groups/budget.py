@@ -44,37 +44,33 @@ def install(conn):
     """)
 
 
-def _reserve(policy: Policy, provider: Provider, queued: float, now: float) -> str:
-    if not policy.permits(provider) or not policy.current():
+def _reserve(conn, policy: Policy, provider: Provider, queued: float, now: float) -> str:
+    if not policy.permits(provider) or not policy.current(conn=conn):
         raise CallDenied("access_denied")
     limits = policy.options.limits
     chat = policy.key.chat_id
     day = now_local().date().isoformat()
-    with closing(db.get_conn()) as conn, conn:
-        conn.execute("BEGIN IMMEDIATE")
-        if not policy.current(conn=conn):
-            raise CallDenied("access_denied")
-        if conn.execute("SELECT 1 FROM group_provider_pause WHERE provider=? AND until>?",
-                        (provider, now)).fetchone():
-            raise CallDenied("provider_pause")
-        used = conn.execute("SELECT count(*) FROM group_calls WHERE chat_id=? AND day=? AND provider=?",
-                            (chat, day, provider)).fetchone()[0]
-        if used >= getattr(limits, provider):
+    if conn.execute("SELECT 1 FROM group_provider_pause WHERE provider=? AND until>?",
+                    (provider, now)).fetchone():
+        raise CallDenied("provider_pause")
+    used = conn.execute("SELECT count(*) FROM group_calls WHERE chat_id=? AND day=? AND provider=?",
+                        (chat, day, provider)).fetchone()[0]
+    if used >= getattr(limits, provider):
+        raise CallDenied("budget_exhausted")
+    if limits.usd is not None:
+        spent, unknown, pending = conn.execute("""
+            SELECT coalesce(sum(cost),0), count(*)-count(cost), sum(status='pending')
+            FROM group_calls WHERE chat_id=? AND day=?
+        """, (chat, day)).fetchone()
+        if spent >= limits.usd:
             raise CallDenied("budget_exhausted")
-        if limits.usd is not None:
-            spent, unknown, pending = conn.execute("""
-                SELECT coalesce(sum(cost),0), count(*)-count(cost), sum(status='pending')
-                FROM group_calls WHERE chat_id=? AND day=?
-            """, (chat, day)).fetchone()
-            if spent >= limits.usd:
-                raise CallDenied("budget_exhausted")
-            if pending or unknown:
-                raise CallDenied("budget_pending" if pending else "price_unknown")
-        call_id = uuid.uuid4().hex
-        conn.execute("""
-            INSERT INTO group_calls(id, chat_id, topic_id, day, mode, provider, created, queue_ms, status)
-            VALUES(?,?,?,?,?,?,?,?,'pending')
-        """, (call_id, *policy.key.ids, day, policy.mode, provider, now, max(0, round(queued * 1000))))
+        if pending or unknown:
+            raise CallDenied("budget_pending" if pending else "price_unknown")
+    call_id = uuid.uuid4().hex
+    conn.execute("""
+        INSERT INTO group_calls(id, chat_id, topic_id, day, mode, provider, created, queue_ms, status)
+        VALUES(?,?,?,?,?,?,?,?,'pending')
+    """, (call_id, *policy.key.ids, day, policy.mode, provider, now, max(0, round(queued * 1000))))
     return call_id
 
 
@@ -110,17 +106,24 @@ def _finish(call_id, provider, started, status, usage, pause):
 
 
 async def call(policy: Policy, provider: Provider, request, *, queued: float = 0,
-               timeout: float = 30, interactive: bool = True):
+               timeout: float = 30, interactive: bool = True, additional=()):
     """Reserve once before the request. No retries, fallback, or DB lock during I/O."""
     if interactive and not awake():
         raise CallDenied("sleep")
-    call_id = _reserve(policy, provider, queued, time.time())
+    # A shared relationship decision reserves one slot per group in the same transaction.
+    policies = (policy, *additional)
+    unique = {p.key.chat_id: p for p in policies}
+    with closing(db.get_conn()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if not all(p.permits(provider) and p.current(conn=conn) for p in policies):
+            raise CallDenied("access_denied")
+        call_ids = [_reserve(conn, p, provider, queued, time.time()) for p in unique.values()]
     status, pause, usage = "error", 0, {}
     started = time.monotonic()
     try:
         async with asyncio.timeout(timeout):
             result = await request(usage.update)
-        if not policy.current() or interactive and not awake():
+        if not all(p.current() for p in policies) or interactive and not awake():
             raise CallDenied("cancelled")
         status = "ok"
         return result
@@ -145,7 +148,15 @@ async def call(policy: Policy, provider: Provider, request, *, queued: float = 0
     except Exception:
         status = "provider_error"
     finally:
-        _finish(call_id, provider, started, status, usage, pause)
+        for i, call_id in enumerate(call_ids):
+            share = usage.copy()
+            if len(call_ids) > 1:
+                for key in ("input_tokens", "output_tokens", "prompt_tokens", "completion_tokens", "cost"):
+                    value = _number(usage.get(key))
+                    if value is not None:
+                        share[key] = (value / len(call_ids) if key == "cost" else
+                                      (int(value) + i) // len(call_ids))
+            _finish(call_id, provider, started, status, share, pause)
     raise CallDenied(status)
 
 

@@ -14,7 +14,7 @@ from pytdbot import types as td
 from core import db
 from core.chat_activity import chat_activity
 from core.events import ConversationKey, GroupEvent, GroupRoute
-from core.groups import attention, audit, bookmarks, budget, dispatch, inbox, members, roster
+from core.groups import attention, audit, bookmarks, budget, dispatch, focus, inbox, members, roster
 from core.groups.normalize import identify, normalize, provisional_key, with_content
 from core.groups.notices import Notices
 from core.groups.policy import Policy, group_defaults, policy_for
@@ -43,6 +43,7 @@ class GroupController:
         self._pending: dict[tuple[str, str], _Pending] = {}
         self._tasks: set[asyncio.Task] = set()
         self.stopped = False
+        self.focus_changed = asyncio.Event()
 
     def start(self):
         """Begin bounded background work once the Telegram account is known."""
@@ -51,7 +52,14 @@ class GroupController:
 
     async def enter(self, notice):
         """A focus transition needs a validated, current notification."""
-        return "entry_unavailable"
+        route = await roster.resolve_route(self.bot.app, notice.key)
+        if (not route or route.telegram_group_id != notice.primary.route.telegram_group_id
+                or route.kind != notice.primary.route.kind):
+            return "access_denied"
+        if not focus.enter(self, notice):
+            return "cancelled"
+        self.focus_changed.set()
+        return "enter_dialog"
 
     async def brush_off(self, notice, args):
         """A one-off note must only go through the group gateway."""

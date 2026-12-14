@@ -187,6 +187,8 @@ async def _run_proactive_turn_locked(bot, trace: dict, details: dict) -> dict:
         presence_snapshot = get_presence()
     except Exception:
         presence_snapshot = {"state": "rest", "focus_chat_id": None}
+    if presence_snapshot.get("focus_topic_id") is not None:
+        return {"success": False, "error": "group dialog active"}
     turn = TurnContext(
         turn_id=trace["turn_id"],
         chat_id="proactive",

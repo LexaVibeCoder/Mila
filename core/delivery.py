@@ -54,7 +54,7 @@ class TurnContext:
         """Refresh the turn's focus after its own successful transition."""
         self.presence = dict(presence)
         self._granted.clear()
-        if self.mode == "dialog":
+        if self.mode == "dialog" and self.presence.get("focus_topic_id") is None:
             self.allow(self.presence.get("focus_chat_id"))
 
     @property

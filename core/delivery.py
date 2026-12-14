@@ -92,7 +92,7 @@ class TurnContext:
                 return None
         return GroupPlan(self.turn_id, data.visit.policy, route, data.visit.snapshot,
                          "reply_in_group" if parent else "dialog", (text,), data.seen,
-                         parent=parent, through=data.through, grants=data.grants)
+                         parent=parent, through=data.through, grants=data.permissions)
 
     def __post_init__(self) -> None:
         self.set_presence(self.presence)

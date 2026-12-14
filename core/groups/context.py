@@ -5,7 +5,7 @@ import asyncio
 import hashlib
 from collections import Counter
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 
 from pytdbot import types as td
@@ -44,12 +44,18 @@ class GroupContext:
     media: tuple[GroupEvent, ...]
     grants: tuple[tuple[str, str], ...] = ()
 
+    lookups: list[tuple[str, str]] = field(default_factory=list)
+
+    @property
+    def permissions(self):
+        return self.grants + tuple(self.lookups)
+
     def valid(self, conn):
         """Check exact displayed revisions, including their retained parents."""
         return (self.visit.current(conn)
                 and all(audience.permits_original(conn, self.visit.policy, e) for e in self.seen)
                 and all(audience.allowed(conn, audience.Audience(self.visit.policy), kind, item)
-                        for kind, item in self.grants))
+                        for kind, item in self.permissions))
 
 
 def speaker(event: GroupEvent) -> str:

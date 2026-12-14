@@ -53,7 +53,7 @@ def prepare_portrait(conn, peer, own_id: str, today: str, *, force: bool = False
     previous = json.loads(peer["items_json"] or "[]")
     valid = active_items(conn, previous, user_id, today)
     facts = conn.execute(
-        """SELECT mem_id, content, time FROM memories WHERE user_id=? AND (type='fact' OR type IS NULL)
+        """SELECT mem_id, content, time FROM private_memories WHERE user_id=? AND (type='fact' OR type IS NULL)
            AND trim(content)!='' ORDER BY """ +
         ("rowid DESC" if inputs and not force else "importance DESC, rowid DESC"), (user_id,),
     ).fetchall()

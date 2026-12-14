@@ -26,7 +26,7 @@ def active_items(conn, items: list[dict], user_id: str, today: str) -> list[dict
         current = {
             row["mem_id"]: fact_digest(row["content"] or "")
             for row in conn.execute(
-                "SELECT mem_id, content FROM memories WHERE user_id=? AND (type='fact' OR type IS NULL) "
+                "SELECT mem_id, content FROM private_memories WHERE user_id=? AND (type='fact' OR type IS NULL) "
                 "AND mem_id IN (SELECT value FROM json_each(?))",
                 (user_id, json.dumps(sorted(fact_ids))),
             )

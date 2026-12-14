@@ -99,3 +99,47 @@ class Notification:
             f"[уведомление] чат {alias} ({who}): "
             f"{self.placeholder_text() or '(без текста)'}"
         )
+
+
+@dataclass(frozen=True, slots=True)
+class GroupEvent:
+    """One version of an original message. seq is arrival order, not Telegram order."""
+
+    key: ConversationKey
+    message_id: str
+    author_id: str
+    sent: int
+    text: str = ""
+    version: int = 0
+    seq: int = 0
+    received: float = 0
+    author_kind: str = "user"  # user, self, bot, chat, unknown
+    author_name: str = ""
+    kind: str = "text"
+    file_id: int | None = None
+    thumbnail_id: int | None = None
+    album_id: str = ""
+    parent_id: str = ""
+    parent_author: str = ""
+    mentions: tuple[str, ...] = ()
+    usernames: tuple[str, ...] = ()
+    quoted: bool = False
+    forwarded: bool = False
+    automatic: bool = False
+    outgoing: bool = False
+    service: str = ""
+
+    @property
+    def candidate(self) -> bool:
+        """Only a participant's own non-service event can start a turn."""
+        return (self.author_kind == "user" and bool(self.author_id) and not self.outgoing
+                and not self.service and not self.automatic and bool(self.body))
+
+    @property
+    def body(self) -> str:
+        """Preserve captions while making unavailable media explicit."""
+        return self.text if self.kind == "text" else f"[{self.kind}] {self.text}".strip()
+
+    @property
+    def ref(self) -> tuple[str, int]:
+        return self.message_id, self.version

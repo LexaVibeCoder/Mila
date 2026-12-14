@@ -126,6 +126,9 @@ def init_db():
     from core.groups.schema import init_groups
     try:
         init_groups(conn)
+        from core.groups import inbox
+        inbox.install(conn)
+        inbox.prune(conn, startup=True)
         conn.commit()
     finally:
         conn.close()

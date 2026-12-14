@@ -14,7 +14,7 @@ from pytdbot import types as td
 from core import db
 from core.chat_activity import chat_activity
 from core.events import ConversationKey, GroupEvent, GroupRoute
-from core.groups import attention, audit, bookmarks, budget, dispatch, focus, inbox, members, roster
+from core.groups import attention, audit, bookmarks, budget, dialog, dispatch, focus, inbox, members, roster
 from core.groups.normalize import identify, normalize, provisional_key, with_content
 from core.groups.notices import Notices
 from core.groups.policy import Policy, group_defaults, policy_for
@@ -44,11 +44,14 @@ class GroupController:
         self._tasks: set[asyncio.Task] = set()
         self.stopped = False
         self.focus_changed = asyncio.Event()
+        self.dialog = dialog.Dialog(self)
+        self.model_lock = asyncio.Lock()
 
     def start(self):
         """Begin bounded background work once the Telegram account is known."""
         self.spawn(roster.run(self))
         self.spawn(dispatch.run(self))
+        self.spawn(self.dialog.run())
 
     async def enter(self, notice):
         """A focus transition needs a validated, current notification."""
@@ -181,7 +184,11 @@ class GroupController:
     async def on_candidate(self, policy: Policy, route: GroupRoute, event: GroupEvent):
         """Entry point for attention after admission, independent of the private queue."""
 
+        if self.dialog.receives(policy, route, event):
+            return
         signal = await attention.classify(self, policy, route, event)
+        if self.dialog.receives(policy, route, event):
+            return
         if not signal or not signal.valid(self):
             reason = "sleep" if not attention.awake() else "blocked" if attention.blocked(event.author_id) else "cancelled"
             self.record(attention.Signal(policy, route, event, reason), "route", reason)
@@ -266,5 +273,6 @@ class GroupController:
             updated = replace(updated, version=max(event.version + 1, int(time())))
             if original:
                 inbox.accept(conn, updated)
+                self.focus_changed.set()
             else:
                 pending.event = updated

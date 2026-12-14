@@ -175,9 +175,9 @@ class DecisionQueue:
                 with self.controller.stores.open(signal.policy, write=True) as conn:
                     if signal.policy.current() and inbox.current(conn, event):
                         bookmarks.mark(conn, event, now=self.clock())
-            elif choice == "reply":
-                self.controller.notify(replace(signal, reason="liquid"))
             self._record(job, choice)
+            if choice == "reply":
+                self.controller.notify(replace(signal, reason="liquid"))
         except asyncio.CancelledError:
             self._record(job, "cancelled")
             raise

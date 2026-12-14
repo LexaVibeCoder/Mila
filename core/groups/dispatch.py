@@ -84,6 +84,8 @@ async def dispatch(controller) -> bool:
         notice = notices.take(busy=occupation["state"] in ("dialog", "working") or occupation["fatigue"] > .7)
     if notice is None:
         return False
+    for signal in notice.signals:
+        controller.record(signal, "notification", "shown")
     outcome = "internal_error"
     try:
         choice, args = await choose(controller, notice, occupation)
@@ -102,7 +104,8 @@ async def dispatch(controller) -> bool:
                 outcome = choice
     finally:
         notices.finish(notice, outcome)
-        controller.record(notice.primary, "choice", outcome)
+        for signal in notice.signals:
+            controller.record(signal, "choice", outcome)
     return True
 
 

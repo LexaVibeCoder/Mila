@@ -179,6 +179,8 @@ async def list_users(
             if own_id and str(uid) == str(own_id):
                 continue
             profile = _get_profile(cur, uid)
+            if profile and profile.get("actor_kind") in ("self", "bot"):
+                continue
             if profile is None:
                 profile = {"user_id": uid, "user_name": None, "preferred_name": None,
                            "relationship_type": "auto", "sentiment": 0.0,

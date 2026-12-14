@@ -15,6 +15,8 @@ from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Optional
 
 from core.chat_activity import chat_activity
+from core.events import GroupEvent, GroupRoute
+from core.groups.policy import Policy
 from core.context.buffer import push_message
 from core.memory.indexer import get_indexer
 from core.tg_adapter import mark_chat_read, send_text, send_typing
@@ -91,6 +93,59 @@ class DeliveryResult:
     target: Optional[str]
     sent: int = 0
     error: Optional[str] = None
+
+
+@dataclass(frozen=True, slots=True)
+class GroupPlan:
+    """Sealed target and source revisions. No default destination or private fallback."""
+    turn_id: str
+    policy: Policy
+    route: GroupRoute
+    focus: tuple
+    via: str
+    parts: tuple[str, ...]
+    seen: tuple[GroupEvent, ...]
+    parent: GroupEvent | None = None
+    notice: object | None = None
+    through: int = 0
+
+    @property
+    def key(self):
+        return self.policy.key
+
+
+def plan_brush_off(controller, notice, args: dict) -> GroupPlan | None:
+    """Consume only this notification's grant, even when the gateway fails."""
+    from core.groups.queue import focus_snapshot
+    from core.tools.executor import notification_tools
+
+    signal = notice.primary
+    text = args.get("text")
+    if (set(args) != {"chat_alias", "text"} or args["chat_alias"] != notice.alias or
+            not isinstance(text, str) or not text.strip() or len(text) > 800 or
+            not signal.policy.active or notice.focus != focus_snapshot() or
+            signal.route.key != signal.policy.key or not notice.valid(controller)):
+        return None
+    tools = notification_tools(notice.alias, writable=signal.route.can_send)
+    if not any(t["function"]["name"] == "send_message" for t in tools):
+        return None
+    with controller.stores.open(signal.policy, write=True) as conn:
+        if not signal.policy.current(conn=conn) or not notice.valid(controller):
+            return None
+        claimed = conn.execute("""
+            UPDATE group_notices SET granted=1 WHERE shown=? AND chat_id=? AND topic_id=?
+            AND policy_version=? AND granted=0
+        """, (notice.token, *notice.key.ids, signal.policy.version)).rowcount
+        if claimed != len(notice.signals):
+            return None
+    return GroupPlan(notice.token, signal.policy, signal.route, notice.focus,
+                     "send_message_brush_off", (text,), tuple(s.event for s in notice.signals),
+                     notice=notice)
+
+
+async def deliver_group(controller, plan: GroupPlan) -> str:
+    """Only the topic-aware gateway may accept a group grant."""
+    return "gateway_unavailable"
 
 
 async def deliver_messages(

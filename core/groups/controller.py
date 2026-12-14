@@ -55,7 +55,11 @@ class GroupController:
 
     async def brush_off(self, notice, args):
         """A one-off note must only go through the group gateway."""
-        return "gateway_unavailable"
+        from core.delivery import deliver_group, plan_brush_off
+        plan = plan_brush_off(self, notice, args)
+        if not plan:
+            return "grant_denied"
+        return await deliver_group(self, plan)
 
     def member_update(self, client, update):
         """Ignore private, unconfigured and shadow membership updates."""

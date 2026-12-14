@@ -28,7 +28,7 @@ USER_CHATS = """
 
 _CHAT_TABLES = (
     "chat_aliases", "chat_mutes", "chat_members", "media_logs", "media_assets",
-    "group_vectors", "group_message_meta", "group_seen", "group_visits", "group_sends", "group_send_pause", "group_log", "group_notices", "group_cooldowns",
+    "group_episodes", "group_vectors", "group_message_meta", "group_seen", "group_visits", "group_sends", "group_send_pause", "group_log", "group_notices", "group_cooldowns",
     "group_calls", "group_inbox", "group_receipts", "group_bookmarks", "message_archive", "relationship_pending", "sleep_message_queue", "sleep_dialog_summary_log",
 )
 _MEDIA = (("chunks", "media_path"), ("media_logs", "file_path"), ("media_assets", "local_path"))

@@ -1,0 +1,284 @@
+"""A bounded, versioned view of a single group topic, independent of private history."""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+from collections import Counter
+from contextlib import closing
+from dataclasses import dataclass
+from datetime import datetime
+
+from pytdbot import types as td
+
+from config import settings
+from core import db
+from core.events import GroupEvent
+from core.groups import bookmarks, budget, inbox, models, roster
+from core.groups.attention import awake, mentions_account
+from core.groups.focus import Visit
+from core.groups.normalize import normalize, provisional_key
+from core.groups.tokens import count, encoded, shorten
+from core.llm.persona import load_prompt
+from core.local_time import local_zone
+from core.media import encode_media_part
+from core.media_context import FAMILY, FIRST_VIEW_TIMEOUT, LIMITS, MAX_AGE_MESSAGES, _get_analyzer
+from core.tg_adapter import download_media_file
+
+
+class ContextOverflow(ValueError):
+    """The model cannot see the required sources within its actual budget."""
+
+
+class ContextChanged(ValueError):
+    """An entry or a displayed revision vanished before use."""
+
+
+@dataclass(frozen=True)
+class GroupContext:
+    visit: Visit
+    through: int
+    seen: tuple[GroupEvent, ...]
+    labels: dict[str, GroupEvent]
+    messages: list[dict]
+    new: tuple[GroupEvent, ...]
+    media: tuple[GroupEvent, ...]
+
+    def valid(self, conn):
+        """Check exact displayed revisions, including their retained parents."""
+        return self.visit.current(conn) and all(inbox.current(conn, event) for event in self.seen)
+
+
+def speaker(event: GroupEvent) -> str:
+    """Stable local label even for two equal or changing display names."""
+    if event.author_kind == "self":
+        return "Мила"
+    raw = (event.key.chat_id, event.author_kind, event.author_id or event.message_id)
+    return "u" + hashlib.blake2s(encoded(raw).encode(), digest_size=5).hexdigest()
+
+
+def _direct(event, me) -> bool:
+    return event.candidate and (mentions_account(event, me) or
+                                not event.forwarded and event.parent_author == str(me.id))
+
+
+def _sources(conn, visit, through, me):
+    rows = inbox.timeline(conn, visit.key, through=through)
+    by_id = {row.message_id: row for row in rows}
+    initial = not visit.seen_seq
+    anchor = by_id.get(visit.anchor_id) if initial else None
+    if initial and not anchor:
+        raise ContextChanged("invitation")
+    pins = {r[0] for r in conn.execute(
+        "SELECT message_id FROM group_holds WHERE owner=? AND chat_id=?", (visit.owner, visit.key.chat_id))}
+    if initial:
+        fresh = [row for row in rows if row.message_id in pins or row.seq >= anchor.seq]
+    else:
+        fresh = [row for row in rows if row.seq > visit.seen_seq]
+    selected = {row.message_id: row for row in [*rows[-25:], *fresh]}
+    mandatory = {row.message_id for row in fresh}
+    protect = set(mandatory)
+    if initial:
+        for row in bookmarks.anchors(conn, anchor):
+            if row.seq <= through:
+                selected[row.message_id] = row
+        last = next((e for e in reversed(rows) if e.author_kind == "self" and e.outgoing), None)
+        if last:
+            selected[last.message_id] = last
+    for event in list(selected.values()):
+        current = event
+        for _ in range(4):
+            if not current.parent_id:
+                break
+            parent = by_id.get(current.parent_id) or inbox.message(conn, visit.key, current.parent_id)
+            if not parent or parent.seq > through or int(parent.message_id) >= int(current.message_id):
+                break
+            selected[parent.message_id] = parent
+            if event in fresh and (event == anchor or _direct(event, me)):
+                protect.add(parent.message_id)
+            current = parent
+    return rows, sorted(selected.values(), key=lambda e: int(e.message_id)), fresh, protect
+
+
+def _cards(conn, visit, events):
+    result = {}
+    for event in events:
+        label = speaker(event)
+        if label in result or event.author_kind == "self":
+            continue
+        row = conn.execute("""
+            SELECT public_name,role FROM chat_members WHERE chat_id=? AND user_id=? AND member_kind=?
+        """, (visit.key.chat_id, event.author_id, event.author_kind)).fetchone()
+        result[label] = {"name": shorten((row[0] if row else None) or event.author_name or label, 60),
+                         "role": (row[1] if row else event.author_kind)}
+    return result
+
+
+def _header(conn, visit, ordered):
+    profile = conn.execute("""
+        SELECT chat_name, name, group_class FROM chats JOIN group_profiles USING(chat_id)
+        JOIN group_topics USING(chat_id) WHERE chat_id=? AND topic_id=?
+    """, visit.key.ids).fetchone()
+    if not profile:
+        raise ContextChanged("route")
+    return {"group": shorten(profile[0] or "", 100), "topic": shorten(profile[1], 70),
+            "type": profile[2], "initiative": visit.policy.options.initiative,
+            "people": _cards(conn, visit, ordered), "summaries": []}
+
+
+def _render(visit, rows, selected, new, header, descriptions, length):
+    indexes = {event.message_id: i for i, event in enumerate(rows)}
+    by_id = {e.message_id: f"m{i}" for i, e in enumerate(selected, 1)}
+    labels = {label: item for label, item in zip(by_id.values(), selected)}
+    visible = {speaker(e) for e in selected}
+    cards = {k: v for k, v in header["people"].items() if k in visible}
+    messages = [{"role": "user", "content": encoded({**header, "people": cards})}]
+    prev = None
+    for event in selected:
+        item = {"at": datetime.fromtimestamp(event.sent, local_zone()).strftime("%d.%m %H:%M"),
+                "ref": by_id[event.message_id], "by": speaker(event),
+                "to": by_id.get(event.parent_id, "родитель недоступен") if event.parent_id else "всем",
+                "text": shorten(event.body, length)}
+        if event.message_id in new:
+            item["new"] = True
+        if not visit.seen_seq and event.message_id == visit.anchor_id:
+            item["invitation"] = True
+        if prev is not None and (event.sent-prev.sent > 600 or
+                indexes.get(event.message_id, -2) != indexes.get(prev.message_id, -2)+1):
+            item["gap_before"] = "пропуск"
+        if event.forwarded:
+            item["forwarded"] = True
+        if event.quoted:
+            item["quoted"] = True
+        if event.kind in FAMILY:
+            item["media"] = descriptions.get(event.ref, "не просмотрено")
+        own = event.author_kind == "self" and event.outgoing and not event.service
+        messages.append({"role": "assistant" if own else "user", "content": encoded(item)})
+        prev = event
+    return messages, labels
+
+
+def _media(events):
+    used = Counter()
+    for event in reversed(events[-MAX_AGE_MESSAGES:]):
+        family = FAMILY.get(event.kind)
+        if family and event.file_id and used[family] < LIMITS[family] and not event.forwarded:
+            used[family] += 1
+            yield event
+
+
+def build(conn, visit: Visit, through: int, me, *, tools=(), limit=None, descriptions=None) -> GroupContext:
+    """Protect the question, direct parents and the whole new batch before older context."""
+    if not visit.current(conn):
+        raise ContextChanged("focus")
+    rows, selected, fresh, protected = _sources(conn, visit, through, me)
+    priority = sorted(selected, key=lambda e: (e.message_id != visit.anchor_id, not _direct(e, me), -e.seq))
+    header = _header(conn, visit, priority)
+    system = "\n\n".join(load_prompt(name) for name in
+                         ("groups/interests", "persona/voice", "groups/dialog"))
+    available = min(6000, settings.MAX_CONTEXT_TOKENS - count(system) - count(encoded(tools))
+                    - min(1024, settings.MAIN_LLM_MAX_TOKENS) - 128)
+    if limit is not None:
+        available = min(available, limit)
+    length = 1200
+    new = {e.message_id for e in fresh}
+    while selected:
+        messages, labels = _render(visit, rows, selected, new, header, descriptions or {}, length)
+        if sum(count(m["content"]) + 10 for m in messages) <= available:
+            return GroupContext(visit, through, tuple(selected), labels,
+                                [{"role": "system", "content": system}, *messages],
+                                tuple(fresh), tuple(_media(selected)))
+        if header["summaries"]:
+            header["summaries"].pop(0)
+        elif len(header["people"]) > 6:
+            header["people"].popitem()
+        elif victim := next((e for e in selected if e.message_id not in protected), None):
+            selected.remove(victim)
+        elif length > 96:
+            length = max(96, length//2)
+        else:
+            break
+    raise ContextOverflow("required sources")
+
+
+async def _fetch_parents(controller, visit, through):
+    """One bounded lookup on entry. Backfilled originals cannot trigger a new turn."""
+    with closing(db.get_conn()) as conn, conn:
+        if not visit.current(conn) or visit.seen_seq:
+            return
+        rows, selected, _, _ = _sources(conn, visit, through, controller.bot.me)
+        known = {e.message_id for e in [*rows, *selected]}
+        missing = list(dict.fromkeys(e.parent_id for e in reversed(selected) if e.parent_id and
+                       e.parent_id not in known and not inbox.deleted(conn, visit.key, e.parent_id)))[:8]
+        if not missing or not conn.execute("UPDATE group_visits SET fetched=1 WHERE generation=? AND fetched=0",
+                                           (visit.generation,)).rowcount:
+            return
+    try:
+        async with asyncio.timeout(4):
+            route = await roster.resolve_route(controller.bot.app, visit.key)
+            if not route or not visit.current() or not awake():
+                return
+            result = await controller.bot.app.getMessages(chat_id=int(visit.key.chat_id),
+                                                          message_ids=list(map(int, missing)))
+    except Exception:
+        return
+    if not isinstance(result, td.Messages):
+        return
+    with closing(db.get_conn()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if not visit.current(conn) or not awake():
+            return
+        for msg in (result.messages or [])[:8]:
+            if (not isinstance(msg, td.Message) or provisional_key(msg) != visit.key or
+                    str(msg.id) not in missing or msg.sending_state or msg.scheduling_state or
+                    inbox.deleted(conn, visit.key, str(msg.id)) or inbox.message(conn, visit.key, str(msg.id))):
+                continue
+            event = normalize(visit.key, msg, str(controller.bot.me.id))
+            saved = inbox.accept(conn, event)
+            if saved:
+                # Historical references are outside the positive, monotonic arrival stream.
+                conn.execute("UPDATE group_inbox SET seq=(SELECT min(0,min(seq))-1 FROM group_inbox) WHERE seq=?",
+                             (saved.seq,))
+
+
+async def describe(controller, visit, event):
+    """Inspect only selected media, with its own consent, timeout and request budget."""
+    if not visit.policy.permits("media") or not visit.current() or not awake():
+        return None
+    analyzer = _get_analyzer(event.kind)
+    if not analyzer or analyzer.provider != "api":
+        return None
+    path = await download_media_file(controller.bot.app, event.file_id, settings.MAX_MEDIA_MB)
+    part = await asyncio.to_thread(encode_media_part, path, event.kind, "attachment") if path else None
+    if not part or not visit.current():
+        return None
+    with closing(db.get_conn()) as conn:
+        if not inbox.current(conn, event):
+            return None
+
+    async def request(usage):
+        result = await models.complete([{"role": "system", "content": load_prompt("groups/media")},
+                                        {"role": "user", "content": [part]}], [], usage, analyzer=analyzer, limit=400)
+        return shorten(result.get("content") or "", 300)
+
+    return await budget.call(visit.policy, "media", request, timeout=FIRST_VIEW_TIMEOUT)
+
+
+async def prepare(controller, visit, through, *, tools=()) -> GroupContext:
+    """Resolve missing parents once, then optionally inspect a bounded selected subset."""
+    if not visit.seen_seq:
+        await _fetch_parents(controller, visit, through)
+    with closing(db.get_conn()) as conn:
+        context = build(conn, visit, through, controller.bot.me, tools=tools)
+    descriptions = {}
+    if visit.policy.permits("media") and visit.policy.permits("main"):
+        try:
+            async with asyncio.timeout(FIRST_VIEW_TIMEOUT):
+                for event in context.media:
+                    if value := await describe(controller, visit, event):
+                        descriptions[event.ref] = value
+        except (TimeoutError, budget.CallDenied, ValueError, OSError):
+            pass
+    if descriptions:
+        with closing(db.get_conn()) as conn:
+            return build(conn, visit, through, controller.bot.me, tools=tools, descriptions=descriptions)
+    return context

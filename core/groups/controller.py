@@ -14,7 +14,7 @@ from pytdbot import types as td
 from core import db
 from core.chat_activity import chat_activity
 from core.events import ConversationKey, GroupEvent, GroupRoute
-from core.groups import attention, bookmarks, budget, dispatch, inbox, members, roster
+from core.groups import attention, audit, bookmarks, budget, dispatch, inbox, members, roster
 from core.groups.normalize import identify, normalize, provisional_key, with_content
 from core.groups.notices import Notices
 from core.groups.policy import Policy, group_defaults, policy_for
@@ -163,20 +163,28 @@ class GroupController:
                 return
             if policy.mode == "active":
                 members.observe_sender(conn, event)
+        signal = attention.Signal(policy, route, event, "incoming")
+        self.record(signal, "event", "own" if event.outgoing else "service" if event.service else "incoming")
         if not policy.muted and event.candidate:
             await self.on_candidate(policy, route, event)
+        else:
+            self.record(signal, "route", "muted" if policy.muted else "excluded")
 
     async def on_candidate(self, policy: Policy, route: GroupRoute, event: GroupEvent):
         """Entry point for attention after admission, independent of the private queue."""
 
         signal = await attention.classify(self, policy, route, event)
-        if signal and signal.valid(self):
-            with self.stores.open(policy, write=True) as conn:
-                bookmarks.extend(conn, signal.event)
-            if signal.direct:
-                self.notify(signal)
-            else:
-                self.background(signal)
+        if not signal or not signal.valid(self):
+            reason = "sleep" if not attention.awake() else "blocked" if attention.blocked(event.author_id) else "cancelled"
+            self.record(attention.Signal(policy, route, event, reason), "route", reason)
+            return
+        self.record(signal, "route", signal.reason)
+        with self.stores.open(policy, write=True) as conn:
+            bookmarks.extend(conn, signal.event)
+        if signal.direct:
+            self.notify(signal)
+        else:
+            self.background(signal)
 
     def notify(self, signal: attention.Signal):
         """Submit a verified invitation to the account queue."""
@@ -193,6 +201,7 @@ class GroupController:
 
     def record(self, signal: attention.Signal, stage: str, reason: str):
         """Receive a structured outcome without producing a transcript."""
+        audit.record(signal, stage, reason)
 
     def _existing(self, chat: str, mid: str, *, include_parent: bool = False):
         for shadow in (False, True):

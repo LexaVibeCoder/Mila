@@ -190,9 +190,18 @@ def _init_relationship_tracking():
                      "ON relationship_pending(chat_id, id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_chunks_sender ON chunks(user_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_chunks_chat_time ON chunks(chat_id, time_start)")
-        conn.execute(f"""CREATE TRIGGER IF NOT EXISTS enqueue_relationship_message
+        # Reinstall under the same lock so pre-group databases lose the broad trigger.
+        conn.execute("DROP TRIGGER IF EXISTS enqueue_relationship_message")
+        # Older stores without a foreign key may enqueue a direct incoming chunk
+        # before creating its chat. It remains unreadable until the private join.
+        legacy = ""
+        if not any(r["table"] == "chats" for r in conn.execute("PRAGMA foreign_key_list(chunks)")):
+            legacy = """OR (NEW.user_id=NEW.chat_id AND
+                NOT EXISTS (SELECT 1 FROM chats WHERE chat_id=NEW.chat_id))"""
+        conn.execute(f"""CREATE TRIGGER enqueue_relationship_message
             AFTER INSERT ON chunks WHEN NEW.chat_id!=coalesce((
                 SELECT value FROM bot_identity WHERE key='telegram_user_id'), '')
+            AND (EXISTS (SELECT 1 FROM chats WHERE chat_id=NEW.chat_id AND chat_kind='private') {legacy})
             AND EXISTS (SELECT 1 FROM chunks WHERE chunk_id=NEW.chunk_id AND {MEANINGFUL_CHUNK})
             AND (NEW.chat_id=NEW.user_id OR NEW.user_id=(
                 SELECT value FROM bot_identity WHERE key='telegram_user_id'))
@@ -291,7 +300,7 @@ def get_bot_user_id() -> Optional[str]:
             return str(row["value"])
         try:
             row = conn.execute(
-                "SELECT user_id FROM chunks "
+                "SELECT user_id FROM private_chunks "
                 "WHERE user_id IS NOT NULL AND user_id != '' AND user_id != chat_id "
                 "GROUP BY user_id HAVING COUNT(DISTINCT chat_id) >= 2 "
                 "ORDER BY COUNT(DISTINCT chat_id) DESC, COUNT(*) DESC LIMIT 1"
@@ -395,8 +404,19 @@ def get_chat_alias(chat_id: str) -> Optional[str]:
         conn.close()
 
 
+def is_group_chat(chat_id: str) -> bool:
+    """Check persisted chat identity without inferring it from a numeric ID."""
+    conn = get_conn()
+    try:
+        return bool(conn.execute(
+            "SELECT 1 FROM chats WHERE chat_id=? AND chat_kind!='private'", (chat_id,),
+        ).fetchone())
+    finally:
+        conn.close()
+
+
 def resolve_chat_alias(value: str) -> Optional[str]:
-    """Resolve an alias, or a legacy numeric ID for an existing chat only."""
+    """Resolve private tool targets. Group grants are scoped to a single turn."""
     raw = str(value or "").strip()
     alias = normalize_chat_alias(raw)
     if not alias:
@@ -405,10 +425,10 @@ def resolve_chat_alias(value: str) -> Optional[str]:
     try:
         row = conn.execute(
             "SELECT c.chat_id FROM chat_aliases a JOIN chats c ON c.chat_id=a.chat_id "
-            "WHERE a.alias=?", (alias,),
+            "WHERE a.alias=? AND c.chat_kind='private'", (alias,),
         ).fetchone()
         if not row and raw.lstrip("-").isdigit():
-            row = conn.execute("SELECT chat_id FROM chats WHERE chat_id=?", (raw,)).fetchone()
+            row = conn.execute("SELECT chat_id FROM chats WHERE chat_id=? AND chat_kind='private'", (raw,)).fetchone()
         return str(row["chat_id"]) if row else None
     finally:
         conn.close()
@@ -1159,7 +1179,7 @@ def get_available_chats() -> list[dict]:
             "SELECT c.chat_id, c.chat_name, a.alias FROM chats c "
             "JOIN chat_aliases a ON a.chat_id=c.chat_id "
             "LEFT JOIN chat_mutes m ON m.chat_id=c.chat_id AND m.muted_until>? "
-            "WHERE m.chat_id IS NULL ORDER BY a.alias",
+            "WHERE m.chat_id IS NULL AND c.chat_kind='private' ORDER BY a.alias",
             (time.time(),),
         ).fetchall()
         return [dict(row) for row in rows]
@@ -1185,7 +1205,7 @@ def get_chat_peer_id(chat_id: str, my_user_id: str | None = None) -> str | None:
     conn = get_conn()
     try:
         row = conn.execute(
-            "SELECT user_id FROM chunks WHERE chat_id=? AND user_id IS NOT NULL "
+            "SELECT user_id FROM private_chunks WHERE chat_id=? AND user_id IS NOT NULL "
             "AND user_id != ? AND content != '' ORDER BY time_start DESC LIMIT 1",
             (str(chat_id), str(my_user_id or "")),
         ).fetchone()
@@ -1205,7 +1225,7 @@ def get_chats_by_last_activity(limit: int = 20) -> list[dict]:
     try:
         cur = conn.execute(
             "SELECT c.chat_id, MAX(c.time_start) AS last_at, COUNT(*) AS cnt "
-            "FROM chunks c LEFT JOIN chat_mutes m ON m.chat_id=c.chat_id AND m.muted_until>? "
+            "FROM private_chunks c LEFT JOIN chat_mutes m ON m.chat_id=c.chat_id AND m.muted_until>? "
             "WHERE m.chat_id IS NULL GROUP BY c.chat_id ORDER BY last_at ASC",
             (time.time(),),
         )
@@ -1254,7 +1274,7 @@ def get_global_last_activity() -> str | None:
     conn = get_conn()
     try:
         cur = conn.execute(
-            "SELECT MAX(c.time_start) AS last_at FROM chunks c "
+            "SELECT MAX(c.time_start) AS last_at FROM private_chunks c "
             "LEFT JOIN chat_mutes m ON m.chat_id=c.chat_id AND m.muted_until>? "
             "WHERE m.chat_id IS NULL", (time.time(),),
         )

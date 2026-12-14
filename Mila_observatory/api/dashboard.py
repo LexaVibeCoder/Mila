@@ -54,7 +54,7 @@ async def get_status():
     try:
         conn = get_mila_conn()
         cur = conn.cursor()
-        cur.execute("SELECT COUNT(*) as cnt FROM chunks")
+        cur.execute("SELECT COUNT(*) as cnt FROM private_chunks")
         row = cur.fetchone()
         messages_total = row["cnt"] if row else 0
 
@@ -70,7 +70,7 @@ async def get_status():
     try:
         conn = get_mila_conn()
         cur = conn.cursor()
-        cur.execute("SELECT MAX(time_start) as last FROM chunks")
+        cur.execute("SELECT MAX(time_start) as last FROM private_chunks")
         row = cur.fetchone()
         last_activity = row["last"] if row and row["last"] else None
         conn.close()

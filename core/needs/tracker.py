@@ -250,12 +250,12 @@ class NeedsTracker:
             cur = conn.cursor()
             if chat_id is not None:
                 cur.execute(
-                    "SELECT time_start FROM chunks WHERE chat_id=? ORDER BY time_start DESC LIMIT 1",
+                    "SELECT time_start FROM private_chunks WHERE chat_id=? ORDER BY time_start DESC LIMIT 1",
                     (str(chat_id),),
                 )
             else:
                 cur.execute(
-                    "SELECT time_start FROM chunks ORDER BY time_start DESC LIMIT 1"
+                    "SELECT time_start FROM private_chunks ORDER BY time_start DESC LIMIT 1"
                 )
             row = cur.fetchone()
             conn.close()

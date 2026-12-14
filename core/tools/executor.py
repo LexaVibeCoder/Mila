@@ -501,7 +501,7 @@ class ToolExecutor:
 
     def _resolve_target(self, params: Dict, allow_default: bool = False) -> tuple[str | None, str | None]:
         """Resolve an explicit model target, never falling back after an error."""
-        from core.db import get_chat_alias, resolve_chat_alias
+        from core.db import get_chat_alias, is_group_chat, resolve_chat_alias
 
         supplied = "chat_alias" in params or "chat_id" in params
         if supplied:
@@ -511,7 +511,7 @@ class ToolExecutor:
                 return None, "Неизвестный или пустой алиас чата. Выбери алиас из уведомления или списка чатов."
             return chat_id, None
         if allow_default and self.chat_id not in (None, "", "proactive", "system"):
-            if get_chat_alias(self.chat_id):
+            if not is_group_chat(self.chat_id) and get_chat_alias(self.chat_id):
                 return str(self.chat_id), None
         return None, "Укажи chat_alias из уведомления или списка чатов."
 

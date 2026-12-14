@@ -14,7 +14,7 @@ from pytdbot import types as td
 from core import db
 from core.chat_activity import chat_activity
 from core.events import ConversationKey, GroupEvent, GroupRoute
-from core.groups import attention, inbox, members, roster
+from core.groups import attention, bookmarks, inbox, members, roster
 from core.groups.normalize import identify, normalize, provisional_key, with_content
 from core.groups.policy import Policy, group_defaults, policy_for
 from core.groups.schema import bind_route
@@ -153,6 +153,8 @@ class GroupController:
 
         signal = await attention.classify(self, policy, route, event)
         if signal and signal.valid(self):
+            with self.stores.open(policy, write=True) as conn:
+                bookmarks.extend(conn, signal.event)
             if signal.direct:
                 self.notify(signal)
             else:
@@ -195,6 +197,7 @@ class GroupController:
                 with self.stores.open(policy, write=True) as conn:
                     if policy.current():
                         inbox.remove(conn, chat, mid)
+                        bookmarks.prune(conn)
 
     def edit(self, update):
         """Apply TDLib content changes without generating a second invitation."""

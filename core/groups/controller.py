@@ -14,7 +14,7 @@ from pytdbot import types as td
 from core import db
 from core.chat_activity import chat_activity
 from core.events import ConversationKey, GroupEvent, GroupRoute
-from core.groups import attention, bookmarks, inbox, members, roster
+from core.groups import attention, bookmarks, budget, inbox, members, roster
 from core.groups.normalize import identify, normalize, provisional_key, with_content
 from core.groups.policy import Policy, group_defaults, policy_for
 from core.groups.queue import DecisionQueue
@@ -172,8 +172,8 @@ class GroupController:
         self.decisions.submit(signal)
 
     async def decide(self, signal: attention.Signal, state: dict) -> str:
-        """Fail closed until the budgeted provider is available."""
-        return "unavailable"
+        """Send a single, metered decision without a fallback model."""
+        return await budget.evaluate(signal, state)
 
     def record(self, signal: attention.Signal, stage: str, reason: str):
         """Receive a structured outcome without producing a transcript."""

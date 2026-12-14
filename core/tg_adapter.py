@@ -16,7 +16,7 @@ from typing import Callable, Optional
 
 from pytdbot import types
 
-from core.events import Notification
+from core.events import ConversationKey, GroupRoute, Notification
 
 
 async def set_online(client, online: bool) -> bool:
@@ -85,8 +85,8 @@ def is_text_message(message: types.Message) -> bool:
     )
 
 
-async def get_private_chat(client, chat_id: int) -> types.Chat | None:
-    """Resolve a 1-1 chat, retrying once on transient TDLib failures."""
+async def get_chat(client, chat_id: int) -> types.Chat | None:
+    """Resolve chat metadata, retrying once on transient TDLib failures."""
     for attempt in range(2):
         try:
             chat = await client.getChat(chat_id=chat_id)
@@ -108,8 +108,74 @@ async def get_private_chat(client, chat_id: int) -> types.Chat | None:
                 await asyncio.sleep(1.0)
                 continue
             return None
-        return chat if isinstance(chat.type, types.ChatTypePrivate) else None
+        return chat if getattr(chat, "id", chat_id) == chat_id else None
     return None
+
+
+async def get_private_chat(client, chat_id: int) -> types.Chat | None:
+    """Resolve a 1-1 chat only."""
+    chat = await get_chat(client, chat_id)
+    return chat if isinstance(getattr(chat, "type", None), types.ChatTypePrivate) else None
+
+
+async def group_route(client, chat, message) -> GroupRoute | None:
+    """Reject channels, missing membership and unverified forum destinations."""
+    if not chat or chat.id != message.chat_id or getattr(message, "is_channel_post", False):
+        return None
+    try:
+        async with asyncio.timeout(5):
+            return await _resolve_group(client, chat, message)
+    except Exception as exc:
+        logging.getLogger(__name__).debug("Group lookup failed (%s)", type(exc).__name__)
+        return None
+
+
+async def _resolve_group(client, chat, message) -> GroupRoute | None:
+    info = chat.type
+    if isinstance(info, types.ChatTypeBasicGroup):
+        group = await client.getBasicGroup(basic_group_id=info.basic_group_id)
+        if (not isinstance(group, types.BasicGroup) or group.id != info.basic_group_id
+                or not group.is_active or group.upgraded_to_supergroup_id):
+            return None
+        kind = "basic_group"
+    elif isinstance(info, types.ChatTypeSupergroup) and not info.is_channel:
+        group = await client.getSupergroup(supergroup_id=info.supergroup_id)
+        if (not isinstance(group, types.Supergroup) or group.id != info.supergroup_id
+                or group.is_channel or group.is_direct_messages_group or group.is_broadcast_group):
+            return None
+        kind = "forum" if group.is_forum else "supergroup"
+    else:
+        return None
+    status = group.status
+    if isinstance(status, (types.ChatMemberStatusCreator, types.ChatMemberStatusRestricted)):
+        if not status.is_member:
+            return None
+    elif not isinstance(status, (types.ChatMemberStatusAdministrator, types.ChatMemberStatusMember)):
+        return None
+    admin = isinstance(status, (types.ChatMemberStatusCreator, types.ChatMemberStatusAdministrator))
+    allowed = admin or bool(getattr(chat.permissions, "can_send_basic_messages", False))
+    if isinstance(status, types.ChatMemberStatusRestricted):
+        allowed = allowed and bool(getattr(status.permissions, "can_send_basic_messages", False))
+    topic_id, name = 0, ""
+    topic = getattr(message, "topic_id", None)
+    if kind == "forum":
+        if not isinstance(topic, types.MessageTopicForum) or not (topic.forum_topic_id or 0) > 0:
+            return None
+        topic_id = topic.forum_topic_id
+        result = await client.getForumTopic(chat_id=chat.id, forum_topic_id=topic_id)
+        details = getattr(result, "info", None)
+        if (not details or details.chat_id != chat.id or details.forum_topic_id != topic_id
+                or details.is_closed or details.is_hidden):
+            return None
+        name = details.name
+    elif topic is not None and not isinstance(topic, types.MessageTopicThread):
+        return None
+    content = getattr(message, "content", None)
+    predecessor = (str(content.basic_group_id) if isinstance(content, types.MessageChatUpgradeFrom)
+                   and content.basic_group_id else None)
+    return GroupRoute(ConversationKey(str(chat.id), str(topic_id)), kind, str(group.id),
+                      chat.title or "", name or "", bool(allowed and not getattr(
+                          group, "paid_message_star_count", 0)), group.member_count or 0, predecessor)
 
 
 async def resolve_sender_name(client, message: types.Message) -> str:

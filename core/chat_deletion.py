@@ -18,10 +18,12 @@ from core.pipeline_logs import pipeline_log_files
 logger = logging.getLogger(__name__)
 
 USER_CHATS = """
-    SELECT chat_id FROM chunks WHERE user_id=:user_id AND chat_id!=''
-    UNION SELECT chat_id FROM chat_members WHERE user_id=:user_id AND chat_id!=''
-    UNION SELECT source_chat_id FROM memories WHERE user_id=:user_id AND source_chat_id!=''
-    UNION SELECT chat_id FROM chats WHERE chat_id=:user_id
+    SELECT chat_id FROM chats WHERE chat_kind='private' AND chat_id!='' AND (
+        chat_id=:user_id
+        OR chat_id IN (SELECT chat_id FROM chunks WHERE user_id=:user_id)
+        OR chat_id IN (SELECT chat_id FROM chat_members WHERE user_id=:user_id)
+        OR chat_id IN (SELECT source_chat_id FROM memories WHERE user_id=:user_id)
+    )
 """
 
 _CHAT_TABLES = (
@@ -56,15 +58,19 @@ def _private_chats(conn: sqlite3.Connection, user_id: str, own_id: str | None) -
             SELECT chat_id FROM chunks WHERE user_id=:user_id
             UNION SELECT chat_id FROM chat_members WHERE user_id=:user_id
         )
-        SELECT linked.chat_id FROM linked
-        WHERE linked.chat_id NOT IN ('system', 'proactive') AND ltrim(linked.chat_id, '-') GLOB '*[^0-9]*'
+        SELECT linked.chat_id FROM linked JOIN chats USING (chat_id)
+        WHERE chat_kind='private' AND linked.chat_id NOT IN ('system', 'proactive')
+          AND ltrim(linked.chat_id, '-') GLOB '*[^0-9]*'
           AND NOT EXISTS (SELECT 1 FROM users u WHERE u.user_id=linked.chat_id AND u.user_id!=:user_id)
           AND NOT EXISTS (SELECT 1 FROM chunks c WHERE c.chat_id=linked.chat_id
                           AND c.user_id NOT IN ('', :user_id, :own_id))
           AND NOT EXISTS (SELECT 1 FROM chat_members m WHERE m.chat_id=linked.chat_id
                           AND m.user_id NOT IN ('', :user_id, :own_id))
     """, {"user_id": user_id, "own_id": own_id or ""})
-    return {user_id} | {row["chat_id"] for row in rows}
+    targets = {row["chat_id"] for row in rows}
+    if not conn.execute("SELECT 1 FROM chats WHERE chat_id=? AND chat_kind!='private'", (user_id,)).fetchone():
+        targets.add(user_id)
+    return targets
 
 
 def _purge_portrait_items(conn, chat_ids: set[str], params: dict) -> None:
@@ -88,11 +94,12 @@ def _purge_portrait_items(conn, chat_ids: set[str], params: dict) -> None:
             )
 
 
-def _delete_rows(user_id: str, chat_id: str | None, own_id: str | None = None) -> sqlite3.Row | None:
+def _delete_rows(user_id: str, chat_id: str | None, own_id: str | None = None, *,
+                 group: bool = False) -> sqlite3.Row | None:
     forgetting = chat_id is None
     job_id = f"/peer/{user_id}" if forgetting else chat_id
     with ExitStack() as locks, closing(db.get_conn()) as conn, conn:
-        has_context = Path(buffer.CONTEXT_DB_PATH).is_file()
+        has_context = not group and Path(buffer.CONTEXT_DB_PATH).is_file()
         if has_context:
             conn.execute("ATTACH DATABASE ? AS chat_context", (buffer.CONTEXT_DB_PATH,))
         conn.execute("BEGIN IMMEDIATE")
@@ -103,10 +110,15 @@ def _delete_rows(user_id: str, chat_id: str | None, own_id: str | None = None) -
             ).fetchone()
             if pending:
                 return pending
-        known = peer_exists(conn, user_id) if forgetting else conn.execute(
-            f"SELECT 1 FROM ({USER_CHATS}) WHERE chat_id=:chat_id",
-            {"user_id": user_id, "chat_id": chat_id},
-        ).fetchone()
+        if group:
+            known = conn.execute("SELECT 1 FROM group_profiles WHERE chat_id=?", (chat_id,)).fetchone()
+        elif forgetting:
+            known = peer_exists(conn, user_id)
+        else:
+            known = conn.execute(
+                f"SELECT 1 FROM ({USER_CHATS}) WHERE chat_id=:chat_id",
+                {"user_id": user_id, "chat_id": chat_id},
+            ).fetchone()
         if not known:
             return None
         if "sleep_state" in tables and conn.execute(
@@ -118,6 +130,8 @@ def _delete_rows(user_id: str, chat_id: str | None, own_id: str | None = None) -
         for target in sorted(chat_ids):
             if not locks.enter_context(try_chat_lock(target, deleting=True)):
                 raise ChatDeletionConflict("Мила сейчас обрабатывает этот чат. Повторите удаление позже.")
+        if group:
+            conn.execute("UPDATE group_access SET mode='off', version=version+1 WHERE chat_id=?", (chat_id,))
         params = {"chat_ids": json.dumps(sorted(chat_ids)), "forgotten_user": user_id if forgetting else None}
         chat_scope = f"chat_id IN ({_CHAT_IDS})"
         if has_context:
@@ -284,8 +298,21 @@ def _complete_deletion(job: sqlite3.Row | None) -> bool:
 
 
 def delete_chat(user_id: str, chat_id: str) -> bool:
-    """Remove a chat belonging to this user, or resume its pending cleanup."""
+    """Remove a private chat belonging to this user, or resume its pending cleanup."""
     return _complete_deletion(_delete_rows(user_id, chat_id))
+
+
+def clear_group(chat_id: str) -> bool:
+    """Explicitly clear one group and resume its own pending file cleanup."""
+    return _complete_deletion(_delete_rows("/group", chat_id, group=True))
+
+
+def disable_group(chat_id: str) -> bool:
+    """Revoke future processing without deleting membership or history."""
+    with closing(db.get_conn()) as conn, conn:
+        return bool(conn.execute(
+            "UPDATE group_access SET mode='off', version=version+1 WHERE chat_id=?", (chat_id,),
+        ).rowcount)
 
 
 def delete_peer(user_id: str) -> bool:

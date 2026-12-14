@@ -44,6 +44,7 @@ class GroupRoute:
     can_send: bool = False
     member_count: int = 0
     upgraded_from: str | None = None
+    slow_mode: bool = False
 
 
 @dataclass

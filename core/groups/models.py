@@ -7,12 +7,16 @@ from config import normalize_api_base, settings
 from core.groups.budget import CallDenied
 
 
-async def complete(messages: list, tools: list, usage, *, limit=512, client=None, analyzer=None) -> dict:
+async def complete(messages: list, tools: list, usage, *, limit=512, client=None, analyzer=None, night=False, structured=False) -> dict:
     """Never borrow provider history, arbitrary extra_body, or the private pipeline logger."""
     from Mila_observatory.runtime import runtime_config
 
     config = runtime_config.get("llm", {})
     key = settings.LLM_API_KEY
+    if night:
+        from config import get_night_llm_api_key
+        config = runtime_config.get("night_llm", {})
+        key = get_night_llm_api_key()
     if analyzer is not None:
         from core.media_models import analyzer_api_key
         key = analyzer_api_key(analyzer)
@@ -29,6 +33,8 @@ async def complete(messages: list, tools: list, usage, *, limit=512, client=None
         "temperature": (config["temperature"] if config.get("temperature") is not None
                         else settings.MAIN_LLM_TEMPERATURE),
     }
+    if structured:
+        payload.update(response_format={"type": "json_object"}, temperature=0)
     if tools:
         payload.update(tools=tools, tool_choice="auto")
     effort = config.get("reasoning_effort")

@@ -1,0 +1,5051 @@
+{
+  "signature": "e019779130cf4aa2dee8ccc0e873cb4dcbf812eb2e0175e003901e4d516ddd5d",
+  "models": [
+    "perplexity/pplx-decider-flash-v1.2",
+    "perplexity/pplx-decider-v1.2",
+    "liquid/d1.2",
+    "typesafe/jev-1.14"
+  ],
+  "results": {
+    "perplexity/pplx-decider-flash-v1.2|l001": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 337,
+        "output_tokens": 1,
+        "cost": 3.37e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 3.37e-06,
+          "upstream_inference_prompt_cost": 3.37e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.11076812720645997,
+        "look": 0.4046481924331815,
+        "reply": 0.48458368036035854
+      },
+      "latency_seconds": 0.465,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l002": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 355,
+        "output_tokens": 1,
+        "cost": 3.55e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 3.55e-06,
+          "upstream_inference_prompt_cost": 3.55e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.10026333021022839,
+        "look": 0.21965914177800971,
+        "reply": 0.6800775280117618
+      },
+      "latency_seconds": 0.759,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l003": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 376,
+        "output_tokens": 1,
+        "cost": 3.76e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 3.76e-06,
+          "upstream_inference_prompt_cost": 3.76e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.1419102133009733,
+        "look": 0.2333339905629866,
+        "reply": 0.6247557961360402
+      },
+      "latency_seconds": 1.123,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l004": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 393,
+        "output_tokens": 1,
+        "cost": 3.93e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 3.93e-06,
+          "upstream_inference_prompt_cost": 3.93e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.10483753306276634,
+        "look": 0.16373868235535885,
+        "reply": 0.7314237845818748
+      },
+      "latency_seconds": 1.046,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l005": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 410,
+        "output_tokens": 1,
+        "cost": 4.1e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.1e-06,
+          "upstream_inference_prompt_cost": 4.1e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.13944064824473462,
+        "look": 0.46002231108604696,
+        "reply": 0.40053704066921836
+      },
+      "latency_seconds": 1.162,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l006": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 425,
+        "output_tokens": 1,
+        "cost": 4.25e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.25e-06,
+          "upstream_inference_prompt_cost": 4.25e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.24685196759541705,
+        "look": 0.45639579605013925,
+        "reply": 0.29675223635444364
+      },
+      "latency_seconds": 1.2,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l007": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 423,
+        "output_tokens": 1,
+        "cost": 4.23e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.23e-06,
+          "upstream_inference_prompt_cost": 4.23e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.4926564452361284,
+        "look": 0.32412894375544005,
+        "reply": 0.18321461100843156
+      },
+      "latency_seconds": 1.21,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l008": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 422,
+        "output_tokens": 1,
+        "cost": 4.22e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.22e-06,
+          "upstream_inference_prompt_cost": 4.22e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.3802460799850388,
+        "look": 0.35937960389953894,
+        "reply": 0.26037431611542233
+      },
+      "latency_seconds": 1.224,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l009": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 421,
+        "output_tokens": 1,
+        "cost": 4.21e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.21e-06,
+          "upstream_inference_prompt_cost": 4.21e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.3549765605917466,
+        "look": 0.2959989250362266,
+        "reply": 0.3490245143720267
+      },
+      "latency_seconds": 1.244,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l010": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 423,
+        "output_tokens": 1,
+        "cost": 4.23e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.23e-06,
+          "upstream_inference_prompt_cost": 4.23e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.4419917557080304,
+        "look": 0.3078495528418872,
+        "reply": 0.2501586914500823
+      },
+      "latency_seconds": 1.236,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l011": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 427,
+        "output_tokens": 1,
+        "cost": 4.27e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.27e-06,
+          "upstream_inference_prompt_cost": 4.27e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.33132470030840977,
+        "look": 0.3498495206281351,
+        "reply": 0.3188257790634551
+      },
+      "latency_seconds": 1.182,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l012": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 430,
+        "output_tokens": 1,
+        "cost": 4.3e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.3e-06,
+          "upstream_inference_prompt_cost": 4.3e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.5189834887206232,
+        "look": 0.26586147272759714,
+        "reply": 0.21515503855177961
+      },
+      "latency_seconds": 1.138,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l013": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 438,
+        "output_tokens": 1,
+        "cost": 4.38e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.38e-06,
+          "upstream_inference_prompt_cost": 4.38e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.044547950854593656,
+        "look": 0.07416350454524678,
+        "reply": 0.8812885446001596
+      },
+      "latency_seconds": 1.16,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l014": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 436,
+        "output_tokens": 1,
+        "cost": 4.36e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.36e-06,
+          "upstream_inference_prompt_cost": 4.36e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.20272985579692476,
+        "look": 0.3347650097693825,
+        "reply": 0.4625051344336927
+      },
+      "latency_seconds": 1.189,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l015": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 435,
+        "output_tokens": 1,
+        "cost": 4.35e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.35e-06,
+          "upstream_inference_prompt_cost": 4.35e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.15940411049594044,
+        "look": 0.2249656813829849,
+        "reply": 0.6156302081210746
+      },
+      "latency_seconds": 1.259,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l016": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 430,
+        "output_tokens": 1,
+        "cost": 4.3e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.3e-06,
+          "upstream_inference_prompt_cost": 4.3e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.21734872991160242,
+        "look": 0.30893015166854043,
+        "reply": 0.4737211184198572
+      },
+      "latency_seconds": 1.223,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l017": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 435,
+        "output_tokens": 1,
+        "cost": 4.35e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.35e-06,
+          "upstream_inference_prompt_cost": 4.35e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.22561968685245767,
+        "look": 0.27024343237690385,
+        "reply": 0.5041368807706386
+      },
+      "latency_seconds": 1.204,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l018": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 433,
+        "output_tokens": 1,
+        "cost": 4.33e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.33e-06,
+          "upstream_inference_prompt_cost": 4.33e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.23290864413088744,
+        "look": 0.366531364672623,
+        "reply": 0.4005599911964895
+      },
+      "latency_seconds": 1.169,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l020": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 425,
+        "output_tokens": 1,
+        "cost": 4.25e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.25e-06,
+          "upstream_inference_prompt_cost": 4.25e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.6059973614506982,
+        "look": 0.32087615644611944,
+        "reply": 0.07312648210318236
+      },
+      "latency_seconds": 1.19,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l019": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 426,
+        "output_tokens": 1,
+        "cost": 4.26e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.26e-06,
+          "upstream_inference_prompt_cost": 4.26e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.43534228886201687,
+        "look": 0.3747388169553802,
+        "reply": 0.18991889418260294
+      },
+      "latency_seconds": 1.83,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l021": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 424,
+        "output_tokens": 1,
+        "cost": 4.24e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.24e-06,
+          "upstream_inference_prompt_cost": 4.24e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.37821242890721607,
+        "look": 0.40784020569001284,
+        "reply": 0.2139473654027711
+      },
+      "latency_seconds": 1.174,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l022": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 433,
+        "output_tokens": 1,
+        "cost": 4.33e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.33e-06,
+          "upstream_inference_prompt_cost": 4.33e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.28910344145326633,
+        "look": 0.360214248559648,
+        "reply": 0.3506823099870857
+      },
+      "latency_seconds": 0.814,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l023": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 430,
+        "output_tokens": 1,
+        "cost": 4.3e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.3e-06,
+          "upstream_inference_prompt_cost": 4.3e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.2528321896239919,
+        "look": 0.311362823170288,
+        "reply": 0.4358049872057201
+      },
+      "latency_seconds": 0.94,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l024": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 429,
+        "output_tokens": 1,
+        "cost": 4.29e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.29e-06,
+          "upstream_inference_prompt_cost": 4.29e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.568729546327308,
+        "look": 0.23887512875482123,
+        "reply": 0.19239532491787087
+      },
+      "latency_seconds": 1.232,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l025": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 438,
+        "output_tokens": 1,
+        "cost": 4.38e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.38e-06,
+          "upstream_inference_prompt_cost": 4.38e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.26440315751922255,
+        "look": 0.18423265296611313,
+        "reply": 0.5513641895146644
+      },
+      "latency_seconds": 1.182,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l026": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 440,
+        "output_tokens": 1,
+        "cost": 4.4e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.4e-06,
+          "upstream_inference_prompt_cost": 4.4e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.19417316363641907,
+        "look": 0.1886204364967238,
+        "reply": 0.6172063998668571
+      },
+      "latency_seconds": 1.194,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l027": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 442,
+        "output_tokens": 1,
+        "cost": 4.42e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.42e-06,
+          "upstream_inference_prompt_cost": 4.42e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.2514071725148544,
+        "look": 0.23967944199030092,
+        "reply": 0.5089133854948447
+      },
+      "latency_seconds": 1.161,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l028": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 437,
+        "output_tokens": 1,
+        "cost": 4.37e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.37e-06,
+          "upstream_inference_prompt_cost": 4.37e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.2550701218042265,
+        "look": 0.27567270600100774,
+        "reply": 0.46925717219476565
+      },
+      "latency_seconds": 1.204,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l029": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 439,
+        "output_tokens": 1,
+        "cost": 4.39e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.39e-06,
+          "upstream_inference_prompt_cost": 4.39e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.21690805246859085,
+        "look": 0.20727159938075454,
+        "reply": 0.5758203481506546
+      },
+      "latency_seconds": 1.25,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l030": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 442,
+        "output_tokens": 1,
+        "cost": 4.42e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.42e-06,
+          "upstream_inference_prompt_cost": 4.42e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.5716150266703677,
+        "look": 0.2583897033980095,
+        "reply": 0.1699952699316229
+      },
+      "latency_seconds": 1.208,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l031": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 437,
+        "output_tokens": 1,
+        "cost": 4.37e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.37e-06,
+          "upstream_inference_prompt_cost": 4.37e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.493097954718872,
+        "look": 0.28665621581460876,
+        "reply": 0.2202458294665193
+      },
+      "latency_seconds": 1.197,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l032": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 445,
+        "output_tokens": 1,
+        "cost": 4.45e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.45e-06,
+          "upstream_inference_prompt_cost": 4.45e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.06000763980756888,
+        "look": 0.05782568656170982,
+        "reply": 0.8821666736307214
+      },
+      "latency_seconds": 1.163,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l033": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 437,
+        "output_tokens": 1,
+        "cost": 4.37e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.37e-06,
+          "upstream_inference_prompt_cost": 4.37e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.35492980088917475,
+        "look": 0.2731757730322707,
+        "reply": 0.3718944260785546
+      },
+      "latency_seconds": 1.227,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l034": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 429,
+        "output_tokens": 1,
+        "cost": 4.29e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.29e-06,
+          "upstream_inference_prompt_cost": 4.29e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.27021316701599507,
+        "look": 0.2716088293001857,
+        "reply": 0.4581780036838193
+      },
+      "latency_seconds": 1.191,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l035": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 436,
+        "output_tokens": 1,
+        "cost": 4.36e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.36e-06,
+          "upstream_inference_prompt_cost": 4.36e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.21471856649203488,
+        "look": 0.23603528514248176,
+        "reply": 0.5492461483654834
+      },
+      "latency_seconds": 1.226,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l036": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 425,
+        "output_tokens": 1,
+        "cost": 4.25e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.25e-06,
+          "upstream_inference_prompt_cost": 4.25e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.16224746553537578,
+        "look": 0.1387962739266518,
+        "reply": 0.6989562605379723
+      },
+      "latency_seconds": 1.197,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l037": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 424,
+        "output_tokens": 1,
+        "cost": 4.24e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.24e-06,
+          "upstream_inference_prompt_cost": 4.24e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.20597902867814408,
+        "look": 0.2292580316420915,
+        "reply": 0.5647629396797643
+      },
+      "latency_seconds": 1.234,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l038": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 428,
+        "output_tokens": 1,
+        "cost": 4.28e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.28e-06,
+          "upstream_inference_prompt_cost": 4.28e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.17210867787875533,
+        "look": 0.24419410676779385,
+        "reply": 0.5836972153534509
+      },
+      "latency_seconds": 1.169,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l039": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 436,
+        "output_tokens": 1,
+        "cost": 4.36e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.36e-06,
+          "upstream_inference_prompt_cost": 4.36e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.5847628116745771,
+        "look": 0.2497034949063654,
+        "reply": 0.16553369341905755
+      },
+      "latency_seconds": 1.179,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l040": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 437,
+        "output_tokens": 1,
+        "cost": 4.37e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.37e-06,
+          "upstream_inference_prompt_cost": 4.37e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.49197467766316966,
+        "look": 0.37675204516195,
+        "reply": 0.13127327717488035
+      },
+      "latency_seconds": 1.178,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l041": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 432,
+        "output_tokens": 1,
+        "cost": 4.32e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.32e-06,
+          "upstream_inference_prompt_cost": 4.32e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.617572890771754,
+        "look": 0.25697882927469967,
+        "reply": 0.1254482799535462
+      },
+      "latency_seconds": 1.243,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l042": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 433,
+        "output_tokens": 1,
+        "cost": 4.33e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.33e-06,
+          "upstream_inference_prompt_cost": 4.33e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.4664357981559724,
+        "look": 0.35375055852488135,
+        "reply": 0.17981364331914626
+      },
+      "latency_seconds": 1.201,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l043": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 439,
+        "output_tokens": 1,
+        "cost": 4.39e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.39e-06,
+          "upstream_inference_prompt_cost": 4.39e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.6235958867524108,
+        "look": 0.24494724355075106,
+        "reply": 0.13145686969683817
+      },
+      "latency_seconds": 1.241,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l044": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 439,
+        "output_tokens": 1,
+        "cost": 4.39e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.39e-06,
+          "upstream_inference_prompt_cost": 4.39e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.5677974942792571,
+        "look": 0.2465580223389558,
+        "reply": 0.18564448338178707
+      },
+      "latency_seconds": 1.158,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l045": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 434,
+        "output_tokens": 1,
+        "cost": 4.34e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.34e-06,
+          "upstream_inference_prompt_cost": 4.34e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.3993268620627834,
+        "look": 0.2769403233269736,
+        "reply": 0.32373281461024295
+      },
+      "latency_seconds": 1.208,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l046": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 438,
+        "output_tokens": 1,
+        "cost": 4.38e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.38e-06,
+          "upstream_inference_prompt_cost": 4.38e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.5787219271569406,
+        "look": 0.24929099414831432,
+        "reply": 0.17198707869474505
+      },
+      "latency_seconds": 1.169,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l047": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 436,
+        "output_tokens": 1,
+        "cost": 4.36e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.36e-06,
+          "upstream_inference_prompt_cost": 4.36e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.6386631117113938,
+        "look": 0.22830250062325833,
+        "reply": 0.1330343876653479
+      },
+      "latency_seconds": 1.217,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l048": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 440,
+        "output_tokens": 1,
+        "cost": 4.4e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.4e-06,
+          "upstream_inference_prompt_cost": 4.4e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.6172245688842275,
+        "look": 0.2356644706586871,
+        "reply": 0.14711096045708533
+      },
+      "latency_seconds": 1.21,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l049": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 441,
+        "output_tokens": 1,
+        "cost": 4.41e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.41e-06,
+          "upstream_inference_prompt_cost": 4.41e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.6344939843263036,
+        "look": 0.24247265669181192,
+        "reply": 0.12303335898188456
+      },
+      "latency_seconds": 1.197,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l050": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 441,
+        "output_tokens": 1,
+        "cost": 4.41e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.41e-06,
+          "upstream_inference_prompt_cost": 4.41e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.6714643076686118,
+        "look": 0.22828413101603365,
+        "reply": 0.1002515613153546
+      },
+      "latency_seconds": 1.21,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l051": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 441,
+        "output_tokens": 1,
+        "cost": 4.41e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.41e-06,
+          "upstream_inference_prompt_cost": 4.41e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.08180403070107545,
+        "look": 0.07255955654510508,
+        "reply": 0.8456364127538194
+      },
+      "latency_seconds": 1.184,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l052": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 438,
+        "output_tokens": 1,
+        "cost": 4.38e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.38e-06,
+          "upstream_inference_prompt_cost": 4.38e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.31388843423577256,
+        "look": 0.3668048101501545,
+        "reply": 0.31930675561407285
+      },
+      "latency_seconds": 1.231,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l053": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 436,
+        "output_tokens": 1,
+        "cost": 4.36e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.36e-06,
+          "upstream_inference_prompt_cost": 4.36e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.31808813086148363,
+        "look": 0.2553091296978788,
+        "reply": 0.42660273944063754
+      },
+      "latency_seconds": 1.179,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l054": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 439,
+        "output_tokens": 1,
+        "cost": 4.39e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.39e-06,
+          "upstream_inference_prompt_cost": 4.39e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.2760346911782568,
+        "look": 0.22234078691104425,
+        "reply": 0.501624521910699
+      },
+      "latency_seconds": 1.234,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l055": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 439,
+        "output_tokens": 1,
+        "cost": 4.39e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.39e-06,
+          "upstream_inference_prompt_cost": 4.39e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.2529384542218566,
+        "look": 0.32342652492075513,
+        "reply": 0.42363502085738824
+      },
+      "latency_seconds": 1.185,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l056": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 437,
+        "output_tokens": 1,
+        "cost": 4.37e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.37e-06,
+          "upstream_inference_prompt_cost": 4.37e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.258640303447938,
+        "look": 0.270939771552173,
+        "reply": 0.4704199249998891
+      },
+      "latency_seconds": 1.196,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l057": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 440,
+        "output_tokens": 1,
+        "cost": 4.4e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.4e-06,
+          "upstream_inference_prompt_cost": 4.4e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.6515621413419059,
+        "look": 0.22729296113847078,
+        "reply": 0.12114489751962311
+      },
+      "latency_seconds": 1.171,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l058": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 441,
+        "output_tokens": 1,
+        "cost": 4.41e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.41e-06,
+          "upstream_inference_prompt_cost": 4.41e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.5930838701072083,
+        "look": 0.2799209045704674,
+        "reply": 0.12699522532232438
+      },
+      "latency_seconds": 1.187,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l059": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 440,
+        "output_tokens": 1,
+        "cost": 4.4e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.4e-06,
+          "upstream_inference_prompt_cost": 4.4e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.6653283204559898,
+        "look": 0.2307832556416469,
+        "reply": 0.1038884239023633
+      },
+      "latency_seconds": 1.226,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-flash-v1.2|l060": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 435,
+        "output_tokens": 1,
+        "cost": 4.35e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.35e-06,
+          "upstream_inference_prompt_cost": 4.35e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.5302077772837199,
+        "look": 0.3002232036722272,
+        "reply": 0.16956901904405286
+      },
+      "latency_seconds": 1.2,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l001": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 337,
+        "output_tokens": 1,
+        "cost": 6.74e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 6.74e-06,
+          "upstream_inference_prompt_cost": 6.74e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.0052795852955447396,
+        "look": 0.1016180494265891,
+        "reply": 0.8931023652778661
+      },
+      "latency_seconds": 1.648,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l002": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 355,
+        "output_tokens": 1,
+        "cost": 7.1e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 7.1e-06,
+          "upstream_inference_prompt_cost": 7.1e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.008614474385954826,
+        "look": 0.3122195875437049,
+        "reply": 0.6791659380703403
+      },
+      "latency_seconds": 1.367,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l003": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 376,
+        "output_tokens": 1,
+        "cost": 7.52e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 7.52e-06,
+          "upstream_inference_prompt_cost": 7.52e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.012450671019632981,
+        "look": 0.7402063894722952,
+        "reply": 0.24734293950807174
+      },
+      "latency_seconds": 1.491,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l004": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 393,
+        "output_tokens": 1,
+        "cost": 7.86e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 7.86e-06,
+          "upstream_inference_prompt_cost": 7.86e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.0041115885596012,
+        "look": 0.11290679611383894,
+        "reply": 0.8829816153265598
+      },
+      "latency_seconds": 1.058,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l005": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 410,
+        "output_tokens": 1,
+        "cost": 8.2e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.2e-06,
+          "upstream_inference_prompt_cost": 8.2e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.0269628720529204,
+        "look": 0.4633424415290612,
+        "reply": 0.5096946864180185
+      },
+      "latency_seconds": 1.103,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l006": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 425,
+        "output_tokens": 1,
+        "cost": 8.5e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.5e-06,
+          "upstream_inference_prompt_cost": 8.5e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.04549100226983702,
+        "look": 0.4900235121707026,
+        "reply": 0.4644854855594604
+      },
+      "latency_seconds": 1.196,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l007": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 423,
+        "output_tokens": 1,
+        "cost": 8.46e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.46e-06,
+          "upstream_inference_prompt_cost": 8.46e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.10504295643559322,
+        "look": 0.4557778336142202,
+        "reply": 0.43917920995018656
+      },
+      "latency_seconds": 1.005,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l008": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 422,
+        "output_tokens": 1,
+        "cost": 8.44e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.44e-06,
+          "upstream_inference_prompt_cost": 8.44e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.02983270533378955,
+        "look": 0.36319958207703607,
+        "reply": 0.6069677125891745
+      },
+      "latency_seconds": 1.478,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l009": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 421,
+        "output_tokens": 1,
+        "cost": 8.42e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.42e-06,
+          "upstream_inference_prompt_cost": 8.42e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.04387058103864262,
+        "look": 0.7451877316103918,
+        "reply": 0.21094168735096555
+      },
+      "latency_seconds": 1.24,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l010": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 423,
+        "output_tokens": 1,
+        "cost": 8.46e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.46e-06,
+          "upstream_inference_prompt_cost": 8.46e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.06408481727640537,
+        "look": 0.7807460324355568,
+        "reply": 0.15516915028803763
+      },
+      "latency_seconds": 1.267,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l011": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 427,
+        "output_tokens": 1,
+        "cost": 8.54e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.54e-06,
+          "upstream_inference_prompt_cost": 8.54e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.07619196013636317,
+        "look": 0.8618272461494949,
+        "reply": 0.06198079371414203
+      },
+      "latency_seconds": 0.929,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l012": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 430,
+        "output_tokens": 1,
+        "cost": 8.6e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.6e-06,
+          "upstream_inference_prompt_cost": 8.6e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.09765456886326411,
+        "look": 0.8483595467834953,
+        "reply": 0.053985884353240594
+      },
+      "latency_seconds": 1.059,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l013": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 438,
+        "output_tokens": 1,
+        "cost": 8.76e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.76e-06,
+          "upstream_inference_prompt_cost": 8.76e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.0004376797599244088,
+        "look": 0.003282305665517045,
+        "reply": 0.9962800145745586
+      },
+      "latency_seconds": 1.103,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l014": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 436,
+        "output_tokens": 1,
+        "cost": 8.72e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.72e-06,
+          "upstream_inference_prompt_cost": 8.72e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.04128587607702436,
+        "look": 0.8604465475046592,
+        "reply": 0.09826757641831642
+      },
+      "latency_seconds": 1.535,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l015": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 435,
+        "output_tokens": 1,
+        "cost": 8.7e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.7e-06,
+          "upstream_inference_prompt_cost": 8.7e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.07744205631684593,
+        "look": 0.778377818076729,
+        "reply": 0.14418012560642504
+      },
+      "latency_seconds": 1.171,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l016": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 430,
+        "output_tokens": 1,
+        "cost": 8.6e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.6e-06,
+          "upstream_inference_prompt_cost": 8.6e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.06758834895370429,
+        "look": 0.8958396239652476,
+        "reply": 0.03657202708104802
+      },
+      "latency_seconds": 1.283,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l017": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 435,
+        "output_tokens": 1,
+        "cost": 8.7e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.7e-06,
+          "upstream_inference_prompt_cost": 8.7e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.10166925628779604,
+        "look": 0.8287176484097459,
+        "reply": 0.069613095302458
+      },
+      "latency_seconds": 0.837,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l018": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 433,
+        "output_tokens": 1,
+        "cost": 8.66e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.66e-06,
+          "upstream_inference_prompt_cost": 8.66e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.03948633007713225,
+        "look": 0.7807411862889603,
+        "reply": 0.17977248363390763
+      },
+      "latency_seconds": 1.108,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l019": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 426,
+        "output_tokens": 1,
+        "cost": 8.52e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.52e-06,
+          "upstream_inference_prompt_cost": 8.52e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.19808281704988892,
+        "look": 0.7598303265383561,
+        "reply": 0.04208685641175492
+      },
+      "latency_seconds": 1.171,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l020": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 425,
+        "output_tokens": 1,
+        "cost": 8.5e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.5e-06,
+          "upstream_inference_prompt_cost": 8.5e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.10283615731501071,
+        "look": 0.746951638626899,
+        "reply": 0.15021220405809044
+      },
+      "latency_seconds": 1.235,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l021": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 424,
+        "output_tokens": 1,
+        "cost": 8.48e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.48e-06,
+          "upstream_inference_prompt_cost": 8.48e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.08091306288500631,
+        "look": 0.788934097653543,
+        "reply": 0.13015283946145073
+      },
+      "latency_seconds": 1.31,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l022": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 433,
+        "output_tokens": 1,
+        "cost": 8.66e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.66e-06,
+          "upstream_inference_prompt_cost": 8.66e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.07713495070669178,
+        "look": 0.768748741302427,
+        "reply": 0.15411630799088125
+      },
+      "latency_seconds": 1.211,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l023": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 430,
+        "output_tokens": 1,
+        "cost": 8.6e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.6e-06,
+          "upstream_inference_prompt_cost": 8.6e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.088720377021625,
+        "look": 0.7165823364984568,
+        "reply": 0.1946972864799183
+      },
+      "latency_seconds": 1.475,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l024": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 429,
+        "output_tokens": 1,
+        "cost": 8.58e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.58e-06,
+          "upstream_inference_prompt_cost": 8.58e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.0992585831277627,
+        "look": 0.8015076316609986,
+        "reply": 0.09923378521123864
+      },
+      "latency_seconds": 1.38,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l025": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 438,
+        "output_tokens": 1,
+        "cost": 8.76e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.76e-06,
+          "upstream_inference_prompt_cost": 8.76e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.07767419666596101,
+        "look": 0.7283032973070032,
+        "reply": 0.1940225060270359
+      },
+      "latency_seconds": 1.261,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l026": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 440,
+        "output_tokens": 1,
+        "cost": 8.8e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.8e-06,
+          "upstream_inference_prompt_cost": 8.8e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.06359683905018962,
+        "look": 0.7843678354986803,
+        "reply": 0.15203532545113005
+      },
+      "latency_seconds": 1.09,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l028": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 437,
+        "output_tokens": 1,
+        "cost": 8.74e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.74e-06,
+          "upstream_inference_prompt_cost": 8.74e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.07069613451516416,
+        "look": 0.8492740264962548,
+        "reply": 0.080029838988581
+      },
+      "latency_seconds": 1.219,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l027": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 442,
+        "output_tokens": 1,
+        "cost": 8.84e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.84e-06,
+          "upstream_inference_prompt_cost": 8.84e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.3751479663618247,
+        "look": 0.5905582490850211,
+        "reply": 0.03429378455315413
+      },
+      "latency_seconds": 1.498,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l029": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 439,
+        "output_tokens": 1,
+        "cost": 8.78e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.78e-06,
+          "upstream_inference_prompt_cost": 8.78e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.05594815974279451,
+        "look": 0.7007423495183744,
+        "reply": 0.24330949073883096
+      },
+      "latency_seconds": 1.216,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l030": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 442,
+        "output_tokens": 1,
+        "cost": 8.84e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.84e-06,
+          "upstream_inference_prompt_cost": 8.84e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.5426863063214349,
+        "look": 0.4461925985679486,
+        "reply": 0.01112109511061662
+      },
+      "latency_seconds": 0.795,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l031": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 437,
+        "output_tokens": 1,
+        "cost": 8.74e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.74e-06,
+          "upstream_inference_prompt_cost": 8.74e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.6335568059321585,
+        "look": 0.35780840469237163,
+        "reply": 0.008634789375469833
+      },
+      "latency_seconds": 1.152,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l032": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 445,
+        "output_tokens": 1,
+        "cost": 8.9e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.9e-06,
+          "upstream_inference_prompt_cost": 8.9e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.0005529562495401767,
+        "look": 0.002170292139951778,
+        "reply": 0.997276751610508
+      },
+      "latency_seconds": 1.339,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l033": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 437,
+        "output_tokens": 1,
+        "cost": 8.74e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.74e-06,
+          "upstream_inference_prompt_cost": 8.74e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.005019532962046778,
+        "look": 0.0528916435922278,
+        "reply": 0.9420888234457253
+      },
+      "latency_seconds": 1.03,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l034": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 429,
+        "output_tokens": 1,
+        "cost": 8.58e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.58e-06,
+          "upstream_inference_prompt_cost": 8.58e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.14276654905679204,
+        "look": 0.831180937798453,
+        "reply": 0.026052513144754947
+      },
+      "latency_seconds": 1.288,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l035": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 436,
+        "output_tokens": 1,
+        "cost": 8.72e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.72e-06,
+          "upstream_inference_prompt_cost": 8.72e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.01570612456689854,
+        "look": 0.25915144713704463,
+        "reply": 0.7251424282960568
+      },
+      "latency_seconds": 1.065,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l036": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 425,
+        "output_tokens": 1,
+        "cost": 8.5e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.5e-06,
+          "upstream_inference_prompt_cost": 8.5e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.15421612908403853,
+        "look": 0.6629215108382124,
+        "reply": 0.18286236007774903
+      },
+      "latency_seconds": 1.212,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l037": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 424,
+        "output_tokens": 1,
+        "cost": 8.48e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.48e-06,
+          "upstream_inference_prompt_cost": 8.48e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.2633914374947352,
+        "look": 0.6303998938490855,
+        "reply": 0.10620866865617923
+      },
+      "latency_seconds": 1.063,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l038": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 428,
+        "output_tokens": 1,
+        "cost": 8.56e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.56e-06,
+          "upstream_inference_prompt_cost": 8.56e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.13650776292199682,
+        "look": 0.7092666300956479,
+        "reply": 0.15422560698235518
+      },
+      "latency_seconds": 1.064,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l039": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 436,
+        "output_tokens": 1,
+        "cost": 8.72e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.72e-06,
+          "upstream_inference_prompt_cost": 8.72e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.10745276395836888,
+        "look": 0.717090995273469,
+        "reply": 0.17545624076816208
+      },
+      "latency_seconds": 1.201,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l040": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 437,
+        "output_tokens": 1,
+        "cost": 8.74e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.74e-06,
+          "upstream_inference_prompt_cost": 8.74e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.09619379553163877,
+        "look": 0.7198370641645015,
+        "reply": 0.1839691403038596
+      },
+      "latency_seconds": 1.3,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l041": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 432,
+        "output_tokens": 1,
+        "cost": 8.64e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.64e-06,
+          "upstream_inference_prompt_cost": 8.64e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.44008055675693447,
+        "look": 0.546478665964923,
+        "reply": 0.013440777278142474
+      },
+      "latency_seconds": 1.268,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l042": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 433,
+        "output_tokens": 1,
+        "cost": 8.66e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.66e-06,
+          "upstream_inference_prompt_cost": 8.66e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.39301507910865585,
+        "look": 0.5924675210462559,
+        "reply": 0.014517399845088238
+      },
+      "latency_seconds": 1.486,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l043": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 439,
+        "output_tokens": 1,
+        "cost": 8.78e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.78e-06,
+          "upstream_inference_prompt_cost": 8.78e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.058038791538634296,
+        "look": 0.677483103566131,
+        "reply": 0.2644781048952348
+      },
+      "latency_seconds": 1.202,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l044": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 439,
+        "output_tokens": 1,
+        "cost": 8.78e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.78e-06,
+          "upstream_inference_prompt_cost": 8.78e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.1788150939868239,
+        "look": 0.7732429585964664,
+        "reply": 0.047941947416709735
+      },
+      "latency_seconds": 1.171,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l045": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 434,
+        "output_tokens": 1,
+        "cost": 8.68e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.68e-06,
+          "upstream_inference_prompt_cost": 8.68e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.3303834082319127,
+        "look": 0.6463499582812291,
+        "reply": 0.023266633486858083
+      },
+      "latency_seconds": 0.92,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l046": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 438,
+        "output_tokens": 1,
+        "cost": 8.76e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.76e-06,
+          "upstream_inference_prompt_cost": 8.76e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.1962983396469854,
+        "look": 0.7352954507640657,
+        "reply": 0.06840620958894895
+      },
+      "latency_seconds": 1.136,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l047": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 436,
+        "output_tokens": 1,
+        "cost": 8.72e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.72e-06,
+          "upstream_inference_prompt_cost": 8.72e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.6377687145252002,
+        "look": 0.34797652417030034,
+        "reply": 0.014254761304499293
+      },
+      "latency_seconds": 1.122,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l048": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 440,
+        "output_tokens": 1,
+        "cost": 8.8e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.8e-06,
+          "upstream_inference_prompt_cost": 8.8e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.6827119060550175,
+        "look": 0.3082413581485301,
+        "reply": 0.00904673579645237
+      },
+      "latency_seconds": 1.341,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l049": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 441,
+        "output_tokens": 1,
+        "cost": 8.82e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.82e-06,
+          "upstream_inference_prompt_cost": 8.82e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.7759432748568382,
+        "look": 0.21715438224372985,
+        "reply": 0.006902342899432047
+      },
+      "latency_seconds": 1.259,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l050": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 441,
+        "output_tokens": 1,
+        "cost": 8.82e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.82e-06,
+          "upstream_inference_prompt_cost": 8.82e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.7043073393108497,
+        "look": 0.2867802626822082,
+        "reply": 0.008912398006942164
+      },
+      "latency_seconds": 1.45,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l051": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 441,
+        "output_tokens": 1,
+        "cost": 8.82e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.82e-06,
+          "upstream_inference_prompt_cost": 8.82e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.001562952940057388,
+        "look": 0.004400198905750723,
+        "reply": 0.9940368481541919
+      },
+      "latency_seconds": 1.183,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l052": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 438,
+        "output_tokens": 1,
+        "cost": 8.76e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.76e-06,
+          "upstream_inference_prompt_cost": 8.76e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.4254056210695801,
+        "look": 0.5440880645303103,
+        "reply": 0.030506314400109646
+      },
+      "latency_seconds": 1.163,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l053": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 436,
+        "output_tokens": 1,
+        "cost": 8.72e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.72e-06,
+          "upstream_inference_prompt_cost": 8.72e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.1481513617249268,
+        "look": 0.6956735992008786,
+        "reply": 0.15617503907419467
+      },
+      "latency_seconds": 0.929,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l054": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 439,
+        "output_tokens": 1,
+        "cost": 8.78e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.78e-06,
+          "upstream_inference_prompt_cost": 8.78e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.5580976949332905,
+        "look": 0.4291744632986931,
+        "reply": 0.01272784176801639
+      },
+      "latency_seconds": 1.143,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l055": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 439,
+        "output_tokens": 1,
+        "cost": 8.78e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.78e-06,
+          "upstream_inference_prompt_cost": 8.78e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.1897685008428675,
+        "look": 0.7528752819245211,
+        "reply": 0.0573562172326115
+      },
+      "latency_seconds": 1.331,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l056": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 437,
+        "output_tokens": 1,
+        "cost": 8.74e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.74e-06,
+          "upstream_inference_prompt_cost": 8.74e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.15415604785946418,
+        "look": 0.8141807414121611,
+        "reply": 0.03166321072837464
+      },
+      "latency_seconds": 1.393,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l057": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 440,
+        "output_tokens": 1,
+        "cost": 8.8e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.8e-06,
+          "upstream_inference_prompt_cost": 8.8e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.10969958285025191,
+        "look": 0.8430445303994906,
+        "reply": 0.047255886750257624
+      },
+      "latency_seconds": 1.428,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l058": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 441,
+        "output_tokens": 1,
+        "cost": 8.82e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.82e-06,
+          "upstream_inference_prompt_cost": 8.82e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.09201104428001146,
+        "look": 0.8567368132806195,
+        "reply": 0.051252142439369076
+      },
+      "latency_seconds": 0.917,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l059": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 440,
+        "output_tokens": 1,
+        "cost": 8.8e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.8e-06,
+          "upstream_inference_prompt_cost": 8.8e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.16819848644705726,
+        "look": 0.7944319682657608,
+        "reply": 0.03736954528718199
+      },
+      "latency_seconds": 1.209,
+      "attempts": 1
+    },
+    "liquid/d1.2|l001": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 372,
+        "output_tokens": 0,
+        "cost": 7.44e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 7.44e-06,
+          "upstream_inference_prompt_cost": 7.44e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.10116574187007367,
+        "look": 0.5971642423069431,
+        "reply": 0.3016700158229832
+      },
+      "latency_seconds": 1.169,
+      "attempts": 1
+    },
+    "perplexity/pplx-decider-v1.2|l060": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 435,
+        "output_tokens": 1,
+        "cost": 8.7e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.7e-06,
+          "upstream_inference_prompt_cost": 8.7e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.0627919620947438,
+        "look": 0.43740330670776584,
+        "reply": 0.49980473119749047
+      },
+      "latency_seconds": 1.279,
+      "attempts": 1
+    },
+    "liquid/d1.2|l002": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 400,
+        "output_tokens": 0,
+        "cost": 8e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8e-06,
+          "upstream_inference_prompt_cost": 8e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.06148976836398108,
+        "look": 0.41607870769190075,
+        "reply": 0.5224315239441182
+      },
+      "latency_seconds": 0.954,
+      "attempts": 1
+    },
+    "liquid/d1.2|l003": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 428,
+        "output_tokens": 0,
+        "cost": 8.56e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 8.56e-06,
+          "upstream_inference_prompt_cost": 8.56e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.1553183853023383,
+        "look": 0.6666343948600453,
+        "reply": 0.17804721983761637
+      },
+      "latency_seconds": 0.803,
+      "attempts": 1
+    },
+    "liquid/d1.2|l004": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 455,
+        "output_tokens": 0,
+        "cost": 9.1e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 9.1e-06,
+          "upstream_inference_prompt_cost": 9.1e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.05198644990502428,
+        "look": 0.5063245108682907,
+        "reply": 0.441689039226685
+      },
+      "latency_seconds": 1.235,
+      "attempts": 1
+    },
+    "liquid/d1.2|l005": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 477,
+        "output_tokens": 0,
+        "cost": 9.54e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 9.54e-06,
+          "upstream_inference_prompt_cost": 9.54e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.19499733874388553,
+        "look": 0.5814699869271853,
+        "reply": 0.22353267432892915
+      },
+      "latency_seconds": 1.189,
+      "attempts": 1
+    },
+    "liquid/d1.2|l006": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 497,
+        "output_tokens": 0,
+        "cost": 9.94e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 9.94e-06,
+          "upstream_inference_prompt_cost": 9.94e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.15871076644143892,
+        "look": 0.6508793465942309,
+        "reply": 0.19040988696433023
+      },
+      "latency_seconds": 1.203,
+      "attempts": 1
+    },
+    "liquid/d1.2|l007": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 495,
+        "output_tokens": 0,
+        "cost": 9.9e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 9.9e-06,
+          "upstream_inference_prompt_cost": 9.9e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.11896764281320876,
+        "look": 0.5853370799661928,
+        "reply": 0.29569527722059846
+      },
+      "latency_seconds": 1.151,
+      "attempts": 1
+    },
+    "liquid/d1.2|l008": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 494,
+        "output_tokens": 0,
+        "cost": 9.88e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 9.88e-06,
+          "upstream_inference_prompt_cost": 9.88e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.1318122043306093,
+        "look": 0.5405672311282042,
+        "reply": 0.32762056454118654
+      },
+      "latency_seconds": 1.224,
+      "attempts": 1
+    },
+    "liquid/d1.2|l009": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 491,
+        "output_tokens": 0,
+        "cost": 9.82e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 9.82e-06,
+          "upstream_inference_prompt_cost": 9.82e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.17143470118625698,
+        "look": 0.6133106113185093,
+        "reply": 0.2152546874952337
+      },
+      "latency_seconds": 1.187,
+      "attempts": 1
+    },
+    "liquid/d1.2|l010": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 491,
+        "output_tokens": 0,
+        "cost": 9.82e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 9.82e-06,
+          "upstream_inference_prompt_cost": 9.82e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.15390292490547233,
+        "look": 0.7235245901471565,
+        "reply": 0.1225724849473711
+      },
+      "latency_seconds": 1.207,
+      "attempts": 1
+    },
+    "liquid/d1.2|l011": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 498,
+        "output_tokens": 0,
+        "cost": 9.96e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 9.96e-06,
+          "upstream_inference_prompt_cost": 9.96e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.14544114968054914,
+        "look": 0.71559030152923,
+        "reply": 0.13896854879022083
+      },
+      "latency_seconds": 1.257,
+      "attempts": 1
+    },
+    "liquid/d1.2|l012": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 504,
+        "output_tokens": 0,
+        "cost": 1.008e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.008e-05,
+          "upstream_inference_prompt_cost": 1.008e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.16193454809245567,
+        "look": 0.7967401327343022,
+        "reply": 0.041325319173241996
+      },
+      "latency_seconds": 1.204,
+      "attempts": 1
+    },
+    "liquid/d1.2|l013": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 516,
+        "output_tokens": 0,
+        "cost": 1.032e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.032e-05,
+          "upstream_inference_prompt_cost": 1.032e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.01790414035745826,
+        "look": 0.08417049422304586,
+        "reply": 0.897925365419496
+      },
+      "latency_seconds": 1.194,
+      "attempts": 1
+    },
+    "liquid/d1.2|l014": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 510,
+        "output_tokens": 0,
+        "cost": 1.02e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.02e-05,
+          "upstream_inference_prompt_cost": 1.02e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.04347973974175246,
+        "look": 0.8009707386242834,
+        "reply": 0.15554952163396424
+      },
+      "latency_seconds": 1.171,
+      "attempts": 1
+    },
+    "liquid/d1.2|l015": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 509,
+        "output_tokens": 0,
+        "cost": 1.018e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.018e-05,
+          "upstream_inference_prompt_cost": 1.018e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.152568498531038,
+        "look": 0.7506578548258714,
+        "reply": 0.09677364664309053
+      },
+      "latency_seconds": 1.205,
+      "attempts": 1
+    },
+    "liquid/d1.2|l016": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 499,
+        "output_tokens": 0,
+        "cost": 9.98e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 9.98e-06,
+          "upstream_inference_prompt_cost": 9.98e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.14803047693930377,
+        "look": 0.7622529665678638,
+        "reply": 0.08971655649283254
+      },
+      "latency_seconds": 1.203,
+      "attempts": 1
+    },
+    "liquid/d1.2|l017": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 506,
+        "output_tokens": 0,
+        "cost": 1.012e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.012e-05,
+          "upstream_inference_prompt_cost": 1.012e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.21036428686350025,
+        "look": 0.7190895538394216,
+        "reply": 0.07054615929707812
+      },
+      "latency_seconds": 1.147,
+      "attempts": 1
+    },
+    "liquid/d1.2|l018": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 500,
+        "output_tokens": 0,
+        "cost": 1e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1e-05,
+          "upstream_inference_prompt_cost": 1e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.12579556419329355,
+        "look": 0.7425498158206811,
+        "reply": 0.13165461998602526
+      },
+      "latency_seconds": 1.204,
+      "attempts": 1
+    },
+    "liquid/d1.2|l019": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 491,
+        "output_tokens": 0,
+        "cost": 9.82e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 9.82e-06,
+          "upstream_inference_prompt_cost": 9.82e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.11390060270567262,
+        "look": 0.7364239097089388,
+        "reply": 0.14967548758538865
+      },
+      "latency_seconds": 1.199,
+      "attempts": 1
+    },
+    "liquid/d1.2|l020": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 490,
+        "output_tokens": 0,
+        "cost": 9.8e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 9.8e-06,
+          "upstream_inference_prompt_cost": 9.8e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.3070041192065,
+        "look": 0.6360286026730215,
+        "reply": 0.05696727812047852
+      },
+      "latency_seconds": 1.239,
+      "attempts": 1
+    },
+    "liquid/d1.2|l021": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 487,
+        "output_tokens": 0,
+        "cost": 9.74e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 9.74e-06,
+          "upstream_inference_prompt_cost": 9.74e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.18727988605376306,
+        "look": 0.7338620007664209,
+        "reply": 0.07885811317981609
+      },
+      "latency_seconds": 1.2,
+      "attempts": 1
+    },
+    "liquid/d1.2|l022": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 498,
+        "output_tokens": 0,
+        "cost": 9.96e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 9.96e-06,
+          "upstream_inference_prompt_cost": 9.96e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.25469967330745824,
+        "look": 0.6330585817789268,
+        "reply": 0.112241744913615
+      },
+      "latency_seconds": 1.22,
+      "attempts": 1
+    },
+    "liquid/d1.2|l023": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 491,
+        "output_tokens": 0,
+        "cost": 9.82e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 9.82e-06,
+          "upstream_inference_prompt_cost": 9.82e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.12475939124632955,
+        "look": 0.7036598108951936,
+        "reply": 0.17158079785847694
+      },
+      "latency_seconds": 1.153,
+      "attempts": 1
+    },
+    "liquid/d1.2|l024": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 492,
+        "output_tokens": 0,
+        "cost": 9.84e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 9.84e-06,
+          "upstream_inference_prompt_cost": 9.84e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.18386064190919219,
+        "look": 0.6884006382552968,
+        "reply": 0.12773871983551102
+      },
+      "latency_seconds": 1.185,
+      "attempts": 1
+    },
+    "liquid/d1.2|l025": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 505,
+        "output_tokens": 0,
+        "cost": 1.01e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.01e-05,
+          "upstream_inference_prompt_cost": 1.01e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.08455987690670447,
+        "look": 0.5988357839603834,
+        "reply": 0.31660433913291214
+      },
+      "latency_seconds": 1.196,
+      "attempts": 1
+    },
+    "liquid/d1.2|l026": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 508,
+        "output_tokens": 0,
+        "cost": 1.016e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.016e-05,
+          "upstream_inference_prompt_cost": 1.016e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.14722162255005458,
+        "look": 0.7243505102980776,
+        "reply": 0.12842786715186777
+      },
+      "latency_seconds": 1.223,
+      "attempts": 1
+    },
+    "liquid/d1.2|l027": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 512,
+        "output_tokens": 0,
+        "cost": 1.024e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.024e-05,
+          "upstream_inference_prompt_cost": 1.024e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.2074901850809389,
+        "look": 0.6777004108618168,
+        "reply": 0.11480940405724431
+      },
+      "latency_seconds": 1.2,
+      "attempts": 1
+    },
+    "liquid/d1.2|l028": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 506,
+        "output_tokens": 0,
+        "cost": 1.012e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.012e-05,
+          "upstream_inference_prompt_cost": 1.012e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.1838606254241226,
+        "look": 0.6884006661935064,
+        "reply": 0.12773870838237097
+      },
+      "latency_seconds": 1.265,
+      "attempts": 1
+    },
+    "liquid/d1.2|l029": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 511,
+        "output_tokens": 0,
+        "cost": 1.022e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.022e-05,
+          "upstream_inference_prompt_cost": 1.022e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.05009117848076998,
+        "look": 0.7349149404706103,
+        "reply": 0.21499388104861972
+      },
+      "latency_seconds": 1.203,
+      "attempts": 1
+    },
+    "liquid/d1.2|l030": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 516,
+        "output_tokens": 0,
+        "cost": 1.032e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.032e-05,
+          "upstream_inference_prompt_cost": 1.032e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.3455640005522451,
+        "look": 0.5701734840663425,
+        "reply": 0.08426251538141243
+      },
+      "latency_seconds": 1.207,
+      "attempts": 1
+    },
+    "liquid/d1.2|l031": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 506,
+        "output_tokens": 0,
+        "cost": 1.012e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.012e-05,
+          "upstream_inference_prompt_cost": 1.012e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.26967769398420616,
+        "look": 0.670286630862101,
+        "reply": 0.060035675153692784
+      },
+      "latency_seconds": 1.142,
+      "attempts": 1
+    },
+    "liquid/d1.2|l032": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 525,
+        "output_tokens": 0,
+        "cost": 1.05e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.05e-05,
+          "upstream_inference_prompt_cost": 1.05e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.011406669151534647,
+        "look": 0.044697387733424465,
+        "reply": 0.9438959431150409
+      },
+      "latency_seconds": 1.178,
+      "attempts": 1
+    },
+    "liquid/d1.2|l033": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 517,
+        "output_tokens": 0,
+        "cost": 1.034e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.034e-05,
+          "upstream_inference_prompt_cost": 1.034e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.08157544850359345,
+        "look": 0.36643343781606963,
+        "reply": 0.5519911136803369
+      },
+      "latency_seconds": 1.496,
+      "attempts": 1
+    },
+    "liquid/d1.2|l034": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 507,
+        "output_tokens": 0,
+        "cost": 1.014e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.014e-05,
+          "upstream_inference_prompt_cost": 1.014e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.3761770715950581,
+        "look": 0.5930619852192844,
+        "reply": 0.030760943185657422
+      },
+      "latency_seconds": 1.197,
+      "attempts": 1
+    },
+    "liquid/d1.2|l035": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 521,
+        "output_tokens": 0,
+        "cost": 1.042e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.042e-05,
+          "upstream_inference_prompt_cost": 1.042e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.17678807687826076,
+        "look": 0.5037103013444506,
+        "reply": 0.3195016217772886
+      },
+      "latency_seconds": 1.195,
+      "attempts": 1
+    },
+    "liquid/d1.2|l036": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 502,
+        "output_tokens": 0,
+        "cost": 1.004e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.004e-05,
+          "upstream_inference_prompt_cost": 1.004e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.26832463083706937,
+        "look": 0.4633507383258613,
+        "reply": 0.26832463083706937
+      },
+      "latency_seconds": 0.9,
+      "attempts": 1
+    },
+    "liquid/d1.2|l037": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 497,
+        "output_tokens": 0,
+        "cost": 9.94e-06,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 9.94e-06,
+          "upstream_inference_prompt_cost": 9.94e-06,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.2854031810097997,
+        "look": 0.6778030914393661,
+        "reply": 0.036793727550834224
+      },
+      "latency_seconds": 1.217,
+      "attempts": 1
+    },
+    "liquid/d1.2|l038": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 501,
+        "output_tokens": 0,
+        "cost": 1.002e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.002e-05,
+          "upstream_inference_prompt_cost": 1.002e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.23320317234676768,
+        "look": 0.6953974768248039,
+        "reply": 0.07139935082842838
+      },
+      "latency_seconds": 1.203,
+      "attempts": 1
+    },
+    "liquid/d1.2|l039": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 508,
+        "output_tokens": 0,
+        "cost": 1.016e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.016e-05,
+          "upstream_inference_prompt_cost": 1.016e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.36504646743301444,
+        "look": 0.5499017735830797,
+        "reply": 0.08505175898390578
+      },
+      "latency_seconds": 1.229,
+      "attempts": 1
+    },
+    "liquid/d1.2|l040": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 512,
+        "output_tokens": 0,
+        "cost": 1.024e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.024e-05,
+          "upstream_inference_prompt_cost": 1.024e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.19557743162572858,
+        "look": 0.668543510816501,
+        "reply": 0.13587905755777052
+      },
+      "latency_seconds": 1.174,
+      "attempts": 1
+    },
+    "liquid/d1.2|l041": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 501,
+        "output_tokens": 0,
+        "cost": 1.002e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.002e-05,
+          "upstream_inference_prompt_cost": 1.002e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.4509235587651091,
+        "look": 0.5169103827671778,
+        "reply": 0.03216605846771311
+      },
+      "latency_seconds": 1.193,
+      "attempts": 1
+    },
+    "liquid/d1.2|l042": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 502,
+        "output_tokens": 0,
+        "cost": 1.004e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.004e-05,
+          "upstream_inference_prompt_cost": 1.004e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.3704072534211455,
+        "look": 0.5839655526716402,
+        "reply": 0.045627193907214286
+      },
+      "latency_seconds": 1.183,
+      "attempts": 1
+    },
+    "liquid/d1.2|l043": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 511,
+        "output_tokens": 0,
+        "cost": 1.022e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.022e-05,
+          "upstream_inference_prompt_cost": 1.022e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.25197841141312244,
+        "look": 0.6554652323304607,
+        "reply": 0.09255635625641676
+      },
+      "latency_seconds": 1.198,
+      "attempts": 1
+    },
+    "liquid/d1.2|l044": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 510,
+        "output_tokens": 0,
+        "cost": 1.02e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.02e-05,
+          "upstream_inference_prompt_cost": 1.02e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.5716178633396897,
+        "look": 0.37946243063659874,
+        "reply": 0.04891970602371152
+      },
+      "latency_seconds": 1.221,
+      "attempts": 1
+    },
+    "liquid/d1.2|l045": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 505,
+        "output_tokens": 0,
+        "cost": 1.01e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.01e-05,
+          "upstream_inference_prompt_cost": 1.01e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.1432086425829855,
+        "look": 0.7374238508881044,
+        "reply": 0.1193675065289101
+      },
+      "latency_seconds": 1.238,
+      "attempts": 1
+    },
+    "liquid/d1.2|l046": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 508,
+        "output_tokens": 0,
+        "cost": 1.016e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.016e-05,
+          "upstream_inference_prompt_cost": 1.016e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.529715592940271,
+        "look": 0.44152942419046204,
+        "reply": 0.028754982869266994
+      },
+      "latency_seconds": 1.189,
+      "attempts": 1
+    },
+    "liquid/d1.2|l047": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 506,
+        "output_tokens": 0,
+        "cost": 1.012e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.012e-05,
+          "upstream_inference_prompt_cost": 1.012e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.3424987176156934,
+        "look": 0.6189834612557622,
+        "reply": 0.038517821128544474
+      },
+      "latency_seconds": 1.188,
+      "attempts": 1
+    },
+    "liquid/d1.2|l048": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 512,
+        "output_tokens": 0,
+        "cost": 1.024e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.024e-05,
+          "upstream_inference_prompt_cost": 1.024e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.45156997824841477,
+        "look": 0.5176513973716461,
+        "reply": 0.030778624379939088
+      },
+      "latency_seconds": 1.2,
+      "attempts": 1
+    },
+    "liquid/d1.2|l049": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 513,
+        "output_tokens": 0,
+        "cost": 1.026e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.026e-05,
+          "upstream_inference_prompt_cost": 1.026e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.4789535583973408,
+        "look": 0.5012613054055378,
+        "reply": 0.019785136197121477
+      },
+      "latency_seconds": 1.202,
+      "attempts": 1
+    },
+    "liquid/d1.2|l050": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 511,
+        "output_tokens": 0,
+        "cost": 1.022e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.022e-05,
+          "upstream_inference_prompt_cost": 1.022e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.45024901066945405,
+        "look": 0.5161371232921688,
+        "reply": 0.03361386603837711
+      },
+      "latency_seconds": 1.226,
+      "attempts": 1
+    },
+    "liquid/d1.2|l051": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 515,
+        "output_tokens": 0,
+        "cost": 1.03e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.03e-05,
+          "upstream_inference_prompt_cost": 1.03e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.012762363024280089,
+        "look": 0.0230648794645574,
+        "reply": 0.9641727575111625
+      },
+      "latency_seconds": 1.151,
+      "attempts": 1
+    },
+    "liquid/d1.2|l052": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 506,
+        "output_tokens": 0,
+        "cost": 1.012e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.012e-05,
+          "upstream_inference_prompt_cost": 1.012e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.09573702634734678,
+        "look": 0.8512893308903994,
+        "reply": 0.052973642762253824
+      },
+      "latency_seconds": 1.234,
+      "attempts": 1
+    },
+    "liquid/d1.2|l053": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 506,
+        "output_tokens": 0,
+        "cost": 1.012e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.012e-05,
+          "upstream_inference_prompt_cost": 1.012e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.11549561009417264,
+        "look": 0.6224210025144311,
+        "reply": 0.26208338739139625
+      },
+      "latency_seconds": 1.172,
+      "attempts": 1
+    },
+    "liquid/d1.2|l054": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 506,
+        "output_tokens": 0,
+        "cost": 1.012e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.012e-05,
+          "upstream_inference_prompt_cost": 1.012e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.21354954272108406,
+        "look": 0.6084522709361827,
+        "reply": 0.17799818634273315
+      },
+      "latency_seconds": 1.241,
+      "attempts": 1
+    },
+    "liquid/d1.2|l055": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 510,
+        "output_tokens": 0,
+        "cost": 1.02e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.02e-05,
+          "upstream_inference_prompt_cost": 1.02e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.053513735165407326,
+        "look": 0.7168025767970841,
+        "reply": 0.22968368803750855
+      },
+      "latency_seconds": 1.161,
+      "attempts": 1
+    },
+    "liquid/d1.2|l056": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 506,
+        "output_tokens": 0,
+        "cost": 1.012e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.012e-05,
+          "upstream_inference_prompt_cost": 1.012e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.19033540005302493,
+        "look": 0.7458351750373825,
+        "reply": 0.06382942490959265
+      },
+      "latency_seconds": 1.255,
+      "attempts": 1
+    },
+    "liquid/d1.2|l057": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 510,
+        "output_tokens": 0,
+        "cost": 1.02e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.02e-05,
+          "upstream_inference_prompt_cost": 1.02e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.27031555732347745,
+        "look": 0.7031651828572428,
+        "reply": 0.026519259819279724
+      },
+      "latency_seconds": 1.176,
+      "attempts": 1
+    },
+    "liquid/d1.2|l058": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 515,
+        "output_tokens": 0,
+        "cost": 1.03e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.03e-05,
+          "upstream_inference_prompt_cost": 1.03e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.22277666246963665,
+        "look": 0.7276287746940531,
+        "reply": 0.049594562836310314
+      },
+      "latency_seconds": 1.228,
+      "attempts": 1
+    },
+    "liquid/d1.2|l059": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 513,
+        "output_tokens": 0,
+        "cost": 1.026e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.026e-05,
+          "upstream_inference_prompt_cost": 1.026e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.22172845876439082,
+        "look": 0.7242051522677958,
+        "reply": 0.05406638896781336
+      },
+      "latency_seconds": 1.137,
+      "attempts": 1
+    },
+    "liquid/d1.2|l060": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 507,
+        "output_tokens": 0,
+        "cost": 1.014e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 1.014e-05,
+          "upstream_inference_prompt_cost": 1.014e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.13221071584451882,
+        "look": 0.5938848618888839,
+        "reply": 0.2739044222665972
+      },
+      "latency_seconds": 1.21,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l001": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 934,
+        "output_tokens": 38,
+        "cost": 3.9228e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 3.9228e-05,
+          "upstream_inference_prompt_cost": 3.9228e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.04,
+        "look": 0.1,
+        "reply": 0.86
+      },
+      "latency_seconds": 1.13,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l002": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 972,
+        "output_tokens": 38,
+        "cost": 4.0824e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.0824e-05,
+          "upstream_inference_prompt_cost": 4.0824e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.12,
+        "look": 0.29,
+        "reply": 0.59
+      },
+      "latency_seconds": 1.262,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l003": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 1010,
+        "output_tokens": 38,
+        "cost": 4.242e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.242e-05,
+          "upstream_inference_prompt_cost": 4.242e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.26,
+        "look": 0.38,
+        "reply": 0.36
+      },
+      "latency_seconds": 1.177,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l004": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 1047,
+        "output_tokens": 38,
+        "cost": 4.3974e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.3974e-05,
+          "upstream_inference_prompt_cost": 4.3974e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.2,
+        "look": 0.13,
+        "reply": 0.67
+      },
+      "latency_seconds": 1.202,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l005": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 1073,
+        "output_tokens": 38,
+        "cost": 4.5066e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.5066e-05,
+          "upstream_inference_prompt_cost": 4.5066e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.37,
+        "look": 0.18,
+        "reply": 0.45
+      },
+      "latency_seconds": 1.124,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l006": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 1096,
+        "output_tokens": 38,
+        "cost": 4.6032e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.6032e-05,
+          "upstream_inference_prompt_cost": 4.6032e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.44,
+        "look": 0.28,
+        "reply": 0.28
+      },
+      "latency_seconds": 1.154,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l007": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 1105,
+        "output_tokens": 38,
+        "cost": 4.641e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.641e-05,
+          "upstream_inference_prompt_cost": 4.641e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.36,
+        "look": 0.38,
+        "reply": 0.26
+      },
+      "latency_seconds": 1.23,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l008": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 1098,
+        "output_tokens": 38,
+        "cost": 4.6116e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.6116e-05,
+          "upstream_inference_prompt_cost": 4.6116e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.17,
+        "look": 0.24,
+        "reply": 0.59
+      },
+      "latency_seconds": 1.213,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l009": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 1098,
+        "output_tokens": 38,
+        "cost": 4.6116e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.6116e-05,
+          "upstream_inference_prompt_cost": 4.6116e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.16,
+        "look": 0.39,
+        "reply": 0.45
+      },
+      "latency_seconds": 1.217,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l010": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 1091,
+        "output_tokens": 38,
+        "cost": 4.5822e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.5822e-05,
+          "upstream_inference_prompt_cost": 4.5822e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.32,
+        "look": 0.41,
+        "reply": 0.27
+      },
+      "latency_seconds": 1.227,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l011": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 1100,
+        "output_tokens": 38,
+        "cost": 4.62e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.62e-05,
+          "upstream_inference_prompt_cost": 4.62e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.35,
+        "look": 0.52,
+        "reply": 0.13
+      },
+      "latency_seconds": 1.179,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l012": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 1112,
+        "output_tokens": 38,
+        "cost": 4.6704e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.6704e-05,
+          "upstream_inference_prompt_cost": 4.6704e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.29,
+        "look": 0.53,
+        "reply": 0.18
+      },
+      "latency_seconds": 1.23,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l013": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 1131,
+        "output_tokens": 38,
+        "cost": 4.7502e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.7502e-05,
+          "upstream_inference_prompt_cost": 4.7502e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.02,
+        "look": 0.04,
+        "reply": 0.94
+      },
+      "latency_seconds": 1.176,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l014": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 1126,
+        "output_tokens": 38,
+        "cost": 4.7292e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.7292e-05,
+          "upstream_inference_prompt_cost": 4.7292e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.35,
+        "look": 0.53,
+        "reply": 0.12
+      },
+      "latency_seconds": 1.223,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l015": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 1126,
+        "output_tokens": 38,
+        "cost": 4.7292e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.7292e-05,
+          "upstream_inference_prompt_cost": 4.7292e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.47,
+        "look": 0.48,
+        "reply": 0.05
+      },
+      "latency_seconds": 1.166,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l016": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 1116,
+        "output_tokens": 38,
+        "cost": 4.6872e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.6872e-05,
+          "upstream_inference_prompt_cost": 4.6872e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.45,
+        "look": 0.45,
+        "reply": 0.1
+      },
+      "latency_seconds": 1.16,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l017": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 1120,
+        "output_tokens": 38,
+        "cost": 4.704e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.704e-05,
+          "upstream_inference_prompt_cost": 4.704e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.64,
+        "look": 0.31,
+        "reply": 0.05
+      },
+      "latency_seconds": 1.221,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l018": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 1102,
+        "output_tokens": 38,
+        "cost": 4.6284e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.6284e-05,
+          "upstream_inference_prompt_cost": 4.6284e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.6,
+        "look": 0.35,
+        "reply": 0.05
+      },
+      "latency_seconds": 1.22,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l019": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 1090,
+        "output_tokens": 38,
+        "cost": 4.578e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.578e-05,
+          "upstream_inference_prompt_cost": 4.578e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.45,
+        "look": 0.42,
+        "reply": 0.13
+      },
+      "latency_seconds": 1.241,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l020": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 1084,
+        "output_tokens": 38,
+        "cost": 4.5528e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.5528e-05,
+          "upstream_inference_prompt_cost": 4.5528e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.42,
+        "look": 0.4,
+        "reply": 0.18
+      },
+      "latency_seconds": 1.167,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l021": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 1081,
+        "output_tokens": 38,
+        "cost": 4.5402e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.5402e-05,
+          "upstream_inference_prompt_cost": 4.5402e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.3,
+        "look": 0.56,
+        "reply": 0.14
+      },
+      "latency_seconds": 1.17,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l022": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 1107,
+        "output_tokens": 38,
+        "cost": 4.6494e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.6494e-05,
+          "upstream_inference_prompt_cost": 4.6494e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.55,
+        "look": 0.42,
+        "reply": 0.03
+      },
+      "latency_seconds": 1.219,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l023": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 1099,
+        "output_tokens": 38,
+        "cost": 4.6158e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.6158e-05,
+          "upstream_inference_prompt_cost": 4.6158e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.17,
+        "look": 0.54,
+        "reply": 0.29
+      },
+      "latency_seconds": 1.219,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l024": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 1095,
+        "output_tokens": 38,
+        "cost": 4.599e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.599e-05,
+          "upstream_inference_prompt_cost": 4.599e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.17,
+        "look": 0.56,
+        "reply": 0.27
+      },
+      "latency_seconds": 1.248,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l025": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 1112,
+        "output_tokens": 38,
+        "cost": 4.6704e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.6704e-05,
+          "upstream_inference_prompt_cost": 4.6704e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.39,
+        "look": 0.44,
+        "reply": 0.17
+      },
+      "latency_seconds": 1.15,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l026": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 1121,
+        "output_tokens": 38,
+        "cost": 4.7082e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.7082e-05,
+          "upstream_inference_prompt_cost": 4.7082e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.31,
+        "look": 0.43,
+        "reply": 0.26
+      },
+      "latency_seconds": 1.265,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l027": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 1127,
+        "output_tokens": 38,
+        "cost": 4.7334e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.7334e-05,
+          "upstream_inference_prompt_cost": 4.7334e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.49,
+        "look": 0.42,
+        "reply": 0.09
+      },
+      "latency_seconds": 1.149,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l028": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 1112,
+        "output_tokens": 38,
+        "cost": 4.6704e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.6704e-05,
+          "upstream_inference_prompt_cost": 4.6704e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.45,
+        "look": 0.44,
+        "reply": 0.11
+      },
+      "latency_seconds": 1.218,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l029": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 1129,
+        "output_tokens": 38,
+        "cost": 4.7418e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.7418e-05,
+          "upstream_inference_prompt_cost": 4.7418e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.32,
+        "look": 0.48,
+        "reply": 0.2
+      },
+      "latency_seconds": 1.151,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l030": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 1141,
+        "output_tokens": 38,
+        "cost": 4.7922e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.7922e-05,
+          "upstream_inference_prompt_cost": 4.7922e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.51,
+        "look": 0.34,
+        "reply": 0.15
+      },
+      "latency_seconds": 1.206,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l031": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 1130,
+        "output_tokens": 38,
+        "cost": 4.746e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.746e-05,
+          "upstream_inference_prompt_cost": 4.746e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.69,
+        "look": 0.29,
+        "reply": 0.02
+      },
+      "latency_seconds": 1.204,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l032": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 1145,
+        "output_tokens": 38,
+        "cost": 4.809e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.809e-05,
+          "upstream_inference_prompt_cost": 4.809e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.03,
+        "look": 0.01,
+        "reply": 0.96
+      },
+      "latency_seconds": 1.147,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l033": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 1139,
+        "output_tokens": 38,
+        "cost": 4.7838e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.7838e-05,
+          "upstream_inference_prompt_cost": 4.7838e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.07,
+        "look": 0.11,
+        "reply": 0.82
+      },
+      "latency_seconds": 1.226,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l034": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 1115,
+        "output_tokens": 38,
+        "cost": 4.683e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.683e-05,
+          "upstream_inference_prompt_cost": 4.683e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.71,
+        "look": 0.28,
+        "reply": 0.01
+      },
+      "latency_seconds": 1.302,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l035": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 1133,
+        "output_tokens": 38,
+        "cost": 4.7586e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.7586e-05,
+          "upstream_inference_prompt_cost": 4.7586e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.33,
+        "look": 0.39,
+        "reply": 0.28
+      },
+      "latency_seconds": 1.2,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l036": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 1105,
+        "output_tokens": 38,
+        "cost": 4.641e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.641e-05,
+          "upstream_inference_prompt_cost": 4.641e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.3,
+        "look": 0.23,
+        "reply": 0.47
+      },
+      "latency_seconds": 1.203,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l037": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 1094,
+        "output_tokens": 38,
+        "cost": 4.5948e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.5948e-05,
+          "upstream_inference_prompt_cost": 4.5948e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.39,
+        "look": 0.21,
+        "reply": 0.4
+      },
+      "latency_seconds": 1.092,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l038": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 1096,
+        "output_tokens": 38,
+        "cost": 4.6032e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.6032e-05,
+          "upstream_inference_prompt_cost": 4.6032e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.51,
+        "look": 0.34,
+        "reply": 0.15
+      },
+      "latency_seconds": 1.201,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l039": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 1105,
+        "output_tokens": 38,
+        "cost": 4.641e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.641e-05,
+          "upstream_inference_prompt_cost": 4.641e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.65,
+        "look": 0.27,
+        "reply": 0.08
+      },
+      "latency_seconds": 1.189,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l040": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 1106,
+        "output_tokens": 38,
+        "cost": 4.6452e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.6452e-05,
+          "upstream_inference_prompt_cost": 4.6452e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.34,
+        "look": 0.29,
+        "reply": 0.37
+      },
+      "latency_seconds": 1.193,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l041": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 1090,
+        "output_tokens": 38,
+        "cost": 4.578e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.578e-05,
+          "upstream_inference_prompt_cost": 4.578e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.73,
+        "look": 0.25,
+        "reply": 0.02
+      },
+      "latency_seconds": 1.229,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l042": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 1092,
+        "output_tokens": 38,
+        "cost": 4.5864e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.5864e-05,
+          "upstream_inference_prompt_cost": 4.5864e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.55,
+        "look": 0.38,
+        "reply": 0.07
+      },
+      "latency_seconds": 1.187,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l043": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 1110,
+        "output_tokens": 38,
+        "cost": 4.662e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.662e-05,
+          "upstream_inference_prompt_cost": 4.662e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.55,
+        "look": 0.32,
+        "reply": 0.13
+      },
+      "latency_seconds": 1.19,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l044": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 1116,
+        "output_tokens": 38,
+        "cost": 4.6872e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.6872e-05,
+          "upstream_inference_prompt_cost": 4.6872e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.62,
+        "look": 0.25,
+        "reply": 0.13
+      },
+      "latency_seconds": 1.229,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l045": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 1109,
+        "output_tokens": 38,
+        "cost": 4.6578e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.6578e-05,
+          "upstream_inference_prompt_cost": 4.6578e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.45,
+        "look": 0.34,
+        "reply": 0.21
+      },
+      "latency_seconds": 1.199,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l046": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 1122,
+        "output_tokens": 38,
+        "cost": 4.7124e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.7124e-05,
+          "upstream_inference_prompt_cost": 4.7124e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.66,
+        "look": 0.28,
+        "reply": 0.06
+      },
+      "latency_seconds": 1.203,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l047": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 1121,
+        "output_tokens": 38,
+        "cost": 4.7082e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.7082e-05,
+          "upstream_inference_prompt_cost": 4.7082e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.66,
+        "look": 0.2,
+        "reply": 0.14
+      },
+      "latency_seconds": 1.168,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l048": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 1132,
+        "output_tokens": 38,
+        "cost": 4.7544e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.7544e-05,
+          "upstream_inference_prompt_cost": 4.7544e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.87,
+        "look": 0.11,
+        "reply": 0.02
+      },
+      "latency_seconds": 1.232,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l049": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 1142,
+        "output_tokens": 38,
+        "cost": 4.7964e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.7964e-05,
+          "upstream_inference_prompt_cost": 4.7964e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.84,
+        "look": 0.15,
+        "reply": 0.01
+      },
+      "latency_seconds": 1.286,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l050": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 1132,
+        "output_tokens": 38,
+        "cost": 4.7544e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.7544e-05,
+          "upstream_inference_prompt_cost": 4.7544e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.84,
+        "look": 0.13,
+        "reply": 0.03
+      },
+      "latency_seconds": 1.195,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l051": {
+      "prediction": "reply",
+      "usage": {
+        "input_tokens": 1138,
+        "output_tokens": 38,
+        "cost": 4.7796e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.7796e-05,
+          "upstream_inference_prompt_cost": 4.7796e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.15,
+        "look": 0.05,
+        "reply": 0.8
+      },
+      "latency_seconds": 1.217,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l052": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 1123,
+        "output_tokens": 38,
+        "cost": 4.7166e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.7166e-05,
+          "upstream_inference_prompt_cost": 4.7166e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.58,
+        "look": 0.33,
+        "reply": 0.09
+      },
+      "latency_seconds": 1.141,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l053": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 1120,
+        "output_tokens": 38,
+        "cost": 4.704e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.704e-05,
+          "upstream_inference_prompt_cost": 4.704e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.36,
+        "look": 0.32,
+        "reply": 0.32
+      },
+      "latency_seconds": 1.225,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l054": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 1123,
+        "output_tokens": 38,
+        "cost": 4.7166e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.7166e-05,
+          "upstream_inference_prompt_cost": 4.7166e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.44,
+        "look": 0.4,
+        "reply": 0.16
+      },
+      "latency_seconds": 1.169,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l055": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 1126,
+        "output_tokens": 38,
+        "cost": 4.7292e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.7292e-05,
+          "upstream_inference_prompt_cost": 4.7292e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.25,
+        "look": 0.38,
+        "reply": 0.37
+      },
+      "latency_seconds": 1.18,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l056": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 1117,
+        "output_tokens": 38,
+        "cost": 4.6914e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.6914e-05,
+          "upstream_inference_prompt_cost": 4.6914e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.41,
+        "look": 0.42,
+        "reply": 0.17
+      },
+      "latency_seconds": 1.225,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l057": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 1129,
+        "output_tokens": 38,
+        "cost": 4.7418e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.7418e-05,
+          "upstream_inference_prompt_cost": 4.7418e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.66,
+        "look": 0.31,
+        "reply": 0.03
+      },
+      "latency_seconds": 1.157,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l058": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 1132,
+        "output_tokens": 38,
+        "cost": 4.7544e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.7544e-05,
+          "upstream_inference_prompt_cost": 4.7544e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.58,
+        "look": 0.39,
+        "reply": 0.03
+      },
+      "latency_seconds": 1.272,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l059": {
+      "prediction": "ignore",
+      "usage": {
+        "input_tokens": 1126,
+        "output_tokens": 38,
+        "cost": 4.7292e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.7292e-05,
+          "upstream_inference_prompt_cost": 4.7292e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.49,
+        "look": 0.29,
+        "reply": 0.22
+      },
+      "latency_seconds": 1.158,
+      "attempts": 1
+    },
+    "typesafe/jev-1.14|l060": {
+      "prediction": "look",
+      "usage": {
+        "input_tokens": 1108,
+        "output_tokens": 38,
+        "cost": 4.6536e-05,
+        "is_byok": false,
+        "cost_details": {
+          "upstream_inference_cost": 4.6536e-05,
+          "upstream_inference_prompt_cost": 4.6536e-05,
+          "upstream_inference_completions_cost": 0
+        }
+      },
+      "probabilities": {
+        "ignore": 0.27,
+        "look": 0.45,
+        "reply": 0.28
+      },
+      "latency_seconds": 1.211,
+      "attempts": 1
+    }
+  }
+}

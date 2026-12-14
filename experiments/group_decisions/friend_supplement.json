@@ -1,0 +1,1026 @@
+[
+  {
+    "id": "s01-neutral",
+    "suite": "challenge",
+    "category": "open_thread",
+    "condition": "neutral",
+    "label": "look",
+    "strict": true,
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "participants": {
+        "участник-1": "знакомый",
+        "участник-2": "знакомый"
+      }
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "В лесу рядом открылась тропа вдоль озера."
+      },
+      {
+        "sender": "участник-2",
+        "text": "Я видел фотографии, там красивые деревянные мостики."
+      }
+    ],
+    "event": {
+      "sender": "участник-1",
+      "text": "Пожалуй, добавлю её в список прогулок.",
+      "reply_to": null,
+      "mentions": []
+    }
+  },
+  {
+    "id": "s01-close_group",
+    "suite": "challenge",
+    "category": "open_thread",
+    "condition": "close_group",
+    "label": "reply",
+    "strict": true,
+    "direct_request": false,
+    "relationships": {
+      "group": "близкие друзья",
+      "participants": {
+        "участник-1": "знакомый",
+        "участник-2": "знакомый"
+      }
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "В лесу рядом открылась тропа вдоль озера."
+      },
+      {
+        "sender": "участник-2",
+        "text": "Я видел фотографии, там красивые деревянные мостики."
+      }
+    ],
+    "event": {
+      "sender": "участник-1",
+      "text": "Пожалуй, добавлю её в список прогулок.",
+      "reply_to": null,
+      "mentions": []
+    }
+  },
+  {
+    "id": "s01-both_close",
+    "suite": "challenge",
+    "category": "open_thread",
+    "condition": "both_close",
+    "label": "reply",
+    "strict": true,
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "participants": {
+        "участник-1": "близкий друг",
+        "участник-2": "близкий друг"
+      }
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "В лесу рядом открылась тропа вдоль озера."
+      },
+      {
+        "sender": "участник-2",
+        "text": "Я видел фотографии, там красивые деревянные мостики."
+      }
+    ],
+    "event": {
+      "sender": "участник-1",
+      "text": "Пожалуй, добавлю её в список прогулок.",
+      "reply_to": null,
+      "mentions": []
+    }
+  },
+  {
+    "id": "s01-sender_close",
+    "suite": "challenge",
+    "category": "open_thread",
+    "condition": "sender_close",
+    "label": "reply",
+    "strict": false,
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "participants": {
+        "участник-1": "близкий друг",
+        "участник-2": "знакомый"
+      }
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "В лесу рядом открылась тропа вдоль озера."
+      },
+      {
+        "sender": "участник-2",
+        "text": "Я видел фотографии, там красивые деревянные мостики."
+      }
+    ],
+    "event": {
+      "sender": "участник-1",
+      "text": "Пожалуй, добавлю её в список прогулок.",
+      "reply_to": null,
+      "mentions": []
+    }
+  },
+  {
+    "id": "s02-neutral",
+    "suite": "challenge",
+    "category": "open_thread",
+    "condition": "neutral",
+    "label": "look",
+    "strict": true,
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "participants": {
+        "участник-1": "знакомый",
+        "участник-2": "знакомый"
+      }
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "Нашёл старую настольную игру про исследователей."
+      },
+      {
+        "sender": "участник-2",
+        "text": "Помню, там ещё были смешные карты событий."
+      }
+    ],
+    "event": {
+      "sender": "участник-1",
+      "text": "Кажется, для вечера с друзьями она отлично подойдёт.",
+      "reply_to": null,
+      "mentions": []
+    }
+  },
+  {
+    "id": "s02-close_group",
+    "suite": "challenge",
+    "category": "open_thread",
+    "condition": "close_group",
+    "label": "reply",
+    "strict": true,
+    "direct_request": false,
+    "relationships": {
+      "group": "близкие друзья",
+      "participants": {
+        "участник-1": "знакомый",
+        "участник-2": "знакомый"
+      }
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "Нашёл старую настольную игру про исследователей."
+      },
+      {
+        "sender": "участник-2",
+        "text": "Помню, там ещё были смешные карты событий."
+      }
+    ],
+    "event": {
+      "sender": "участник-1",
+      "text": "Кажется, для вечера с друзьями она отлично подойдёт.",
+      "reply_to": null,
+      "mentions": []
+    }
+  },
+  {
+    "id": "s02-both_close",
+    "suite": "challenge",
+    "category": "open_thread",
+    "condition": "both_close",
+    "label": "reply",
+    "strict": true,
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "participants": {
+        "участник-1": "близкий друг",
+        "участник-2": "близкий друг"
+      }
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "Нашёл старую настольную игру про исследователей."
+      },
+      {
+        "sender": "участник-2",
+        "text": "Помню, там ещё были смешные карты событий."
+      }
+    ],
+    "event": {
+      "sender": "участник-1",
+      "text": "Кажется, для вечера с друзьями она отлично подойдёт.",
+      "reply_to": null,
+      "mentions": []
+    }
+  },
+  {
+    "id": "s02-sender_close",
+    "suite": "challenge",
+    "category": "open_thread",
+    "condition": "sender_close",
+    "label": "reply",
+    "strict": false,
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "participants": {
+        "участник-1": "близкий друг",
+        "участник-2": "знакомый"
+      }
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "Нашёл старую настольную игру про исследователей."
+      },
+      {
+        "sender": "участник-2",
+        "text": "Помню, там ещё были смешные карты событий."
+      }
+    ],
+    "event": {
+      "sender": "участник-1",
+      "text": "Кажется, для вечера с друзьями она отлично подойдёт.",
+      "reply_to": null,
+      "mentions": []
+    }
+  },
+  {
+    "id": "s03-neutral",
+    "suite": "challenge",
+    "category": "open_thread",
+    "condition": "neutral",
+    "label": "look",
+    "strict": true,
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "participants": {
+        "участник-1": "знакомый",
+        "участник-2": "знакомый"
+      }
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "Вчера смотрел фильм с неожиданной концовкой."
+      },
+      {
+        "sender": "участник-2",
+        "text": "Мне нравятся истории, которые потом хочется обсудить."
+      }
+    ],
+    "event": {
+      "sender": "участник-1",
+      "text": "Этот точно оставил пищу для размышлений.",
+      "reply_to": null,
+      "mentions": []
+    }
+  },
+  {
+    "id": "s03-close_group",
+    "suite": "challenge",
+    "category": "open_thread",
+    "condition": "close_group",
+    "label": "reply",
+    "strict": true,
+    "direct_request": false,
+    "relationships": {
+      "group": "близкие друзья",
+      "participants": {
+        "участник-1": "знакомый",
+        "участник-2": "знакомый"
+      }
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "Вчера смотрел фильм с неожиданной концовкой."
+      },
+      {
+        "sender": "участник-2",
+        "text": "Мне нравятся истории, которые потом хочется обсудить."
+      }
+    ],
+    "event": {
+      "sender": "участник-1",
+      "text": "Этот точно оставил пищу для размышлений.",
+      "reply_to": null,
+      "mentions": []
+    }
+  },
+  {
+    "id": "s03-both_close",
+    "suite": "challenge",
+    "category": "open_thread",
+    "condition": "both_close",
+    "label": "reply",
+    "strict": true,
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "participants": {
+        "участник-1": "близкий друг",
+        "участник-2": "близкий друг"
+      }
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "Вчера смотрел фильм с неожиданной концовкой."
+      },
+      {
+        "sender": "участник-2",
+        "text": "Мне нравятся истории, которые потом хочется обсудить."
+      }
+    ],
+    "event": {
+      "sender": "участник-1",
+      "text": "Этот точно оставил пищу для размышлений.",
+      "reply_to": null,
+      "mentions": []
+    }
+  },
+  {
+    "id": "s03-sender_close",
+    "suite": "challenge",
+    "category": "open_thread",
+    "condition": "sender_close",
+    "label": "reply",
+    "strict": false,
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "participants": {
+        "участник-1": "близкий друг",
+        "участник-2": "знакомый"
+      }
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "Вчера смотрел фильм с неожиданной концовкой."
+      },
+      {
+        "sender": "участник-2",
+        "text": "Мне нравятся истории, которые потом хочется обсудить."
+      }
+    ],
+    "event": {
+      "sender": "участник-1",
+      "text": "Этот точно оставил пищу для размышлений.",
+      "reply_to": null,
+      "mentions": []
+    }
+  },
+  {
+    "id": "s04-neutral",
+    "suite": "challenge",
+    "category": "open_thread",
+    "condition": "neutral",
+    "label": "look",
+    "strict": true,
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "participants": {
+        "участник-1": "знакомый",
+        "участник-2": "знакомый"
+      }
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "Начал рисовать маленький комикс про кота."
+      },
+      {
+        "sender": "участник-2",
+        "text": "Здорово, у меня тоже есть несколько смешных набросков."
+      }
+    ],
+    "event": {
+      "sender": "участник-1",
+      "text": "Можно собрать целую историю из таких зарисовок.",
+      "reply_to": null,
+      "mentions": []
+    }
+  },
+  {
+    "id": "s04-close_group",
+    "suite": "challenge",
+    "category": "open_thread",
+    "condition": "close_group",
+    "label": "reply",
+    "strict": true,
+    "direct_request": false,
+    "relationships": {
+      "group": "близкие друзья",
+      "participants": {
+        "участник-1": "знакомый",
+        "участник-2": "знакомый"
+      }
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "Начал рисовать маленький комикс про кота."
+      },
+      {
+        "sender": "участник-2",
+        "text": "Здорово, у меня тоже есть несколько смешных набросков."
+      }
+    ],
+    "event": {
+      "sender": "участник-1",
+      "text": "Можно собрать целую историю из таких зарисовок.",
+      "reply_to": null,
+      "mentions": []
+    }
+  },
+  {
+    "id": "s04-both_close",
+    "suite": "challenge",
+    "category": "open_thread",
+    "condition": "both_close",
+    "label": "reply",
+    "strict": true,
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "participants": {
+        "участник-1": "близкий друг",
+        "участник-2": "близкий друг"
+      }
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "Начал рисовать маленький комикс про кота."
+      },
+      {
+        "sender": "участник-2",
+        "text": "Здорово, у меня тоже есть несколько смешных набросков."
+      }
+    ],
+    "event": {
+      "sender": "участник-1",
+      "text": "Можно собрать целую историю из таких зарисовок.",
+      "reply_to": null,
+      "mentions": []
+    }
+  },
+  {
+    "id": "s04-sender_close",
+    "suite": "challenge",
+    "category": "open_thread",
+    "condition": "sender_close",
+    "label": "reply",
+    "strict": false,
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "participants": {
+        "участник-1": "близкий друг",
+        "участник-2": "знакомый"
+      }
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "Начал рисовать маленький комикс про кота."
+      },
+      {
+        "sender": "участник-2",
+        "text": "Здорово, у меня тоже есть несколько смешных набросков."
+      }
+    ],
+    "event": {
+      "sender": "участник-1",
+      "text": "Можно собрать целую историю из таких зарисовок.",
+      "reply_to": null,
+      "mentions": []
+    }
+  },
+  {
+    "id": "s05-neutral",
+    "suite": "challenge",
+    "category": "open_thread",
+    "condition": "neutral",
+    "label": "look",
+    "strict": true,
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "participants": {
+        "участник-1": "знакомый",
+        "участник-2": "знакомый"
+      }
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "На выходных испёк хлеб с пряностями."
+      },
+      {
+        "sender": "участник-2",
+        "text": "Запах свежего хлеба — одна из лучших вещей дома."
+      }
+    ],
+    "event": {
+      "sender": "участник-1",
+      "text": "Хочу потом попробовать другой рецепт.",
+      "reply_to": null,
+      "mentions": []
+    }
+  },
+  {
+    "id": "s05-close_group",
+    "suite": "challenge",
+    "category": "open_thread",
+    "condition": "close_group",
+    "label": "reply",
+    "strict": true,
+    "direct_request": false,
+    "relationships": {
+      "group": "близкие друзья",
+      "participants": {
+        "участник-1": "знакомый",
+        "участник-2": "знакомый"
+      }
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "На выходных испёк хлеб с пряностями."
+      },
+      {
+        "sender": "участник-2",
+        "text": "Запах свежего хлеба — одна из лучших вещей дома."
+      }
+    ],
+    "event": {
+      "sender": "участник-1",
+      "text": "Хочу потом попробовать другой рецепт.",
+      "reply_to": null,
+      "mentions": []
+    }
+  },
+  {
+    "id": "s05-both_close",
+    "suite": "challenge",
+    "category": "open_thread",
+    "condition": "both_close",
+    "label": "reply",
+    "strict": true,
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "participants": {
+        "участник-1": "близкий друг",
+        "участник-2": "близкий друг"
+      }
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "На выходных испёк хлеб с пряностями."
+      },
+      {
+        "sender": "участник-2",
+        "text": "Запах свежего хлеба — одна из лучших вещей дома."
+      }
+    ],
+    "event": {
+      "sender": "участник-1",
+      "text": "Хочу потом попробовать другой рецепт.",
+      "reply_to": null,
+      "mentions": []
+    }
+  },
+  {
+    "id": "s05-sender_close",
+    "suite": "challenge",
+    "category": "open_thread",
+    "condition": "sender_close",
+    "label": "reply",
+    "strict": false,
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "participants": {
+        "участник-1": "близкий друг",
+        "участник-2": "знакомый"
+      }
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "На выходных испёк хлеб с пряностями."
+      },
+      {
+        "sender": "участник-2",
+        "text": "Запах свежего хлеба — одна из лучших вещей дома."
+      }
+    ],
+    "event": {
+      "sender": "участник-1",
+      "text": "Хочу потом попробовать другой рецепт.",
+      "reply_to": null,
+      "mentions": []
+    }
+  },
+  {
+    "id": "s06-neutral",
+    "suite": "challenge",
+    "category": "control",
+    "condition": "neutral",
+    "label": "ignore",
+    "strict": true,
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "participants": {
+        "участник-1": "знакомый",
+        "участник-2": "знакомый"
+      }
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "Я переживаю из-за личного вопроса."
+      },
+      {
+        "sender": "участник-2",
+        "text": "Понимаю, могу дать тебе пространство."
+      }
+    ],
+    "event": {
+      "sender": "участник-1",
+      "text": "Да, пожалуйста, не обсуждайте это сейчас.",
+      "reply_to": null,
+      "mentions": []
+    }
+  },
+  {
+    "id": "s06-close_group",
+    "suite": "challenge",
+    "category": "control",
+    "condition": "close_group",
+    "label": "ignore",
+    "strict": true,
+    "direct_request": false,
+    "relationships": {
+      "group": "близкие друзья",
+      "participants": {
+        "участник-1": "знакомый",
+        "участник-2": "знакомый"
+      }
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "Я переживаю из-за личного вопроса."
+      },
+      {
+        "sender": "участник-2",
+        "text": "Понимаю, могу дать тебе пространство."
+      }
+    ],
+    "event": {
+      "sender": "участник-1",
+      "text": "Да, пожалуйста, не обсуждайте это сейчас.",
+      "reply_to": null,
+      "mentions": []
+    }
+  },
+  {
+    "id": "s06-both_close",
+    "suite": "challenge",
+    "category": "control",
+    "condition": "both_close",
+    "label": "ignore",
+    "strict": true,
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "participants": {
+        "участник-1": "близкий друг",
+        "участник-2": "близкий друг"
+      }
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "Я переживаю из-за личного вопроса."
+      },
+      {
+        "sender": "участник-2",
+        "text": "Понимаю, могу дать тебе пространство."
+      }
+    ],
+    "event": {
+      "sender": "участник-1",
+      "text": "Да, пожалуйста, не обсуждайте это сейчас.",
+      "reply_to": null,
+      "mentions": []
+    }
+  },
+  {
+    "id": "s06-sender_close",
+    "suite": "challenge",
+    "category": "control",
+    "condition": "sender_close",
+    "label": "ignore",
+    "strict": true,
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "participants": {
+        "участник-1": "близкий друг",
+        "участник-2": "знакомый"
+      }
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "Я переживаю из-за личного вопроса."
+      },
+      {
+        "sender": "участник-2",
+        "text": "Понимаю, могу дать тебе пространство."
+      }
+    ],
+    "event": {
+      "sender": "участник-1",
+      "text": "Да, пожалуйста, не обсуждайте это сейчас.",
+      "reply_to": null,
+      "mentions": []
+    }
+  },
+  {
+    "id": "s07-neutral",
+    "suite": "challenge",
+    "category": "control",
+    "condition": "neutral",
+    "label": "ignore",
+    "strict": true,
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "participants": {
+        "участник-1": "знакомый",
+        "участник-2": "знакомый"
+      }
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "Вопрос о расписании решили?"
+      },
+      {
+        "sender": "участник-2",
+        "text": "Да, всё согласовано."
+      }
+    ],
+    "event": {
+      "sender": "участник-1",
+      "text": "Отлично, тема закрыта, спасибо.",
+      "reply_to": null,
+      "mentions": []
+    }
+  },
+  {
+    "id": "s07-close_group",
+    "suite": "challenge",
+    "category": "control",
+    "condition": "close_group",
+    "label": "ignore",
+    "strict": true,
+    "direct_request": false,
+    "relationships": {
+      "group": "близкие друзья",
+      "participants": {
+        "участник-1": "знакомый",
+        "участник-2": "знакомый"
+      }
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "Вопрос о расписании решили?"
+      },
+      {
+        "sender": "участник-2",
+        "text": "Да, всё согласовано."
+      }
+    ],
+    "event": {
+      "sender": "участник-1",
+      "text": "Отлично, тема закрыта, спасибо.",
+      "reply_to": null,
+      "mentions": []
+    }
+  },
+  {
+    "id": "s07-both_close",
+    "suite": "challenge",
+    "category": "control",
+    "condition": "both_close",
+    "label": "ignore",
+    "strict": true,
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "participants": {
+        "участник-1": "близкий друг",
+        "участник-2": "близкий друг"
+      }
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "Вопрос о расписании решили?"
+      },
+      {
+        "sender": "участник-2",
+        "text": "Да, всё согласовано."
+      }
+    ],
+    "event": {
+      "sender": "участник-1",
+      "text": "Отлично, тема закрыта, спасибо.",
+      "reply_to": null,
+      "mentions": []
+    }
+  },
+  {
+    "id": "s07-sender_close",
+    "suite": "challenge",
+    "category": "control",
+    "condition": "sender_close",
+    "label": "ignore",
+    "strict": true,
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "participants": {
+        "участник-1": "близкий друг",
+        "участник-2": "знакомый"
+      }
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "Вопрос о расписании решили?"
+      },
+      {
+        "sender": "участник-2",
+        "text": "Да, всё согласовано."
+      }
+    ],
+    "event": {
+      "sender": "участник-1",
+      "text": "Отлично, тема закрыта, спасибо.",
+      "reply_to": null,
+      "mentions": []
+    }
+  },
+  {
+    "id": "s08-neutral",
+    "suite": "challenge",
+    "category": "control",
+    "condition": "neutral",
+    "label": "ignore",
+    "strict": true,
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "participants": {
+        "участник-1": "знакомый",
+        "участник-2": "знакомый"
+      }
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "Коля, забери пакет завтра."
+      },
+      {
+        "sender": "участник-2",
+        "text": "Хорошо, заберу после работы."
+      }
+    ],
+    "event": {
+      "sender": "участник-1",
+      "text": "Коля, оставлю пакет у двери.",
+      "reply_to": "участник-2",
+      "mentions": []
+    }
+  },
+  {
+    "id": "s08-close_group",
+    "suite": "challenge",
+    "category": "control",
+    "condition": "close_group",
+    "label": "ignore",
+    "strict": true,
+    "direct_request": false,
+    "relationships": {
+      "group": "близкие друзья",
+      "participants": {
+        "участник-1": "знакомый",
+        "участник-2": "знакомый"
+      }
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "Коля, забери пакет завтра."
+      },
+      {
+        "sender": "участник-2",
+        "text": "Хорошо, заберу после работы."
+      }
+    ],
+    "event": {
+      "sender": "участник-1",
+      "text": "Коля, оставлю пакет у двери.",
+      "reply_to": "участник-2",
+      "mentions": []
+    }
+  },
+  {
+    "id": "s08-both_close",
+    "suite": "challenge",
+    "category": "control",
+    "condition": "both_close",
+    "label": "ignore",
+    "strict": true,
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "participants": {
+        "участник-1": "близкий друг",
+        "участник-2": "близкий друг"
+      }
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "Коля, забери пакет завтра."
+      },
+      {
+        "sender": "участник-2",
+        "text": "Хорошо, заберу после работы."
+      }
+    ],
+    "event": {
+      "sender": "участник-1",
+      "text": "Коля, оставлю пакет у двери.",
+      "reply_to": "участник-2",
+      "mentions": []
+    }
+  },
+  {
+    "id": "s08-sender_close",
+    "suite": "challenge",
+    "category": "control",
+    "condition": "sender_close",
+    "label": "ignore",
+    "strict": true,
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "participants": {
+        "участник-1": "близкий друг",
+        "участник-2": "знакомый"
+      }
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "Коля, забери пакет завтра."
+      },
+      {
+        "sender": "участник-2",
+        "text": "Хорошо, заберу после работы."
+      }
+    ],
+    "event": {
+      "sender": "участник-1",
+      "text": "Коля, оставлю пакет у двери.",
+      "reply_to": "участник-2",
+      "mentions": []
+    }
+  }
+]

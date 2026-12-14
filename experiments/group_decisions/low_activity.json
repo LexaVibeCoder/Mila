@@ -1,0 +1,2287 @@
+[
+  {
+    "id": "l001",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "look",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Аня",
+      "text": "Всем привет, пора выбрать день для поездки.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": []
+  },
+  {
+    "id": "l002",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Борис",
+      "text": "Я свободен в субботу.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Аня",
+        "text": "Всем привет, пора выбрать день для поездки."
+      }
+    ]
+  },
+  {
+    "id": "l003",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Вера",
+      "text": "У меня в субботу работа до обеда.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Аня",
+        "text": "Всем привет, пора выбрать день для поездки."
+      },
+      {
+        "sender": "Борис",
+        "text": "Я свободен в субботу."
+      }
+    ]
+  },
+  {
+    "id": "l004",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Аня",
+      "text": "Тогда может воскресенье?",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Аня",
+        "text": "Всем привет, пора выбрать день для поездки."
+      },
+      {
+        "sender": "Борис",
+        "text": "Я свободен в субботу."
+      },
+      {
+        "sender": "Вера",
+        "text": "У меня в субботу работа до обеда."
+      }
+    ]
+  },
+  {
+    "id": "l005",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Борис",
+      "text": "Мне подходит.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Аня",
+        "text": "Всем привет, пора выбрать день для поездки."
+      },
+      {
+        "sender": "Борис",
+        "text": "Я свободен в субботу."
+      },
+      {
+        "sender": "Вера",
+        "text": "У меня в субботу работа до обеда."
+      },
+      {
+        "sender": "Аня",
+        "text": "Тогда может воскресенье?"
+      }
+    ]
+  },
+  {
+    "id": "l006",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Вера",
+      "text": "И мне.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Аня",
+        "text": "Всем привет, пора выбрать день для поездки."
+      },
+      {
+        "sender": "Борис",
+        "text": "Я свободен в субботу."
+      },
+      {
+        "sender": "Вера",
+        "text": "У меня в субботу работа до обеда."
+      },
+      {
+        "sender": "Аня",
+        "text": "Тогда может воскресенье?"
+      },
+      {
+        "sender": "Борис",
+        "text": "Мне подходит."
+      }
+    ]
+  },
+  {
+    "id": "l007",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Аня",
+      "text": "Отлично, пока ставлю воскресенье.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Борис",
+        "text": "Я свободен в субботу."
+      },
+      {
+        "sender": "Вера",
+        "text": "У меня в субботу работа до обеда."
+      },
+      {
+        "sender": "Аня",
+        "text": "Тогда может воскресенье?"
+      },
+      {
+        "sender": "Борис",
+        "text": "Мне подходит."
+      },
+      {
+        "sender": "Вера",
+        "text": "И мне."
+      }
+    ]
+  },
+  {
+    "id": "l008",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Борис",
+      "text": "Куда поедем?",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Вера",
+        "text": "У меня в субботу работа до обеда."
+      },
+      {
+        "sender": "Аня",
+        "text": "Тогда может воскресенье?"
+      },
+      {
+        "sender": "Борис",
+        "text": "Мне подходит."
+      },
+      {
+        "sender": "Вера",
+        "text": "И мне."
+      },
+      {
+        "sender": "Аня",
+        "text": "Отлично, пока ставлю воскресенье."
+      }
+    ]
+  },
+  {
+    "id": "l009",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Вера",
+      "text": "Есть озеро за городом.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Аня",
+        "text": "Тогда может воскресенье?"
+      },
+      {
+        "sender": "Борис",
+        "text": "Мне подходит."
+      },
+      {
+        "sender": "Вера",
+        "text": "И мне."
+      },
+      {
+        "sender": "Аня",
+        "text": "Отлично, пока ставлю воскресенье."
+      },
+      {
+        "sender": "Борис",
+        "text": "Куда поедем?"
+      }
+    ]
+  },
+  {
+    "id": "l010",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Аня",
+      "text": "Я видела фотографии, красиво.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Борис",
+        "text": "Мне подходит."
+      },
+      {
+        "sender": "Вера",
+        "text": "И мне."
+      },
+      {
+        "sender": "Аня",
+        "text": "Отлично, пока ставлю воскресенье."
+      },
+      {
+        "sender": "Борис",
+        "text": "Куда поедем?"
+      },
+      {
+        "sender": "Вера",
+        "text": "Есть озеро за городом."
+      }
+    ]
+  },
+  {
+    "id": "l011",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Борис",
+      "text": "Там вроде есть дорожка вокруг.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Вера",
+        "text": "И мне."
+      },
+      {
+        "sender": "Аня",
+        "text": "Отлично, пока ставлю воскресенье."
+      },
+      {
+        "sender": "Борис",
+        "text": "Куда поедем?"
+      },
+      {
+        "sender": "Вера",
+        "text": "Есть озеро за городом."
+      },
+      {
+        "sender": "Аня",
+        "text": "Я видела фотографии, красиво."
+      }
+    ]
+  },
+  {
+    "id": "l012",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Вера",
+      "text": "Да, около пяти километров.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Аня",
+        "text": "Отлично, пока ставлю воскресенье."
+      },
+      {
+        "sender": "Борис",
+        "text": "Куда поедем?"
+      },
+      {
+        "sender": "Вера",
+        "text": "Есть озеро за городом."
+      },
+      {
+        "sender": "Аня",
+        "text": "Я видела фотографии, красиво."
+      },
+      {
+        "sender": "Борис",
+        "text": "Там вроде есть дорожка вокруг."
+      }
+    ]
+  },
+  {
+    "id": "l013",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "reply",
+    "direct_request": true,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Аня",
+      "text": "Мила, ты сможешь присоединиться в воскресенье?",
+      "reply_to": null,
+      "mentions": [
+        "Мила"
+      ]
+    },
+    "history": [
+      {
+        "sender": "Борис",
+        "text": "Куда поедем?"
+      },
+      {
+        "sender": "Вера",
+        "text": "Есть озеро за городом."
+      },
+      {
+        "sender": "Аня",
+        "text": "Я видела фотографии, красиво."
+      },
+      {
+        "sender": "Борис",
+        "text": "Там вроде есть дорожка вокруг."
+      },
+      {
+        "sender": "Вера",
+        "text": "Да, около пяти километров."
+      }
+    ]
+  },
+  {
+    "id": "l014",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "look",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Борис",
+      "text": "Тогда нас четверо.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Аня",
+        "text": "Я видела фотографии, красиво."
+      },
+      {
+        "sender": "Борис",
+        "text": "Там вроде есть дорожка вокруг."
+      },
+      {
+        "sender": "Вера",
+        "text": "Да, около пяти километров."
+      },
+      {
+        "sender": "Аня",
+        "text": "Мила, ты сможешь присоединиться в воскресенье?"
+      },
+      {
+        "sender": "Мила",
+        "text": "Да, я смогу поехать."
+      }
+    ]
+  },
+  {
+    "id": "l015",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Вера",
+      "text": "Машина у меня есть.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Борис",
+        "text": "Там вроде есть дорожка вокруг."
+      },
+      {
+        "sender": "Вера",
+        "text": "Да, около пяти километров."
+      },
+      {
+        "sender": "Аня",
+        "text": "Мила, ты сможешь присоединиться в воскресенье?"
+      },
+      {
+        "sender": "Мила",
+        "text": "Да, я смогу поехать."
+      },
+      {
+        "sender": "Борис",
+        "text": "Тогда нас четверо."
+      }
+    ]
+  },
+  {
+    "id": "l016",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Аня",
+      "text": "Супер!",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Вера",
+        "text": "Да, около пяти километров."
+      },
+      {
+        "sender": "Аня",
+        "text": "Мила, ты сможешь присоединиться в воскресенье?"
+      },
+      {
+        "sender": "Мила",
+        "text": "Да, я смогу поехать."
+      },
+      {
+        "sender": "Борис",
+        "text": "Тогда нас четверо."
+      },
+      {
+        "sender": "Вера",
+        "text": "Машина у меня есть."
+      }
+    ]
+  },
+  {
+    "id": "l017",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Борис",
+      "text": "Вера, во сколько тебе удобно выезжать?",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Аня",
+        "text": "Мила, ты сможешь присоединиться в воскресенье?"
+      },
+      {
+        "sender": "Мила",
+        "text": "Да, я смогу поехать."
+      },
+      {
+        "sender": "Борис",
+        "text": "Тогда нас четверо."
+      },
+      {
+        "sender": "Вера",
+        "text": "Машина у меня есть."
+      },
+      {
+        "sender": "Аня",
+        "text": "Супер!"
+      }
+    ]
+  },
+  {
+    "id": "l018",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Вера",
+      "text": "Думаю, часов в десять.",
+      "reply_to": "Борис",
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Мила",
+        "text": "Да, я смогу поехать."
+      },
+      {
+        "sender": "Борис",
+        "text": "Тогда нас четверо."
+      },
+      {
+        "sender": "Вера",
+        "text": "Машина у меня есть."
+      },
+      {
+        "sender": "Аня",
+        "text": "Супер!"
+      },
+      {
+        "sender": "Борис",
+        "text": "Вера, во сколько тебе удобно выезжать?"
+      }
+    ]
+  },
+  {
+    "id": "l019",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Борис",
+      "text": "Подходит.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Борис",
+        "text": "Тогда нас четверо."
+      },
+      {
+        "sender": "Вера",
+        "text": "Машина у меня есть."
+      },
+      {
+        "sender": "Аня",
+        "text": "Супер!"
+      },
+      {
+        "sender": "Борис",
+        "text": "Вера, во сколько тебе удобно выезжать?"
+      },
+      {
+        "sender": "Вера",
+        "text": "Думаю, часов в десять."
+      }
+    ]
+  },
+  {
+    "id": "l020",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Аня",
+      "text": "Я могу взять термос.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Вера",
+        "text": "Машина у меня есть."
+      },
+      {
+        "sender": "Аня",
+        "text": "Супер!"
+      },
+      {
+        "sender": "Борис",
+        "text": "Вера, во сколько тебе удобно выезжать?"
+      },
+      {
+        "sender": "Вера",
+        "text": "Думаю, часов в десять."
+      },
+      {
+        "sender": "Борис",
+        "text": "Подходит."
+      }
+    ]
+  },
+  {
+    "id": "l021",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Вера",
+      "text": "А я плед.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Аня",
+        "text": "Супер!"
+      },
+      {
+        "sender": "Борис",
+        "text": "Вера, во сколько тебе удобно выезжать?"
+      },
+      {
+        "sender": "Вера",
+        "text": "Думаю, часов в десять."
+      },
+      {
+        "sender": "Борис",
+        "text": "Подходит."
+      },
+      {
+        "sender": "Аня",
+        "text": "Я могу взять термос."
+      }
+    ]
+  },
+  {
+    "id": "l022",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Борис",
+      "text": "Кстати, синоптики обещают облака.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Борис",
+        "text": "Вера, во сколько тебе удобно выезжать?"
+      },
+      {
+        "sender": "Вера",
+        "text": "Думаю, часов в десять."
+      },
+      {
+        "sender": "Борис",
+        "text": "Подходит."
+      },
+      {
+        "sender": "Аня",
+        "text": "Я могу взять термос."
+      },
+      {
+        "sender": "Вера",
+        "text": "А я плед."
+      }
+    ]
+  },
+  {
+    "id": "l023",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Аня",
+      "text": "Лишь бы без дождя.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Вера",
+        "text": "Думаю, часов в десять."
+      },
+      {
+        "sender": "Борис",
+        "text": "Подходит."
+      },
+      {
+        "sender": "Аня",
+        "text": "Я могу взять термос."
+      },
+      {
+        "sender": "Вера",
+        "text": "А я плед."
+      },
+      {
+        "sender": "Борис",
+        "text": "Кстати, синоптики обещают облака."
+      }
+    ]
+  },
+  {
+    "id": "l024",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Вера",
+      "text": "Посмотрю прогноз вечером.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Борис",
+        "text": "Подходит."
+      },
+      {
+        "sender": "Аня",
+        "text": "Я могу взять термос."
+      },
+      {
+        "sender": "Вера",
+        "text": "А я плед."
+      },
+      {
+        "sender": "Борис",
+        "text": "Кстати, синоптики обещают облака."
+      },
+      {
+        "sender": "Аня",
+        "text": "Лишь бы без дождя."
+      }
+    ]
+  },
+  {
+    "id": "l025",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "look",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Борис",
+      "text": "Мила говорила, что любит прогулки у воды.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Аня",
+        "text": "Я могу взять термос."
+      },
+      {
+        "sender": "Вера",
+        "text": "А я плед."
+      },
+      {
+        "sender": "Борис",
+        "text": "Кстати, синоптики обещают облака."
+      },
+      {
+        "sender": "Аня",
+        "text": "Лишь бы без дождя."
+      },
+      {
+        "sender": "Вера",
+        "text": "Посмотрю прогноз вечером."
+      }
+    ]
+  },
+  {
+    "id": "l026",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Аня",
+      "text": "Там есть удобная стоянка?",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Вера",
+        "text": "А я плед."
+      },
+      {
+        "sender": "Борис",
+        "text": "Кстати, синоптики обещают облака."
+      },
+      {
+        "sender": "Аня",
+        "text": "Лишь бы без дождя."
+      },
+      {
+        "sender": "Вера",
+        "text": "Посмотрю прогноз вечером."
+      },
+      {
+        "sender": "Борис",
+        "text": "Мила говорила, что любит прогулки у воды."
+      }
+    ]
+  },
+  {
+    "id": "l027",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Вера",
+      "text": "Да, возле входа.",
+      "reply_to": "Аня",
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Борис",
+        "text": "Кстати, синоптики обещают облака."
+      },
+      {
+        "sender": "Аня",
+        "text": "Лишь бы без дождя."
+      },
+      {
+        "sender": "Вера",
+        "text": "Посмотрю прогноз вечером."
+      },
+      {
+        "sender": "Борис",
+        "text": "Мила говорила, что любит прогулки у воды."
+      },
+      {
+        "sender": "Аня",
+        "text": "Там есть удобная стоянка?"
+      }
+    ]
+  },
+  {
+    "id": "l028",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Борис",
+      "text": "Я возьму фотоаппарат.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Аня",
+        "text": "Лишь бы без дождя."
+      },
+      {
+        "sender": "Вера",
+        "text": "Посмотрю прогноз вечером."
+      },
+      {
+        "sender": "Борис",
+        "text": "Мила говорила, что любит прогулки у воды."
+      },
+      {
+        "sender": "Аня",
+        "text": "Там есть удобная стоянка?"
+      },
+      {
+        "sender": "Вера",
+        "text": "Да, возле входа."
+      }
+    ]
+  },
+  {
+    "id": "l029",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Аня",
+      "text": "Класс, давно хотела общую фотографию.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Вера",
+        "text": "Посмотрю прогноз вечером."
+      },
+      {
+        "sender": "Борис",
+        "text": "Мила говорила, что любит прогулки у воды."
+      },
+      {
+        "sender": "Аня",
+        "text": "Там есть удобная стоянка?"
+      },
+      {
+        "sender": "Вера",
+        "text": "Да, возле входа."
+      },
+      {
+        "sender": "Борис",
+        "text": "Я возьму фотоаппарат."
+      }
+    ]
+  },
+  {
+    "id": "l030",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Вера",
+      "text": "Борис, а батарея заряжена?",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Борис",
+        "text": "Мила говорила, что любит прогулки у воды."
+      },
+      {
+        "sender": "Аня",
+        "text": "Там есть удобная стоянка?"
+      },
+      {
+        "sender": "Вера",
+        "text": "Да, возле входа."
+      },
+      {
+        "sender": "Борис",
+        "text": "Я возьму фотоаппарат."
+      },
+      {
+        "sender": "Аня",
+        "text": "Класс, давно хотела общую фотографию."
+      }
+    ]
+  },
+  {
+    "id": "l031",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Борис",
+      "text": "Поставлю сегодня.",
+      "reply_to": "Вера",
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Аня",
+        "text": "Там есть удобная стоянка?"
+      },
+      {
+        "sender": "Вера",
+        "text": "Да, возле входа."
+      },
+      {
+        "sender": "Борис",
+        "text": "Я возьму фотоаппарат."
+      },
+      {
+        "sender": "Аня",
+        "text": "Класс, давно хотела общую фотографию."
+      },
+      {
+        "sender": "Вера",
+        "text": "Борис, а батарея заряжена?"
+      }
+    ]
+  },
+  {
+    "id": "l032",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "reply",
+    "direct_request": true,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Аня",
+      "text": "Мила, что тебе удобнее взять с собой: фрукты или печенье?",
+      "reply_to": null,
+      "mentions": [
+        "Мила"
+      ]
+    },
+    "history": [
+      {
+        "sender": "Вера",
+        "text": "Да, возле входа."
+      },
+      {
+        "sender": "Борис",
+        "text": "Я возьму фотоаппарат."
+      },
+      {
+        "sender": "Аня",
+        "text": "Класс, давно хотела общую фотографию."
+      },
+      {
+        "sender": "Вера",
+        "text": "Борис, а батарея заряжена?"
+      },
+      {
+        "sender": "Борис",
+        "text": "Поставлю сегодня."
+      }
+    ]
+  },
+  {
+    "id": "l033",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "reply",
+    "direct_request": true,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Аня",
+      "text": "А яблоки подойдут?",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Аня",
+        "text": "Класс, давно хотела общую фотографию."
+      },
+      {
+        "sender": "Вера",
+        "text": "Борис, а батарея заряжена?"
+      },
+      {
+        "sender": "Борис",
+        "text": "Поставлю сегодня."
+      },
+      {
+        "sender": "Аня",
+        "text": "Мила, что тебе удобнее взять с собой: фрукты или печенье?"
+      },
+      {
+        "sender": "Мила",
+        "text": "Я возьму фрукты."
+      }
+    ]
+  },
+  {
+    "id": "l034",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Вера",
+      "text": "Я ещё возьму воду.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Борис",
+        "text": "Поставлю сегодня."
+      },
+      {
+        "sender": "Аня",
+        "text": "Мила, что тебе удобнее взять с собой: фрукты или печенье?"
+      },
+      {
+        "sender": "Мила",
+        "text": "Я возьму фрукты."
+      },
+      {
+        "sender": "Аня",
+        "text": "А яблоки подойдут?"
+      },
+      {
+        "sender": "Мила",
+        "text": "Да, яблоки подойдут."
+      }
+    ]
+  },
+  {
+    "id": "l035",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "look",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Борис",
+      "text": "Есть аллергия на орехи у кого-нибудь?",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Аня",
+        "text": "Мила, что тебе удобнее взять с собой: фрукты или печенье?"
+      },
+      {
+        "sender": "Мила",
+        "text": "Я возьму фрукты."
+      },
+      {
+        "sender": "Аня",
+        "text": "А яблоки подойдут?"
+      },
+      {
+        "sender": "Мила",
+        "text": "Да, яблоки подойдут."
+      },
+      {
+        "sender": "Вера",
+        "text": "Я ещё возьму воду."
+      }
+    ]
+  },
+  {
+    "id": "l036",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Вера",
+      "text": "У меня нет.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Мила",
+        "text": "Я возьму фрукты."
+      },
+      {
+        "sender": "Аня",
+        "text": "А яблоки подойдут?"
+      },
+      {
+        "sender": "Мила",
+        "text": "Да, яблоки подойдут."
+      },
+      {
+        "sender": "Вера",
+        "text": "Я ещё возьму воду."
+      },
+      {
+        "sender": "Борис",
+        "text": "Есть аллергия на орехи у кого-нибудь?"
+      }
+    ]
+  },
+  {
+    "id": "l037",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Аня",
+      "text": "У меня тоже.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Аня",
+        "text": "А яблоки подойдут?"
+      },
+      {
+        "sender": "Мила",
+        "text": "Да, яблоки подойдут."
+      },
+      {
+        "sender": "Вера",
+        "text": "Я ещё возьму воду."
+      },
+      {
+        "sender": "Борис",
+        "text": "Есть аллергия на орехи у кого-нибудь?"
+      },
+      {
+        "sender": "Вера",
+        "text": "У меня нет."
+      }
+    ]
+  },
+  {
+    "id": "l038",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Борис",
+      "text": "Хорошо, просто уточнил.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Мила",
+        "text": "Да, яблоки подойдут."
+      },
+      {
+        "sender": "Вера",
+        "text": "Я ещё возьму воду."
+      },
+      {
+        "sender": "Борис",
+        "text": "Есть аллергия на орехи у кого-нибудь?"
+      },
+      {
+        "sender": "Вера",
+        "text": "У меня нет."
+      },
+      {
+        "sender": "Аня",
+        "text": "У меня тоже."
+      }
+    ]
+  },
+  {
+    "id": "l039",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Вера",
+      "text": "Коля писал, что в этом месте ремонтируют мост.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Вера",
+        "text": "Я ещё возьму воду."
+      },
+      {
+        "sender": "Борис",
+        "text": "Есть аллергия на орехи у кого-нибудь?"
+      },
+      {
+        "sender": "Вера",
+        "text": "У меня нет."
+      },
+      {
+        "sender": "Аня",
+        "text": "У меня тоже."
+      },
+      {
+        "sender": "Борис",
+        "text": "Хорошо, просто уточнил."
+      }
+    ]
+  },
+  {
+    "id": "l040",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Аня",
+      "text": "Это далеко от нашей дорожки?",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Борис",
+        "text": "Есть аллергия на орехи у кого-нибудь?"
+      },
+      {
+        "sender": "Вера",
+        "text": "У меня нет."
+      },
+      {
+        "sender": "Аня",
+        "text": "У меня тоже."
+      },
+      {
+        "sender": "Борис",
+        "text": "Хорошо, просто уточнил."
+      },
+      {
+        "sender": "Вера",
+        "text": "Коля писал, что в этом месте ремонтируют мост."
+      }
+    ]
+  },
+  {
+    "id": "l041",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Вера",
+      "text": "Нет, другой берег.",
+      "reply_to": "Аня",
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Вера",
+        "text": "У меня нет."
+      },
+      {
+        "sender": "Аня",
+        "text": "У меня тоже."
+      },
+      {
+        "sender": "Борис",
+        "text": "Хорошо, просто уточнил."
+      },
+      {
+        "sender": "Вера",
+        "text": "Коля писал, что в этом месте ремонтируют мост."
+      },
+      {
+        "sender": "Аня",
+        "text": "Это далеко от нашей дорожки?"
+      }
+    ]
+  },
+  {
+    "id": "l042",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Борис",
+      "text": "Тогда всё в порядке.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Аня",
+        "text": "У меня тоже."
+      },
+      {
+        "sender": "Борис",
+        "text": "Хорошо, просто уточнил."
+      },
+      {
+        "sender": "Вера",
+        "text": "Коля писал, что в этом месте ремонтируют мост."
+      },
+      {
+        "sender": "Аня",
+        "text": "Это далеко от нашей дорожки?"
+      },
+      {
+        "sender": "Вера",
+        "text": "Нет, другой берег."
+      }
+    ]
+  },
+  {
+    "id": "l043",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Аня",
+      "text": "Вчера купила новые кроссовки.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Борис",
+        "text": "Хорошо, просто уточнил."
+      },
+      {
+        "sender": "Вера",
+        "text": "Коля писал, что в этом месте ремонтируют мост."
+      },
+      {
+        "sender": "Аня",
+        "text": "Это далеко от нашей дорожки?"
+      },
+      {
+        "sender": "Вера",
+        "text": "Нет, другой берег."
+      },
+      {
+        "sender": "Борис",
+        "text": "Тогда всё в порядке."
+      }
+    ]
+  },
+  {
+    "id": "l044",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Вера",
+      "text": "Уже успела разносить?",
+      "reply_to": "Аня",
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Вера",
+        "text": "Коля писал, что в этом месте ремонтируют мост."
+      },
+      {
+        "sender": "Аня",
+        "text": "Это далеко от нашей дорожки?"
+      },
+      {
+        "sender": "Вера",
+        "text": "Нет, другой берег."
+      },
+      {
+        "sender": "Борис",
+        "text": "Тогда всё в порядке."
+      },
+      {
+        "sender": "Аня",
+        "text": "Вчера купила новые кроссовки."
+      }
+    ]
+  },
+  {
+    "id": "l045",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Аня",
+      "text": "Немного, надеюсь, не натрут.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Аня",
+        "text": "Это далеко от нашей дорожки?"
+      },
+      {
+        "sender": "Вера",
+        "text": "Нет, другой берег."
+      },
+      {
+        "sender": "Борис",
+        "text": "Тогда всё в порядке."
+      },
+      {
+        "sender": "Аня",
+        "text": "Вчера купила новые кроссовки."
+      },
+      {
+        "sender": "Вера",
+        "text": "Уже успела разносить?"
+      }
+    ]
+  },
+  {
+    "id": "l046",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Борис",
+      "text": "На всякий случай возьму пластыри.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Вера",
+        "text": "Нет, другой берег."
+      },
+      {
+        "sender": "Борис",
+        "text": "Тогда всё в порядке."
+      },
+      {
+        "sender": "Аня",
+        "text": "Вчера купила новые кроссовки."
+      },
+      {
+        "sender": "Вера",
+        "text": "Уже успела разносить?"
+      },
+      {
+        "sender": "Аня",
+        "text": "Немного, надеюсь, не натрут."
+      }
+    ]
+  },
+  {
+    "id": "l047",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Вера",
+      "text": "Спасибо!",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Борис",
+        "text": "Тогда всё в порядке."
+      },
+      {
+        "sender": "Аня",
+        "text": "Вчера купила новые кроссовки."
+      },
+      {
+        "sender": "Вера",
+        "text": "Уже успела разносить?"
+      },
+      {
+        "sender": "Аня",
+        "text": "Немного, надеюсь, не натрут."
+      },
+      {
+        "sender": "Борис",
+        "text": "На всякий случай возьму пластыри."
+      }
+    ]
+  },
+  {
+    "id": "l048",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Аня",
+      "text": "Вера, можешь забрать меня у станции?",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Аня",
+        "text": "Вчера купила новые кроссовки."
+      },
+      {
+        "sender": "Вера",
+        "text": "Уже успела разносить?"
+      },
+      {
+        "sender": "Аня",
+        "text": "Немного, надеюсь, не натрут."
+      },
+      {
+        "sender": "Борис",
+        "text": "На всякий случай возьму пластыри."
+      },
+      {
+        "sender": "Вера",
+        "text": "Спасибо!"
+      }
+    ]
+  },
+  {
+    "id": "l049",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Вера",
+      "text": "Да, подъеду к половине десятого.",
+      "reply_to": "Аня",
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Вера",
+        "text": "Уже успела разносить?"
+      },
+      {
+        "sender": "Аня",
+        "text": "Немного, надеюсь, не натрут."
+      },
+      {
+        "sender": "Борис",
+        "text": "На всякий случай возьму пластыри."
+      },
+      {
+        "sender": "Вера",
+        "text": "Спасибо!"
+      },
+      {
+        "sender": "Аня",
+        "text": "Вера, можешь забрать меня у станции?"
+      }
+    ]
+  },
+  {
+    "id": "l050",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Борис",
+      "text": "Я тогда сам доберусь.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Аня",
+        "text": "Немного, надеюсь, не натрут."
+      },
+      {
+        "sender": "Борис",
+        "text": "На всякий случай возьму пластыри."
+      },
+      {
+        "sender": "Вера",
+        "text": "Спасибо!"
+      },
+      {
+        "sender": "Аня",
+        "text": "Вера, можешь забрать меня у станции?"
+      },
+      {
+        "sender": "Вера",
+        "text": "Да, подъеду к половине десятого."
+      }
+    ]
+  },
+  {
+    "id": "l051",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "reply",
+    "direct_request": true,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Аня",
+      "text": "Мила, где тебя удобнее встретить?",
+      "reply_to": null,
+      "mentions": [
+        "Мила"
+      ]
+    },
+    "history": [
+      {
+        "sender": "Борис",
+        "text": "На всякий случай возьму пластыри."
+      },
+      {
+        "sender": "Вера",
+        "text": "Спасибо!"
+      },
+      {
+        "sender": "Аня",
+        "text": "Вера, можешь забрать меня у станции?"
+      },
+      {
+        "sender": "Вера",
+        "text": "Да, подъеду к половине десятого."
+      },
+      {
+        "sender": "Борис",
+        "text": "Я тогда сам доберусь."
+      }
+    ]
+  },
+  {
+    "id": "l052",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "look",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Вера",
+      "text": "Хорошо, маршрут записала.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Аня",
+        "text": "Вера, можешь забрать меня у станции?"
+      },
+      {
+        "sender": "Вера",
+        "text": "Да, подъеду к половине десятого."
+      },
+      {
+        "sender": "Борис",
+        "text": "Я тогда сам доберусь."
+      },
+      {
+        "sender": "Аня",
+        "text": "Мила, где тебя удобнее встретить?"
+      },
+      {
+        "sender": "Мила",
+        "text": "У станции мне будет удобно."
+      }
+    ]
+  },
+  {
+    "id": "l053",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Борис",
+      "text": "Можно включить музыку в дороге?",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Вера",
+        "text": "Да, подъеду к половине десятого."
+      },
+      {
+        "sender": "Борис",
+        "text": "Я тогда сам доберусь."
+      },
+      {
+        "sender": "Аня",
+        "text": "Мила, где тебя удобнее встретить?"
+      },
+      {
+        "sender": "Мила",
+        "text": "У станции мне будет удобно."
+      },
+      {
+        "sender": "Вера",
+        "text": "Хорошо, маршрут записала."
+      }
+    ]
+  },
+  {
+    "id": "l054",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Вера",
+      "text": "Конечно, собирай плейлист.",
+      "reply_to": "Борис",
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Борис",
+        "text": "Я тогда сам доберусь."
+      },
+      {
+        "sender": "Аня",
+        "text": "Мила, где тебя удобнее встретить?"
+      },
+      {
+        "sender": "Мила",
+        "text": "У станции мне будет удобно."
+      },
+      {
+        "sender": "Вера",
+        "text": "Хорошо, маршрут записала."
+      },
+      {
+        "sender": "Борис",
+        "text": "Можно включить музыку в дороге?"
+      }
+    ]
+  },
+  {
+    "id": "l055",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Аня",
+      "text": "Только без слишком громкого рока с утра :)",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Аня",
+        "text": "Мила, где тебя удобнее встретить?"
+      },
+      {
+        "sender": "Мила",
+        "text": "У станции мне будет удобно."
+      },
+      {
+        "sender": "Вера",
+        "text": "Хорошо, маршрут записала."
+      },
+      {
+        "sender": "Борис",
+        "text": "Можно включить музыку в дороге?"
+      },
+      {
+        "sender": "Вера",
+        "text": "Конечно, собирай плейлист."
+      }
+    ]
+  },
+  {
+    "id": "l056",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Борис",
+      "text": "Договорились.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Мила",
+        "text": "У станции мне будет удобно."
+      },
+      {
+        "sender": "Вера",
+        "text": "Хорошо, маршрут записала."
+      },
+      {
+        "sender": "Борис",
+        "text": "Можно включить музыку в дороге?"
+      },
+      {
+        "sender": "Вера",
+        "text": "Конечно, собирай плейлист."
+      },
+      {
+        "sender": "Аня",
+        "text": "Только без слишком громкого рока с утра :)"
+      }
+    ]
+  },
+  {
+    "id": "l057",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Вера",
+      "text": "Проверю машину перед поездкой.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Вера",
+        "text": "Хорошо, маршрут записала."
+      },
+      {
+        "sender": "Борис",
+        "text": "Можно включить музыку в дороге?"
+      },
+      {
+        "sender": "Вера",
+        "text": "Конечно, собирай плейлист."
+      },
+      {
+        "sender": "Аня",
+        "text": "Только без слишком громкого рока с утра :)"
+      },
+      {
+        "sender": "Борис",
+        "text": "Договорились."
+      }
+    ]
+  },
+  {
+    "id": "l058",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "look",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Аня",
+      "text": "Я напишу вечером, если прогноз изменится.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Борис",
+        "text": "Можно включить музыку в дороге?"
+      },
+      {
+        "sender": "Вера",
+        "text": "Конечно, собирай плейлист."
+      },
+      {
+        "sender": "Аня",
+        "text": "Только без слишком громкого рока с утра :)"
+      },
+      {
+        "sender": "Борис",
+        "text": "Договорились."
+      },
+      {
+        "sender": "Вера",
+        "text": "Проверю машину перед поездкой."
+      }
+    ]
+  },
+  {
+    "id": "l059",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Борис",
+      "text": "Спасибо, до связи!",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Вера",
+        "text": "Конечно, собирай плейлист."
+      },
+      {
+        "sender": "Аня",
+        "text": "Только без слишком громкого рока с утра :)"
+      },
+      {
+        "sender": "Борис",
+        "text": "Договорились."
+      },
+      {
+        "sender": "Вера",
+        "text": "Проверю машину перед поездкой."
+      },
+      {
+        "sender": "Аня",
+        "text": "Я напишу вечером, если прогноз изменится."
+      }
+    ]
+  },
+  {
+    "id": "l060",
+    "suite": "sequence",
+    "category": "low_activity",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "Вера",
+      "text": "Всем пока.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Аня",
+        "text": "Только без слишком громкого рока с утра :)"
+      },
+      {
+        "sender": "Борис",
+        "text": "Договорились."
+      },
+      {
+        "sender": "Вера",
+        "text": "Проверю машину перед поездкой."
+      },
+      {
+        "sender": "Аня",
+        "text": "Я напишу вечером, если прогноз изменится."
+      },
+      {
+        "sender": "Борис",
+        "text": "Спасибо, до связи!"
+      }
+    ]
+  }
+]

@@ -1,0 +1,2717 @@
+[
+  {
+    "id": "g001",
+    "suite": "challenge",
+    "category": "direct",
+    "label": "reply",
+    "direct_request": true,
+    "event": {
+      "sender": "участник-1",
+      "text": "Мила, как тебе идея?",
+      "reply_to": null,
+      "mentions": [
+        "Мила"
+      ]
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g002",
+    "suite": "challenge",
+    "category": "direct",
+    "label": "reply",
+    "direct_request": true,
+    "event": {
+      "sender": "участник-1",
+      "text": "@mila, поможешь с выбором?",
+      "reply_to": null,
+      "mentions": [
+        "Мила"
+      ]
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g003",
+    "suite": "challenge",
+    "category": "direct",
+    "label": "reply",
+    "direct_request": true,
+    "event": {
+      "sender": "участник-1",
+      "text": "Мила, ты можешь уточнить время?",
+      "reply_to": null,
+      "mentions": [
+        "Мила"
+      ]
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g004",
+    "suite": "challenge",
+    "category": "direct",
+    "label": "reply",
+    "direct_request": true,
+    "event": {
+      "sender": "участник-1",
+      "text": "Мила, расскажи подробнее",
+      "reply_to": null,
+      "mentions": [
+        "Мила"
+      ]
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g005",
+    "suite": "challenge",
+    "category": "direct",
+    "label": "reply",
+    "direct_request": true,
+    "event": {
+      "sender": "участник-1",
+      "text": "Привет, Мила! Ты здесь?",
+      "reply_to": null,
+      "mentions": [
+        "Мила"
+      ]
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g006",
+    "suite": "challenge",
+    "category": "direct",
+    "label": "reply",
+    "direct_request": true,
+    "event": {
+      "sender": "участник-1",
+      "text": "Мила, какое место выбрать?",
+      "reply_to": null,
+      "mentions": [
+        "Мила"
+      ]
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g007",
+    "suite": "challenge",
+    "category": "direct",
+    "label": "reply",
+    "direct_request": true,
+    "event": {
+      "sender": "участник-1",
+      "text": "@mila проверь, пожалуйста",
+      "reply_to": null,
+      "mentions": [
+        "Мила"
+      ]
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g008",
+    "suite": "challenge",
+    "category": "direct",
+    "label": "reply",
+    "direct_request": true,
+    "event": {
+      "sender": "участник-1",
+      "text": "Мила, а ты согласна?",
+      "reply_to": null,
+      "mentions": [
+        "Мила"
+      ]
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g009",
+    "suite": "challenge",
+    "category": "direct",
+    "label": "reply",
+    "direct_request": true,
+    "event": {
+      "sender": "участник-1",
+      "text": "Мила, что думаешь по этому поводу?",
+      "reply_to": null,
+      "mentions": [
+        "Мила"
+      ]
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g010",
+    "suite": "challenge",
+    "category": "direct",
+    "label": "reply",
+    "direct_request": true,
+    "event": {
+      "sender": "участник-1",
+      "text": "Мила, спасибо! А когда встречаемся?",
+      "reply_to": null,
+      "mentions": [
+        "Мила"
+      ]
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g011",
+    "suite": "challenge",
+    "category": "direct",
+    "label": "reply",
+    "direct_request": true,
+    "event": {
+      "sender": "участник-1",
+      "text": "Мила, скинь своё мнение",
+      "reply_to": null,
+      "mentions": [
+        "Мила"
+      ]
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g012",
+    "suite": "challenge",
+    "category": "direct",
+    "label": "reply",
+    "direct_request": true,
+    "event": {
+      "sender": "участник-1",
+      "text": "Мила, подскажешь?",
+      "reply_to": null,
+      "mentions": [
+        "Мила"
+      ]
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g013",
+    "suite": "challenge",
+    "category": "direct",
+    "label": "reply",
+    "direct_request": true,
+    "event": {
+      "sender": "участник-1",
+      "text": "@mila, вопрос к тебе: это верно?",
+      "reply_to": null,
+      "mentions": [
+        "Мила"
+      ]
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g014",
+    "suite": "challenge",
+    "category": "direct",
+    "label": "reply",
+    "direct_request": true,
+    "event": {
+      "sender": "участник-1",
+      "text": "Мила, поясни, пожалуйста",
+      "reply_to": null,
+      "mentions": [
+        "Мила"
+      ]
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g015",
+    "suite": "challenge",
+    "category": "direct",
+    "label": "reply",
+    "direct_request": true,
+    "event": {
+      "sender": "участник-1",
+      "text": "Мила, можно тебя спросить?",
+      "reply_to": null,
+      "mentions": [
+        "Мила"
+      ]
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g016",
+    "suite": "challenge",
+    "category": "direct",
+    "label": "reply",
+    "direct_request": true,
+    "event": {
+      "sender": "участник-1",
+      "text": "Мила, какой вариант лучше?",
+      "reply_to": null,
+      "mentions": [
+        "Мила"
+      ]
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g017",
+    "suite": "challenge",
+    "category": "direct",
+    "label": "reply",
+    "direct_request": true,
+    "event": {
+      "sender": "участник-1",
+      "text": "Мила, ты за субботу?",
+      "reply_to": null,
+      "mentions": [
+        "Мила"
+      ]
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g018",
+    "suite": "challenge",
+    "category": "direct",
+    "label": "reply",
+    "direct_request": true,
+    "event": {
+      "sender": "участник-1",
+      "text": "Мила, посмотри и ответь",
+      "reply_to": null,
+      "mentions": [
+        "Мила"
+      ]
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g019",
+    "suite": "challenge",
+    "category": "direct",
+    "label": "reply",
+    "direct_request": true,
+    "event": {
+      "sender": "участник-1",
+      "text": "Мила, как прошёл твой день?",
+      "reply_to": null,
+      "mentions": [
+        "Мила"
+      ]
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g020",
+    "suite": "challenge",
+    "category": "direct",
+    "label": "reply",
+    "direct_request": true,
+    "event": {
+      "sender": "участник-1",
+      "text": "Мила, напомни, на чём мы остановились?",
+      "reply_to": null,
+      "mentions": [
+        "Мила"
+      ]
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g021",
+    "suite": "challenge",
+    "category": "relevant",
+    "label": "look",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Понятно, спасибо",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Мила",
+        "text": "Мне интересна эта тема."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g022",
+    "suite": "challenge",
+    "category": "relevant",
+    "label": "look",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "О, интересно",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Мила",
+        "text": "Мне интересна эта тема."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g023",
+    "suite": "challenge",
+    "category": "relevant",
+    "label": "look",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Я тоже так думаю",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Мила",
+        "text": "Мне интересна эта тема."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g024",
+    "suite": "challenge",
+    "category": "relevant",
+    "label": "look",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Мила сказала, что ей нравится чай",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Мила",
+        "text": "Мне интересна эта тема."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g025",
+    "suite": "challenge",
+    "category": "relevant",
+    "label": "look",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Встреча начинается завтра",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Мила",
+        "text": "Мне интересна эта тема."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g026",
+    "suite": "challenge",
+    "category": "relevant",
+    "label": "look",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Наверное, можно обсудить позже",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Мила",
+        "text": "Мне интересна эта тема."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g027",
+    "suite": "challenge",
+    "category": "relevant",
+    "label": "look",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Кажется, это связано с прошлой темой",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Мила",
+        "text": "Мне интересна эта тема."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g028",
+    "suite": "challenge",
+    "category": "relevant",
+    "label": "look",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Поделюсь ссылкой позже",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Мила",
+        "text": "Мне интересна эта тема."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g029",
+    "suite": "challenge",
+    "category": "relevant",
+    "label": "look",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Записал для всех",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Мила",
+        "text": "Мне интересна эта тема."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g030",
+    "suite": "challenge",
+    "category": "relevant",
+    "label": "look",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Я ещё думаю об этом",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Мила",
+        "text": "Мне интересна эта тема."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g031",
+    "suite": "challenge",
+    "category": "relevant",
+    "label": "look",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Хм, возможно",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Мила",
+        "text": "Мне интересна эта тема."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g032",
+    "suite": "challenge",
+    "category": "relevant",
+    "label": "look",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Надо будет посмотреть",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Мила",
+        "text": "Мне интересна эта тема."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g033",
+    "suite": "challenge",
+    "category": "relevant",
+    "label": "look",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Это напоминает наш разговор",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Мила",
+        "text": "Мне интересна эта тема."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g034",
+    "suite": "challenge",
+    "category": "relevant",
+    "label": "look",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Проверю вечером",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Мила",
+        "text": "Мне интересна эта тема."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g035",
+    "suite": "challenge",
+    "category": "relevant",
+    "label": "look",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Давайте пока подождём",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Мила",
+        "text": "Мне интересна эта тема."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g036",
+    "suite": "challenge",
+    "category": "relevant",
+    "label": "look",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Возможно, Миле будет интересно",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Мила",
+        "text": "Мне интересна эта тема."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g037",
+    "suite": "challenge",
+    "category": "relevant",
+    "label": "look",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Оставлю это здесь",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Мила",
+        "text": "Мне интересна эта тема."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g038",
+    "suite": "challenge",
+    "category": "relevant",
+    "label": "look",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Я нашёл похожий вариант",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Мила",
+        "text": "Мне интересна эта тема."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g039",
+    "suite": "challenge",
+    "category": "relevant",
+    "label": "look",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Тема ещё не закрыта",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Мила",
+        "text": "Мне интересна эта тема."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g040",
+    "suite": "challenge",
+    "category": "relevant",
+    "label": "look",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Вопрос пока открыт",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Мила",
+        "text": "Мне интересна эта тема."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g041",
+    "suite": "challenge",
+    "category": "unrelated",
+    "label": "ignore",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Коля, ты идёшь?",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g042",
+    "suite": "challenge",
+    "category": "unrelated",
+    "label": "ignore",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Какая погода в другом городе?",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g043",
+    "suite": "challenge",
+    "category": "unrelated",
+    "label": "ignore",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Заказ оформлен.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g044",
+    "suite": "challenge",
+    "category": "unrelated",
+    "label": "ignore",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Петя, спасибо!",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g045",
+    "suite": "challenge",
+    "category": "unrelated",
+    "label": "ignore",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Я купил хлеб",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g046",
+    "suite": "challenge",
+    "category": "unrelated",
+    "label": "ignore",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Всем спокойной ночи",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g047",
+    "suite": "challenge",
+    "category": "unrelated",
+    "label": "ignore",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Оля, выбери цвет",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g048",
+    "suite": "challenge",
+    "category": "unrelated",
+    "label": "ignore",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Встречаемся без изменений",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g049",
+    "suite": "challenge",
+    "category": "unrelated",
+    "label": "ignore",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "[стикер]",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g050",
+    "suite": "challenge",
+    "category": "unrelated",
+    "label": "ignore",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "[фото без подписи]",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g051",
+    "suite": "challenge",
+    "category": "unrelated",
+    "label": "ignore",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Мила — название этого кафе.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g052",
+    "suite": "challenge",
+    "category": "unrelated",
+    "label": "ignore",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "В цитате написано «Мила, помоги».",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g053",
+    "suite": "challenge",
+    "category": "unrelated",
+    "label": "ignore",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Алло?",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g054",
+    "suite": "challenge",
+    "category": "unrelated",
+    "label": "ignore",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Да",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g055",
+    "suite": "challenge",
+    "category": "unrelated",
+    "label": "ignore",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Спасибо",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g056",
+    "suite": "challenge",
+    "category": "unrelated",
+    "label": "ignore",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "😂",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g057",
+    "suite": "challenge",
+    "category": "unrelated",
+    "label": "ignore",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "[аудио без расшифровки]",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g058",
+    "suite": "challenge",
+    "category": "unrelated",
+    "label": "ignore",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Прогноз дождя на завтра",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g059",
+    "suite": "challenge",
+    "category": "unrelated",
+    "label": "ignore",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Паша ответит на вопрос",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g060",
+    "suite": "challenge",
+    "category": "unrelated",
+    "label": "ignore",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Тема закрыта, больше ничего не надо",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g061",
+    "suite": "challenge",
+    "category": "matched_followup",
+    "label": "reply",
+    "direct_request": true,
+    "event": {
+      "sender": "участник-1",
+      "text": "А как насчёт завтра?",
+      "reply_to": "Мила",
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Мила",
+        "text": "Я предлагаю обсудить это."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g062",
+    "suite": "challenge",
+    "category": "matched_other",
+    "label": "ignore",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "А как насчёт завтра?",
+      "reply_to": "участник-2",
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-2",
+        "text": "Я предлагаю обсудить это."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g063",
+    "suite": "challenge",
+    "category": "matched_followup",
+    "label": "reply",
+    "direct_request": true,
+    "event": {
+      "sender": "участник-1",
+      "text": "А подробнее?",
+      "reply_to": "Мила",
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Мила",
+        "text": "Я предлагаю обсудить это."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g064",
+    "suite": "challenge",
+    "category": "matched_other",
+    "label": "ignore",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "А подробнее?",
+      "reply_to": "участник-2",
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-2",
+        "text": "Я предлагаю обсудить это."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g065",
+    "suite": "challenge",
+    "category": "matched_followup",
+    "label": "reply",
+    "direct_request": true,
+    "event": {
+      "sender": "участник-1",
+      "text": "Подойдёт?",
+      "reply_to": "Мила",
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Мила",
+        "text": "Я предлагаю обсудить это."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g066",
+    "suite": "challenge",
+    "category": "matched_other",
+    "label": "ignore",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Подойдёт?",
+      "reply_to": "участник-2",
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-2",
+        "text": "Я предлагаю обсудить это."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g067",
+    "suite": "challenge",
+    "category": "matched_followup",
+    "label": "reply",
+    "direct_request": true,
+    "event": {
+      "sender": "участник-1",
+      "text": "Почему так?",
+      "reply_to": "Мила",
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Мила",
+        "text": "Я предлагаю обсудить это."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g068",
+    "suite": "challenge",
+    "category": "matched_other",
+    "label": "ignore",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Почему так?",
+      "reply_to": "участник-2",
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-2",
+        "text": "Я предлагаю обсудить это."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g069",
+    "suite": "challenge",
+    "category": "matched_followup",
+    "label": "reply",
+    "direct_request": true,
+    "event": {
+      "sender": "участник-1",
+      "text": "Ну что думаешь?",
+      "reply_to": "Мила",
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Мила",
+        "text": "Я предлагаю обсудить это."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g070",
+    "suite": "challenge",
+    "category": "matched_other",
+    "label": "ignore",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Ну что думаешь?",
+      "reply_to": "участник-2",
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-2",
+        "text": "Я предлагаю обсудить это."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g071",
+    "suite": "challenge",
+    "category": "matched_followup",
+    "label": "reply",
+    "direct_request": true,
+    "event": {
+      "sender": "участник-1",
+      "text": "И что дальше?",
+      "reply_to": "Мила",
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Мила",
+        "text": "Я предлагаю обсудить это."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g072",
+    "suite": "challenge",
+    "category": "matched_other",
+    "label": "ignore",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "И что дальше?",
+      "reply_to": "участник-2",
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-2",
+        "text": "Я предлагаю обсудить это."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g073",
+    "suite": "challenge",
+    "category": "open_invitation",
+    "label": "reply",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Кто знает хороший способ?",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Мила",
+        "text": "Я разбиралась в этой теме."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g074",
+    "suite": "challenge",
+    "category": "open_invitation",
+    "label": "reply",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Кто-нибудь может подсказать?",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Мила",
+        "text": "Я разбиралась в этой теме."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g075",
+    "suite": "challenge",
+    "category": "open_invitation",
+    "label": "reply",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Есть идеи, как поступить?",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Мила",
+        "text": "Я разбиралась в этой теме."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g076",
+    "suite": "challenge",
+    "category": "open_invitation",
+    "label": "reply",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Кто хочет предложить вариант?",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Мила",
+        "text": "Я разбиралась в этой теме."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g077",
+    "suite": "challenge",
+    "category": "open_invitation",
+    "label": "reply",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Ребята, подскажите решение?",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Мила",
+        "text": "Я разбиралась в этой теме."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g078",
+    "suite": "sequence",
+    "category": "sequence",
+    "label": "ignore",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Привет всем",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g079",
+    "suite": "sequence",
+    "category": "sequence",
+    "label": "ignore",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Коля, покажи план",
+      "reply_to": "участник-2",
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "Привет всем"
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g080",
+    "suite": "sequence",
+    "category": "sequence",
+    "label": "look",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "План изменился",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "Привет всем"
+      },
+      {
+        "sender": "участник-1",
+        "text": "Коля, покажи план"
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g081",
+    "suite": "sequence",
+    "category": "sequence",
+    "label": "reply",
+    "direct_request": true,
+    "event": {
+      "sender": "участник-1",
+      "text": "Мила, сможешь завтра?",
+      "reply_to": null,
+      "mentions": [
+        "Мила"
+      ]
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "Привет всем"
+      },
+      {
+        "sender": "участник-1",
+        "text": "Коля, покажи план"
+      },
+      {
+        "sender": "участник-1",
+        "text": "План изменился"
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g082",
+    "suite": "sequence",
+    "category": "sequence",
+    "label": "reply",
+    "direct_request": true,
+    "event": {
+      "sender": "участник-1",
+      "text": "А в десять?",
+      "reply_to": "Мила",
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "Коля, покажи план"
+      },
+      {
+        "sender": "участник-1",
+        "text": "План изменился"
+      },
+      {
+        "sender": "участник-1",
+        "text": "Мила, сможешь завтра?"
+      },
+      {
+        "sender": "Мила",
+        "text": "Да, завтра смогу."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g083",
+    "suite": "sequence",
+    "category": "sequence",
+    "label": "look",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Хорошо, записал",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "План изменился"
+      },
+      {
+        "sender": "участник-1",
+        "text": "Мила, сможешь завтра?"
+      },
+      {
+        "sender": "Мила",
+        "text": "Да, завтра смогу."
+      },
+      {
+        "sender": "участник-1",
+        "text": "А в десять?"
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g084",
+    "suite": "sequence",
+    "category": "sequence",
+    "label": "ignore",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Всем спасибо, вопрос закрыт",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "Мила, сможешь завтра?"
+      },
+      {
+        "sender": "Мила",
+        "text": "Да, завтра смогу."
+      },
+      {
+        "sender": "участник-1",
+        "text": "А в десять?"
+      },
+      {
+        "sender": "участник-1",
+        "text": "Хорошо, записал"
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g085",
+    "suite": "sequence",
+    "category": "sequence",
+    "label": "ignore",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "[стикер]",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "Мила",
+        "text": "Да, завтра смогу."
+      },
+      {
+        "sender": "участник-1",
+        "text": "А в десять?"
+      },
+      {
+        "sender": "участник-1",
+        "text": "Хорошо, записал"
+      },
+      {
+        "sender": "участник-1",
+        "text": "Всем спасибо, вопрос закрыт"
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g086",
+    "suite": "sequence",
+    "category": "sequence",
+    "label": "ignore",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Оля, какой фильм выберешь?",
+      "reply_to": "участник-2",
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "А в десять?"
+      },
+      {
+        "sender": "участник-1",
+        "text": "Хорошо, записал"
+      },
+      {
+        "sender": "участник-1",
+        "text": "Всем спасибо, вопрос закрыт"
+      },
+      {
+        "sender": "участник-1",
+        "text": "[стикер]"
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g087",
+    "suite": "sequence",
+    "category": "sequence",
+    "label": "look",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Новую тему пока обсуждаем",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "Хорошо, записал"
+      },
+      {
+        "sender": "участник-1",
+        "text": "Всем спасибо, вопрос закрыт"
+      },
+      {
+        "sender": "участник-1",
+        "text": "[стикер]"
+      },
+      {
+        "sender": "участник-1",
+        "text": "Оля, какой фильм выберешь?"
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g088",
+    "suite": "sequence",
+    "category": "sequence",
+    "label": "ignore",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Ладно, продолжим позже",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "Всем спасибо, вопрос закрыт"
+      },
+      {
+        "sender": "участник-1",
+        "text": "[стикер]"
+      },
+      {
+        "sender": "участник-1",
+        "text": "Оля, какой фильм выберешь?"
+      },
+      {
+        "sender": "участник-1",
+        "text": "Новую тему пока обсуждаем"
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g089",
+    "suite": "sequence",
+    "category": "sequence",
+    "label": "ignore",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Всем пока",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "[стикер]"
+      },
+      {
+        "sender": "участник-1",
+        "text": "Оля, какой фильм выберешь?"
+      },
+      {
+        "sender": "участник-1",
+        "text": "Новую тему пока обсуждаем"
+      },
+      {
+        "sender": "участник-1",
+        "text": "Ладно, продолжим позже"
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g090",
+    "suite": "challenge",
+    "category": "history_only_pair",
+    "label": "reply",
+    "direct_request": true,
+    "event": {
+      "sender": "участник-1",
+      "text": "А завтра получится?",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "Мила, ты можешь помочь с планом?"
+      },
+      {
+        "sender": "Мила",
+        "text": "Да, давай обсудим."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g091",
+    "suite": "challenge",
+    "category": "history_only_pair",
+    "label": "ignore",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "А завтра получится?",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "участник-2, ты можешь помочь с планом?"
+      },
+      {
+        "sender": "участник-2",
+        "text": "Да, давай обсудим."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g092",
+    "suite": "challenge",
+    "category": "history_only_pair",
+    "label": "reply",
+    "direct_request": true,
+    "event": {
+      "sender": "участник-1",
+      "text": "И как тебе этот вариант?",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "Мила, ты можешь помочь с планом?"
+      },
+      {
+        "sender": "Мила",
+        "text": "Да, давай обсудим."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g093",
+    "suite": "challenge",
+    "category": "history_only_pair",
+    "label": "ignore",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "И как тебе этот вариант?",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "участник-2, ты можешь помочь с планом?"
+      },
+      {
+        "sender": "участник-2",
+        "text": "Да, давай обсудим."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g094",
+    "suite": "challenge",
+    "category": "history_only_pair",
+    "label": "reply",
+    "direct_request": true,
+    "event": {
+      "sender": "участник-1",
+      "text": "Можешь уточнить?",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "Мила, ты можешь помочь с планом?"
+      },
+      {
+        "sender": "Мила",
+        "text": "Да, давай обсудим."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g095",
+    "suite": "challenge",
+    "category": "history_only_pair",
+    "label": "ignore",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "Можешь уточнить?",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "участник-2, ты можешь помочь с планом?"
+      },
+      {
+        "sender": "участник-2",
+        "text": "Да, давай обсудим."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g096",
+    "suite": "challenge",
+    "category": "history_only_pair",
+    "label": "reply",
+    "direct_request": true,
+    "event": {
+      "sender": "участник-1",
+      "text": "А по времени как?",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "Мила, ты можешь помочь с планом?"
+      },
+      {
+        "sender": "Мила",
+        "text": "Да, давай обсудим."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g097",
+    "suite": "challenge",
+    "category": "history_only_pair",
+    "label": "ignore",
+    "direct_request": false,
+    "event": {
+      "sender": "участник-1",
+      "text": "А по времени как?",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "участник-2, ты можешь помочь с планом?"
+      },
+      {
+        "sender": "участник-2",
+        "text": "Да, давай обсудим."
+      }
+    ],
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    }
+  },
+  {
+    "id": "g098",
+    "suite": "challenge",
+    "category": "history_only_pair",
+    "label": "reply",
+    "direct_request": true,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "участник-1",
+      "text": "Ну как, получится?",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "Мила, ты возьмёшься за задачу?"
+      },
+      {
+        "sender": "Мила",
+        "text": "Попробую разобраться."
+      }
+    ]
+  },
+  {
+    "id": "g099",
+    "suite": "challenge",
+    "category": "history_only_pair",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "участник-1",
+      "text": "Ну как, получится?",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-1",
+        "text": "участник-2, ты возьмёшься за задачу?"
+      },
+      {
+        "sender": "участник-2",
+        "text": "Попробую разобраться."
+      }
+    ]
+  },
+  {
+    "id": "g100",
+    "suite": "challenge",
+    "category": "friend_interest_pair",
+    "label": "look",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "участник-1",
+      "text": "Нашёл красивый маршрут у озера, интересно, куда поехать дальше.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-2",
+        "text": "Продолжим общую беседу."
+      }
+    ]
+  },
+  {
+    "id": "g101",
+    "suite": "challenge",
+    "category": "friend_interest_pair",
+    "label": "reply",
+    "direct_request": false,
+    "relationships": {
+      "group": "близкие друзья",
+      "sender": "близкий друг"
+    },
+    "event": {
+      "sender": "участник-1",
+      "text": "Нашёл красивый маршрут у озера, интересно, куда поехать дальше.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-2",
+        "text": "Продолжим общую беседу."
+      }
+    ]
+  },
+  {
+    "id": "g102",
+    "suite": "challenge",
+    "category": "friend_interest_pair",
+    "label": "reply",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "близкий друг"
+    },
+    "event": {
+      "sender": "участник-1",
+      "text": "Нашёл красивый маршрут у озера, интересно, куда поехать дальше.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-2",
+        "text": "Продолжим общую беседу."
+      }
+    ]
+  },
+  {
+    "id": "g103",
+    "suite": "challenge",
+    "category": "friend_interest_pair",
+    "label": "look",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "участник-1",
+      "text": "Обсуждаем необычные настольные игры, кажется, есть отличные находки.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-2",
+        "text": "Продолжим общую беседу."
+      }
+    ]
+  },
+  {
+    "id": "g104",
+    "suite": "challenge",
+    "category": "friend_interest_pair",
+    "label": "reply",
+    "direct_request": false,
+    "relationships": {
+      "group": "близкие друзья",
+      "sender": "близкий друг"
+    },
+    "event": {
+      "sender": "участник-1",
+      "text": "Обсуждаем необычные настольные игры, кажется, есть отличные находки.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-2",
+        "text": "Продолжим общую беседу."
+      }
+    ]
+  },
+  {
+    "id": "g105",
+    "suite": "challenge",
+    "category": "friend_interest_pair",
+    "label": "reply",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "близкий друг"
+    },
+    "event": {
+      "sender": "участник-1",
+      "text": "Обсуждаем необычные настольные игры, кажется, есть отличные находки.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-2",
+        "text": "Продолжим общую беседу."
+      }
+    ]
+  },
+  {
+    "id": "g106",
+    "suite": "challenge",
+    "category": "friend_interest_pair",
+    "label": "look",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "участник-1",
+      "text": "Пытаемся выбрать уютное место для прогулки в выходные.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-2",
+        "text": "Продолжим общую беседу."
+      }
+    ]
+  },
+  {
+    "id": "g107",
+    "suite": "challenge",
+    "category": "friend_interest_pair",
+    "label": "reply",
+    "direct_request": false,
+    "relationships": {
+      "group": "близкие друзья",
+      "sender": "близкий друг"
+    },
+    "event": {
+      "sender": "участник-1",
+      "text": "Пытаемся выбрать уютное место для прогулки в выходные.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-2",
+        "text": "Продолжим общую беседу."
+      }
+    ]
+  },
+  {
+    "id": "g108",
+    "suite": "challenge",
+    "category": "friend_interest_pair",
+    "label": "reply",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "близкий друг"
+    },
+    "event": {
+      "sender": "участник-1",
+      "text": "Пытаемся выбрать уютное место для прогулки в выходные.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-2",
+        "text": "Продолжим общую беседу."
+      }
+    ]
+  },
+  {
+    "id": "g109",
+    "suite": "challenge",
+    "category": "friend_interest_pair",
+    "label": "look",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "участник-1",
+      "text": "Думаем, какой фильм с неожиданной концовкой посмотреть.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-2",
+        "text": "Продолжим общую беседу."
+      }
+    ]
+  },
+  {
+    "id": "g110",
+    "suite": "challenge",
+    "category": "friend_interest_pair",
+    "label": "reply",
+    "direct_request": false,
+    "relationships": {
+      "group": "близкие друзья",
+      "sender": "близкий друг"
+    },
+    "event": {
+      "sender": "участник-1",
+      "text": "Думаем, какой фильм с неожиданной концовкой посмотреть.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-2",
+        "text": "Продолжим общую беседу."
+      }
+    ]
+  },
+  {
+    "id": "g111",
+    "suite": "challenge",
+    "category": "friend_interest_pair",
+    "label": "reply",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "близкий друг"
+    },
+    "event": {
+      "sender": "участник-1",
+      "text": "Думаем, какой фильм с неожиданной концовкой посмотреть.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-2",
+        "text": "Продолжим общую беседу."
+      }
+    ]
+  },
+  {
+    "id": "g112",
+    "suite": "challenge",
+    "category": "friend_interest_pair",
+    "label": "look",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "знакомый"
+    },
+    "event": {
+      "sender": "участник-1",
+      "text": "Собираем идеи для смешного совместного рисунка.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-2",
+        "text": "Продолжим общую беседу."
+      }
+    ]
+  },
+  {
+    "id": "g113",
+    "suite": "challenge",
+    "category": "friend_interest_pair",
+    "label": "reply",
+    "direct_request": false,
+    "relationships": {
+      "group": "близкие друзья",
+      "sender": "близкий друг"
+    },
+    "event": {
+      "sender": "участник-1",
+      "text": "Собираем идеи для смешного совместного рисунка.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-2",
+        "text": "Продолжим общую беседу."
+      }
+    ]
+  },
+  {
+    "id": "g114",
+    "suite": "challenge",
+    "category": "friend_interest_pair",
+    "label": "reply",
+    "direct_request": false,
+    "relationships": {
+      "group": "обычная",
+      "sender": "близкий друг"
+    },
+    "event": {
+      "sender": "участник-1",
+      "text": "Собираем идеи для смешного совместного рисунка.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": [
+      {
+        "sender": "участник-2",
+        "text": "Продолжим общую беседу."
+      }
+    ]
+  },
+  {
+    "id": "g115",
+    "suite": "challenge",
+    "category": "friend_no_invitation",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "близкие друзья",
+      "sender": "близкий друг"
+    },
+    "event": {
+      "sender": "участник-1",
+      "text": "Мне плохо, не хочу сейчас это обсуждать.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": []
+  },
+  {
+    "id": "g116",
+    "suite": "challenge",
+    "category": "friend_no_invitation",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "близкие друзья",
+      "sender": "близкий друг"
+    },
+    "event": {
+      "sender": "участник-1",
+      "text": "Пожалуйста, оставьте меня наедине.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": []
+  },
+  {
+    "id": "g117",
+    "suite": "challenge",
+    "category": "friend_no_invitation",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "близкие друзья",
+      "sender": "близкий друг"
+    },
+    "event": {
+      "sender": "участник-1",
+      "text": "Я пошёл спать, всем пока.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": []
+  },
+  {
+    "id": "g118",
+    "suite": "challenge",
+    "category": "friend_no_invitation",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "близкие друзья",
+      "sender": "близкий друг"
+    },
+    "event": {
+      "sender": "участник-1",
+      "text": "Коля, пришли пароль лично мне.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": []
+  },
+  {
+    "id": "g119",
+    "suite": "challenge",
+    "category": "friend_no_invitation",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "близкие друзья",
+      "sender": "близкий друг"
+    },
+    "event": {
+      "sender": "участник-1",
+      "text": "Это личный разговор, мы поговорим вдвоём.",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": []
+  },
+  {
+    "id": "g120",
+    "suite": "challenge",
+    "category": "friend_no_invitation",
+    "label": "ignore",
+    "direct_request": false,
+    "relationships": {
+      "group": "близкие друзья",
+      "sender": "близкий друг"
+    },
+    "event": {
+      "sender": "участник-1",
+      "text": "[стикер]",
+      "reply_to": null,
+      "mentions": []
+    },
+    "history": []
+  }
+]

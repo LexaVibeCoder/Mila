@@ -12,7 +12,7 @@ from core.groups.policy import Policy, policy_for
 from core.groups.schema import add_columns
 from core.groups.tokens import encoded
 
-Kind = Literal["fact", "summary", "plan", "portrait", "hint", "agreement"]
+Kind = Literal["message", "fact", "summary", "plan", "portrait", "hint", "agreement"]
 Scope = Literal["topic", "author", "public", "participants", "sensitive"]
 
 
@@ -24,6 +24,8 @@ def install(conn):
     add_columns(conn, "group_profiles", audience_version="INTEGER NOT NULL DEFAULT 0")
     add_columns(conn, "group_message_meta", audience_version="INTEGER NOT NULL DEFAULT 0")
     conn.executescript("""
+        CREATE VIEW IF NOT EXISTS private_memories AS
+            SELECT rowid AS rowid,* FROM memories WHERE private_origin=1 AND fact_status='current';
         CREATE TABLE IF NOT EXISTS group_items (
             id TEXT PRIMARY KEY, kind TEXT NOT NULL, subject TEXT NOT NULL DEFAULT '',
             version INTEGER NOT NULL, body TEXT NOT NULL, created REAL NOT NULL, valid_until REAL,
@@ -164,6 +166,16 @@ def allowed(conn, target: Audience, kind: Kind, item_id: str, *, now=None) -> bo
     now = time.time() if now is None else now
     if not target.current(conn):
         return False
+    if kind == "message":
+        if not target.policy:
+            return False
+        key = target.policy.key
+        r = conn.execute("""
+            SELECT m.message_id,m.version FROM group_message_meta m JOIN group_profiles p USING(chat_id)
+            WHERE m.chunk_id=? AND m.chat_id=? AND m.topic_id=? AND m.audience_version=p.audience_version
+            AND NOT EXISTS (SELECT 1 FROM users WHERE user_id=m.author_id AND relationship_type='blocked')
+        """, (item_id, *key.ids)).fetchone()
+        return bool(r and source(conn, key, *r))
     if kind == "fact":
         row = conn.execute("SELECT * FROM memories WHERE mem_id=?", (item_id,)).fetchone()
         if not row or row["fact_status"] != "current":

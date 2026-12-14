@@ -1242,3 +1242,20 @@ def group_visit_tools(*, review=False) -> list:
         "parameters": {"type": "object", "properties": fields, "required": list(fields),
                        "additionalProperties": False},
     }} for name, description, fields in actions]
+
+
+def group_search_tools():
+    """Recall is bound to the current audience. No chat or user selector is accepted."""
+    from Mila_observatory.runtime import runtime_config
+
+    if not runtime_config.get("tools.search_memory", True):
+        return []
+    return [{"type": "function", "function": {
+        "name": "search_memory", "description": "Уточнить по разрешённым источникам этой беседы",
+        "parameters": {
+            "type": "object", "additionalProperties": False,
+            "properties": {"query": {"type": "string", "maxLength": 250},
+                           "source": {"type": "string", "enum": ["facts", "messages", "portraits"]}},
+            "required": ["query", "source"],
+        },
+    }}]

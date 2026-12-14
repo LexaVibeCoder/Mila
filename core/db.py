@@ -126,7 +126,7 @@ def init_db():
     from core.groups.schema import init_groups
     try:
         init_groups(conn)
-        from core.groups import archive, audience, audit, bookmarks, budget, dialog, focus, inbox, notices, outbox
+        from core.groups import archive, audience, audit, bookmarks, budget, dialog, focus, inbox, notices, outbox, recall
         archive.install(conn)
         audience.install(conn)
         audit.install(conn)
@@ -137,6 +137,7 @@ def init_db():
         outbox.install(conn)
         focus.install(conn)
         dialog.install(conn)
+        recall.install(conn)
         bookmarks.prune(conn)
         inbox.prune(conn, startup=True)
         conn.commit()
@@ -785,7 +786,7 @@ def get_or_create_memory(user_id: str, content: str, importance: float = 0.5,
         conn.create_function("memory_key", 1, _memory_key, deterministic=True)
         conn.execute("BEGIN IMMEDIATE")
         existing = conn.execute(
-            "SELECT mem_id FROM memories WHERE user_id=? AND memory_key(content)=? "
+            "SELECT mem_id FROM private_memories WHERE user_id=? AND memory_key(content)=? "
             "ORDER BY rowid LIMIT 1", (user_id, key),
         ).fetchone()
         if existing:
@@ -827,7 +828,7 @@ def get_memory(mem_id: str) -> dict | None:
 def get_fact_rows(conn, user_id: str | None = None) -> list[dict]:
     """Read facts in a stable order, including legacy rows without a type."""
     sql = (
-        "SELECT mem_id, user_id, content, importance, time FROM memories "
+        "SELECT mem_id, user_id, content, importance, time FROM private_memories "
         "WHERE (type='fact' OR type IS NULL)"
     )
     params = ()
@@ -904,7 +905,7 @@ def get_indexable_memories() -> list[dict]:
     conn = get_conn()
     try:
         rows = conn.execute(
-            "SELECT mem_id, content, faiss_id FROM memories "
+            "SELECT mem_id, content, faiss_id FROM private_memories "
             "WHERE content IS NOT NULL AND TRIM(content) != ''"
         ).fetchall()
         return [dict(r) for r in rows]
@@ -917,7 +918,7 @@ def get_pending_memories(limit: int = 500) -> list[dict]:
     conn = get_conn()
     try:
         rows = conn.execute(
-            "SELECT mem_id, content FROM memories "
+            "SELECT mem_id, content FROM private_memories "
             "WHERE faiss_id IS NULL AND content IS NOT NULL AND TRIM(content) != '' "
             "ORDER BY time ASC LIMIT ?",
             (limit,),
@@ -947,7 +948,7 @@ def count_indexable_memories() -> int:
     conn = get_conn()
     try:
         row = conn.execute(
-            "SELECT COUNT(*) AS cnt FROM memories "
+            "SELECT COUNT(*) AS cnt FROM private_memories "
             "WHERE content IS NOT NULL AND TRIM(content) != ''").fetchone()
         return int(row["cnt"] or 0)
     finally:
@@ -958,7 +959,7 @@ def count_pending_memories() -> int:
     conn = get_conn()
     try:
         row = conn.execute(
-            "SELECT COUNT(*) AS cnt FROM memories "
+            "SELECT COUNT(*) AS cnt FROM private_memories "
             "WHERE faiss_id IS NULL AND content IS NOT NULL AND TRIM(content) != ''"
         ).fetchone()
         return int(row["cnt"] or 0)
@@ -1088,7 +1089,7 @@ _MEMORY_SEARCH_ROWS = """
            COALESCE(NULLIF(users.preferred_name, ''), users.user_name) AS user_name,
            chats.chat_name AS source_chat_name,
            chat_aliases.alias AS source_chat_alias
-    FROM memories
+    FROM private_memories memories
     LEFT JOIN users ON users.user_id = memories.user_id
     LEFT JOIN chats ON chats.chat_id = memories.source_chat_id
     LEFT JOIN chat_aliases ON chat_aliases.chat_id = memories.source_chat_id
@@ -1138,7 +1139,7 @@ def search_memories_by_ids(mem_ids: list[str]) -> list[dict]:
     try:
         placeholders = ','.join('?' for _ in mem_ids)
         cur = conn.cursor()
-        cur.execute(f"SELECT * FROM memories WHERE mem_id IN ({placeholders})", mem_ids)
+        cur.execute(f"SELECT * FROM private_memories WHERE mem_id IN ({placeholders})", mem_ids)
         rows = cur.fetchall()
         return [dict(row) for row in rows]
     finally:

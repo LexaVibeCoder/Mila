@@ -43,8 +43,10 @@ async def test_speech_and_unknown_ref(reading, bot, monkeypatch, answers, target
     monkeypatch.setattr(models, "complete", request)
     assert await bot.groups.dialog.step() == 0
     assert request.await_count == len(answers)
-    tools = request.await_args.args[1]
-    assert [t["function"]["name"] for t in tools] == ["reply_in_group", "enter_rest", "mute_chat"]
+    tools = request.await_args_list[0].args[1]
+    if len(answers) == 2:
+        assert [t["function"]["name"] for t in request.await_args.args[1]] == ["reply_in_group"]
+    assert [t["function"]["name"] for t in tools] == ["reply_in_group", "enter_rest", "mute_chat", "search_memory"]
     assert tools[0]["function"]["parameters"]["properties"]["message_ref"]["enum"] == ["m1"]
     if not target:
         bot.app.sendMessage.assert_not_called()

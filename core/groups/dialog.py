@@ -7,10 +7,12 @@ import time
 import uuid
 from contextlib import closing
 
+from config import settings
 from core import db, delivery
-from core.groups import archive, attention, budget, context, focus, inbox, models, roster
+from core.groups import archive, attention, audience, budget, context, focus, inbox, models, recall, roster
+from core.groups.tokens import count, encoded
 from core.llm.persona import load_prompt
-from core.tools.executor import group_reply_tools, group_visit_tools, single_action
+from core.tools.executor import group_reply_tools, group_search_tools, group_visit_tools, single_action
 from core.needs.tracker import get_tracker
 
 log = logging.getLogger(__name__)
@@ -77,6 +79,7 @@ class Dialog:
         self.clock = clock
         self.retry_at = 0
         self.generation = None
+        self.recall = recall.Recall()
 
     def receives(self, policy, route, event):
         """Bypass Liquid entirely, including the race with a delayed parent lookup."""
@@ -100,7 +103,8 @@ class Dialog:
         """Only explicit group tools may be offered in this turn."""
         review = data is not None and self.clock() >= data.visit.renew_at
         speech = group_reply_tools(data.labels) if data and not review else []
-        return [*speech, *group_visit_tools(review=review)]
+        search = group_search_tools() if data and not review else []
+        return [*speech, *group_visit_tools(review=review), *search]
 
     async def generate(self, data):
         """Fresh model request per batch. A provider failure never counts as silence."""
@@ -114,11 +118,25 @@ class Dialog:
             return await models.complete(messages, tools, usage, limit=1024)
         message = await budget.call(data.visit.policy, "main", request)
         choice, args = single_action(message, tools)
+        if choice == "search_memory":
+            if not group_search_tools() or not data.visit.current():
+                return "forbidden_tool", {}
+            tools = [t for t in tools if t["function"]["name"] != "search_memory"]
+            hits = await self.recall.find(audience.Audience(data.visit.policy), args["source"], args["query"])
+            while hits and count(encoded(messages)) + count(encoded(tools)) + count(encoded(hits)) + 1400 > settings.MAX_CONTEXT_TOKENS:
+                hits.pop()
+            data.lookups.extend((kind, key) for kind, key, _ in hits)
+            with closing(db.get_conn()) as conn:
+                if not data.valid(conn) or not group_search_tools():
+                    return "cancelled", {}
+            messages.append({"role": "user", "content": encoded({"recall": [row for _, _, row in hits]})})
+            answer = await budget.call(data.visit.policy, "main", request)
+            choice, args = single_action(answer, tools)
         if choice == "unknown_ref":
             with closing(db.get_conn()) as conn:
                 if not data.valid(conn):
                     return "cancelled", {}
-            tools = self.tools(data)
+            tools = [t for t in self.tools(data) if t["function"]["name"] == "reply_in_group"]
             if not tools:
                 return "forbidden_tool", {}
             messages.append({"role": "user", "content": load_prompt("groups/refresh")})

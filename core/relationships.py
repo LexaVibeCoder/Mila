@@ -49,6 +49,6 @@ MEANINGFUL_CHUNK = """
 def incoming_count(conn, user_id: str) -> int:
     """Count authored messages only up to the neutral tier threshold."""
     return conn.execute(
-        f"SELECT count(*) FROM (SELECT 1 FROM chunks WHERE user_id=? "
+        f"SELECT count(*) FROM (SELECT 1 FROM private_chunks WHERE user_id=? "
         f"AND {MEANINGFUL_CHUNK} LIMIT ?)", (user_id, HISTORY_THRESHOLD)
     ).fetchone()[0]

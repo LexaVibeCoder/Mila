@@ -113,7 +113,8 @@ async def deliver_messages(
     cleans = [t for t in (bubbles or []) if (t or "").strip()]
     if not cleans:
         return DeliveryResult(ok=False, target=target, error="empty")
-    if not is_chat_target(target):
+    from core.db import is_group_chat
+    if not is_chat_target(target) or is_group_chat(target):
         return DeliveryResult(ok=False, target=target, error="invalid target")
 
     async with chat_activity(target):

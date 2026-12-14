@@ -56,3 +56,45 @@ def test_night_and_media_backfill_skip_groups(database, group):
             database.execute("UPDATE sleep_state SET completed_at=?", (last,))
         assert state.get_active_dialogs_since_last_sleep() == ["101"]
         assert [r["chat_id"] for r in state.get_active_dialogs_detail()] == ["101"]
+
+
+def test_group_activity_does_not_create_private_peers(database, group):
+    from core.events import ConversationKey, GroupRoute
+    from core.groups.schema import bind_route
+    from core.needs.tracker import NeedsTracker
+    from core.relationships import incoming_count
+
+    with database:
+        bind_route(database, GroupRoute(ConversationKey("-20"), "basic_group", "22"))
+    db.ensure_user_exists("101")
+    for chat in (group.chat_id, "-20"):
+        db.add_chunk(chat, "101", "alpha")
+    assert db.get_bot_user_id() is None
+    db.set_bot_user_id("42")
+    db.add_chunk(group.chat_id, "42", "beta")
+    assert not db.get_chat_peer_id(group.chat_id, "42")
+    assert not db.get_chats_by_last_activity()
+    assert not db.get_available_chats()
+    assert not db.get_global_last_activity()
+    assert not db.resolve_chat_alias(group.chat_id)
+    assert not db.resolve_chat_alias(db.get_chat_alias(group.chat_id))
+    assert not database.execute("SELECT 1 FROM relationship_pending").fetchone()
+    assert incoming_count(database, "101") == 0
+    assert NeedsTracker._get_seconds_since_last_msg(None) == 86400
+    db.ensure_chat_exists("101")
+    db.add_chunk("101", "101", "private")
+    assert incoming_count(database, "101") == 1
+    assert [r["chat_id"] for r in db.get_available_chats()] == ["101"]
+    assert [r["chat_id"] for r in db.get_chats_by_last_activity()] == ["101"]
+    assert database.execute("SELECT count(*) FROM relationship_pending").fetchone()[0] == 1
+
+
+async def test_private_tools_and_delivery_cannot_target_group(database, group):
+    from core.delivery import deliver_messages
+    from core.tools.executor import ToolExecutor
+
+    executor = ToolExecutor(None, None, "101", group.chat_id)
+    for params in ({}, {"chat_alias": db.get_chat_alias(group.chat_id)}, {"chat_id": group.chat_id}):
+        assert executor._resolve_target(params, allow_default=True)[0] is None
+    result = await deliver_messages(client=None, target=group.chat_id, bubbles=["alpha"], my_user_id="42")
+    assert not result.ok and result.error == "invalid target"

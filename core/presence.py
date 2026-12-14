@@ -204,7 +204,7 @@ def get_focus_last_activity_seconds() -> float | None:
     conn = get_conn()
     try:
         cur = conn.execute(
-            "SELECT time_start FROM chunks WHERE chat_id=? ORDER BY time_start DESC LIMIT 1",
+            "SELECT time_start FROM private_chunks WHERE chat_id=? ORDER BY time_start DESC LIMIT 1",
             (str(p["focus_chat_id"]),),
         )
         row = cur.fetchone()

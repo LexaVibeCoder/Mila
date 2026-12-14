@@ -122,7 +122,10 @@ class Dialog:
         with closing(db.get_conn()) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
             if not commit_read(conn, data, self.clock(), self.controller.bot.me):
-                return "cancelled"
+                parent = data.labels.get(args.get("message_ref"))
+                if parent and not inbox.message(conn, parent.key, parent.message_id):
+                    return "cancelled"
+                return "rebuild" if data.visit.current(conn) else "cancelled"
         published = await self.controller.bot.mark_group_read(data)
         for event in data.new:
             self.controller.record(attention.Signal(data.visit.policy, route, event, "focused"),
@@ -200,6 +203,14 @@ class Dialog:
             if not visit.current():
                 return 0
             outcome = await self.process(visit, through)
+            if outcome == "rebuild" and visit.current():
+                with closing(db.get_conn()) as conn:
+                    latest = inbox.boundary(conn, visit.key)
+                    updated = focus.active(conn)
+                if updated and updated.generation == visit.generation:
+                    outcome = await self.process(updated, latest)
+                    if outcome == "rebuild":
+                        outcome = "silence"
         current = focus.active()
         if current and current.generation == visit.generation and current.seen_seq == visit.seen_seq:
             if outcome in ("access_denied", "budget_exhausted", "price_unknown", "missing_key",

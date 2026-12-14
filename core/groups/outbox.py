@@ -47,6 +47,14 @@ def paused(conn, chat):
                              (chat, time.time())).fetchone())
 
 
+def limited(conn, plan) -> bool:
+    """Bound logical sends per group, with all topics sharing the window."""
+    used = conn.execute("""
+        SELECT count(*) FROM group_sends WHERE chat_id=? AND part=0 AND created>? AND turn_id!=?
+    """, (plan.key.chat_id, time.time()-60, plan.turn_id)).fetchone()[0]
+    return used >= plan.policy.options.sends_per_minute
+
+
 def previous(turn_id: str) -> str | None:
     """A consumed plan is not a request to resume a partially delivered draft."""
     with closing(db.get_conn()) as conn:
@@ -65,7 +73,7 @@ def reserve(plan, part: int) -> int | None:
     sending_id = secrets.randbelow(2**31 - 1) + 1
     with closing(db.get_conn()) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
-        if not plan.policy.current(conn=conn) or paused(conn, plan.key.chat_id):
+        if not plan.policy.current(conn=conn) or paused(conn, plan.key.chat_id) or limited(conn, plan):
             return None
         inserted = conn.execute("""
             INSERT OR IGNORE INTO group_sends(turn_id,part,total,chat_id,topic_id,policy_version,

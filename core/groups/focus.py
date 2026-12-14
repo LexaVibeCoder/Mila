@@ -19,10 +19,12 @@ def install(conn):
             generation INTEGER PRIMARY KEY, chat_id TEXT NOT NULL, topic_id TEXT NOT NULL,
             policy_version TEXT NOT NULL, started REAL NOT NULL, renew_at REAL NOT NULL,
             anchor_id TEXT NOT NULL, entry_seq INTEGER NOT NULL, seen_seq INTEGER NOT NULL DEFAULT 0,
-            ended REAL, exit_reason TEXT
+            ended REAL, exit_reason TEXT, fetched INTEGER NOT NULL DEFAULT 0
         );
         CREATE INDEX IF NOT EXISTS idx_visits_key ON group_visits(chat_id, topic_id, started);
     """)
+    from core.groups.schema import add_columns
+    add_columns(conn, "group_visits", fetched="INTEGER NOT NULL DEFAULT 0")
     presence._ensure_table(conn)
 
 

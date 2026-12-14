@@ -7,14 +7,18 @@ from config import normalize_api_base, settings
 from core.groups.budget import CallDenied
 
 
-async def complete(messages: list, tools: list, usage, *, limit=512, client=None) -> dict:
+async def complete(messages: list, tools: list, usage, *, limit=512, client=None, analyzer=None) -> dict:
     """Never borrow provider history, arbitrary extra_body, or the private pipeline logger."""
     from Mila_observatory.runtime import runtime_config
 
     config = runtime_config.get("llm", {})
+    key = settings.LLM_API_KEY
+    if analyzer is not None:
+        from core.media_models import analyzer_api_key
+        key = analyzer_api_key(analyzer)
+        config = analyzer.model_dump()
     if config.get("provider", "api") != "api":
         raise CallDenied("unsupported_provider")
-    key = settings.LLM_API_KEY
     if not key.strip():
         raise CallDenied("missing_key")
     base = normalize_api_base(config.get("api_base") or settings.LLM_API_BASE)

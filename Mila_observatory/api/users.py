@@ -104,14 +104,14 @@ def _all_user_ids(cur) -> set[str]:
                     ids.add(str(r["user_id"]))
         except Exception:
             pass
-    for table, col in (("chunks", "user_id"), ("memories", "user_id"), ("chat_members", "user_id")):
+    for table, col in (("private_chunks", "user_id"), ("memories", "user_id"), ("chat_members", "user_id")):
         try:
             for r in cur.execute(f"SELECT DISTINCT {col} FROM {table}"):
                 if r[col]:
                     ids.add(str(r[col]))
         except Exception:
             pass
-    for row in cur.execute("SELECT chat_id FROM chats WHERE chat_id!='' AND chat_id NOT GLOB '*[^0-9]*'"):
+    for row in cur.execute("SELECT chat_id FROM chats WHERE chat_kind='private' AND chat_id!='' AND chat_id NOT GLOB '*[^0-9]*'"):
         ids.add(row["chat_id"])
     return ids
 
@@ -124,7 +124,7 @@ def _stats_for(cur, user_id: str) -> dict:
     except Exception:
         pass
     try:
-        r = cur.execute("SELECT COUNT(*) c FROM chunks WHERE user_id = ?", (user_id,)).fetchone()
+        r = cur.execute("SELECT COUNT(*) c FROM private_chunks WHERE user_id = ?", (user_id,)).fetchone()
         stats["messages_count"] = r["c"] if r else 0
     except Exception:
         pass
@@ -134,7 +134,7 @@ def _stats_for(cur, user_id: str) -> dict:
     ).fetchone()[0]
     last = None
     try:
-        r = cur.execute("SELECT MAX(time_start) m FROM chunks WHERE user_id = ?", (user_id,)).fetchone()
+        r = cur.execute("SELECT MAX(time_start) m FROM private_chunks WHERE user_id = ?", (user_id,)).fetchone()
         last = r["m"] if r else None
     except Exception:
         pass
@@ -155,7 +155,7 @@ def _get_profile(cur, user_id: str) -> Optional[dict]:
         if r:
             return dict(r)
         if user_id.isascii() and user_id.isdecimal():
-            chat = cur.execute("SELECT chat_name FROM chats WHERE chat_id = ?", (user_id,)).fetchone()
+            chat = cur.execute("SELECT chat_name FROM chats WHERE chat_kind='private' AND chat_id = ?", (user_id,)).fetchone()
             if chat:
                 return {"user_id": user_id, "user_name": chat["chat_name"]}
         return None
@@ -234,7 +234,7 @@ def _user_detail(user_id: str) -> UserDetailResponse:
             chat_names = {}
         rows = cur.execute(f"""
             SELECT scope.chat_id, COUNT(c.chunk_id) AS messages_count, MAX(c.time_start) AS last_time
-            FROM ({USER_CHATS}) AS scope LEFT JOIN chunks c ON c.chat_id=scope.chat_id
+            FROM ({USER_CHATS}) AS scope LEFT JOIN private_chunks c ON c.chat_id=scope.chat_id
             GROUP BY scope.chat_id ORDER BY last_time DESC, scope.chat_id
         """, {"user_id": user_id})
         for row in rows:
@@ -287,7 +287,7 @@ def _recent_messages(cur, chat_names: dict, user_id: str, limit: int, offset: in
         has_kind = "kind" in cols
         kind_sel = "kind" if has_kind else "'text' AS kind"
         rows = cur.execute(
-            f"SELECT chunk_id, chat_id, content, {kind_sel}, time_start FROM chunks "
+            f"SELECT chunk_id, chat_id, content, {kind_sel}, time_start FROM private_chunks "
             f"WHERE user_id = ? ORDER BY time_start DESC LIMIT ? OFFSET ?",
             (user_id, limit, offset)).fetchall()
         for r in rows:
@@ -492,7 +492,7 @@ async def list_user_messages(
         except Exception:
             chat_names = {}
         try:
-            total = cur.execute("SELECT COUNT(*) c FROM chunks WHERE user_id = ?", (user_id,)).fetchone()["c"]
+            total = cur.execute("SELECT COUNT(*) c FROM private_chunks WHERE user_id = ?", (user_id,)).fetchone()["c"]
         except Exception:
             total = 0
         offset = (page - 1) * limit

@@ -17,6 +17,11 @@ def init_groups(conn: sqlite3.Connection) -> None:
     """Install on first run or migrate without inferring chat types from IDs."""
     conn.executescript("""
         BEGIN IMMEDIATE;
+        CREATE TABLE IF NOT EXISTS group_access (
+            chat_id TEXT PRIMARY KEY,
+            mode TEXT NOT NULL DEFAULT 'off' CHECK(mode IN ('off', 'shadow', 'active')),
+            version INTEGER NOT NULL DEFAULT 1
+        );
         CREATE TABLE IF NOT EXISTS group_profiles (
             chat_id TEXT PRIMARY KEY REFERENCES chats(chat_id) ON DELETE CASCADE,
             telegram_group_id TEXT NOT NULL,

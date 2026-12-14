@@ -36,7 +36,8 @@ def init_groups(conn: sqlite3.Connection) -> None:
         );
     """)
     # All historical records belong to the legacy (private/test) path.
-    add_columns(conn, "group_profiles", sync_offset="INTEGER NOT NULL DEFAULT 0",
+    add_columns(conn, "group_profiles", group_class="TEXT NOT NULL DEFAULT 'unknown'",
+                sync_offset="INTEGER NOT NULL DEFAULT 0",
                 sync_started="REAL", sync_due="REAL NOT NULL DEFAULT 0",
                 roster_complete="INTEGER NOT NULL DEFAULT 0")
     add_columns(conn, "users", actor_kind="TEXT NOT NULL DEFAULT 'user'")

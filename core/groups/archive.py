@@ -6,7 +6,7 @@ from contextlib import closing
 
 from core import db
 from core.events import GroupEvent
-from core.groups import inbox
+from core.groups import exchanges, inbox
 from core.groups.attention import mentions_account
 from core.groups.tokens import count
 from core.memory.message_archive import record_message
@@ -72,6 +72,7 @@ def save(conn, event, me, *, generation=None, now=None) -> str | None:
           generation, direct, own, event.forwarded, event.quoted, event.automatic, bool(event.service),
           receipt[0] if receipt else None, event.audience_version))
     conn.execute("UPDATE group_inbox SET body=NULL, chunk_id=? WHERE seq=?", (chunk, event.seq))
+    exchanges.observe(conn, event.key, event.message_id)
     return chunk
 
 

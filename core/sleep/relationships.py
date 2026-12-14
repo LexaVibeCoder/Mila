@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 
 from core.db import get_bot_user_id, get_conn, record_attitude
+from core.groups import budget, exchanges
 from core.llm.alerts import report_llm_failure
 from core.llm.decision import decide_choice, decision_model_config
 from core.llm.persona import load_prompt
@@ -17,11 +18,12 @@ DECAY_PERIOD = timedelta(days=30)
 BATCH_SIZE = 48
 
 
-async def _assess(client, messages):
+async def _assess(client, messages, *, usage=None):
     return await decide_choice(
         client, decision_model_config(), {"dialogue": messages}, "relationship",
         load_prompt("relationship/assessment"),
         {"closer": "Сближение", "further": "Отдаление", "insufficient": "Недостаточно оснований"},
+        usage=usage,
     )
 
 
@@ -47,6 +49,9 @@ def _decay_anchor(conn, peer):
                (SELECT decay_through FROM relationship_progress WHERE user_id=?) AS accounted
     """, (peer, peer, peer)).fetchone()
     dates = []
+    last = conn.execute("SELECT max(contact) FROM current_exchanges WHERE peer=?", (peer,)).fetchone()[0]
+    if last:
+        dates.append(datetime.fromtimestamp(last, timezone.utc))
     for raw in row:
         if raw:
             try:
@@ -63,7 +68,7 @@ async def process_relationships(session_id: str) -> tuple[bool, str]:
     night = (now - timedelta(hours=12)).date().isoformat()
     own_id = get_bot_user_id()
     with closing(get_conn()) as conn:
-        for row in conn.execute("SELECT user_id FROM users WHERE sentiment!=0 AND user_id!=?",
+        for row in conn.execute("SELECT user_id FROM users WHERE sentiment!=0 AND user_id!=? AND actor_kind='user' AND relationship_type!='blocked'",
                                 (own_id or "",)).fetchall():
             peer = row["user_id"]
             anchor = _decay_anchor(conn, peer)
@@ -74,13 +79,17 @@ async def process_relationships(session_id: str) -> tuple[bool, str]:
             return True, "Decision model or account identity unavailable"
         # Freeze the upper bound before waiting for any model requests.
         end = conn.execute("SELECT coalesce(max(id),0) FROM relationship_pending").fetchone()[0]
+        upper = conn.execute("SELECT coalesce(max(read_seq),0) FROM group_message_meta").fetchone()[0]
         peers = conn.execute("""
-            SELECT DISTINCT p.chat_id FROM relationship_pending p
-            JOIN users u ON u.user_id=p.chat_id
+            SELECT DISTINCT p.chat_id FROM (
+                SELECT chat_id FROM relationship_pending WHERE id<=?
+                UNION SELECT peer FROM current_exchanges WHERE assessed IS NULL AND in_seq<=? AND out_seq<=?
+            ) p JOIN users u ON u.user_id=p.chat_id
             LEFT JOIN relationship_progress r ON r.user_id=p.chat_id
-            WHERE p.id<=? AND p.chat_id!=? AND coalesce(r.assessed_day,'')!=?
+            WHERE p.chat_id!=? AND coalesce(r.assessed_day,'')!=?
+            AND u.actor_kind='user' AND u.relationship_type!='blocked'
             ORDER BY p.chat_id
-        """, (end, own_id, night)).fetchall()
+        """, (end, upper, upper, own_id, night)).fetchall()
 
     if not peers:
         return True, "No new dialogue segments"
@@ -95,12 +104,29 @@ async def process_relationships(session_id: str) -> tuple[bool, str]:
                     ORDER BY p.id LIMIT ?
                 """, (peer, end, peer, own_id, BATCH_SIZE)).fetchall()
                 manual = _last_manual_id(conn, peer)
-            if not rows:
+                grouped, refs, policies = exchanges.collect(conn, peer, through=upper)
+            if not rows and not refs:
                 continue
             messages = [{"speaker": "Мила" if r["user_id"] == own_id else "Собеседник",
                          "text": r["text"]} for r in rows]
+            if grouped:
+                messages = [{**m, "place": "private"} for m in messages] + grouped
+
+            async def assess_groups(usage):
+                with closing(get_conn()) as current:
+                    if not exchanges.valid(current, peer, refs):
+                        raise budget.CallDenied("cancelled")
+                return await _assess(client, messages, usage=usage)
+
             try:
-                signal = await _assess(client, messages)
+                if policies:
+                    signal = await budget.call(policies[0], "night", assess_groups, interactive=False,
+                                               additional=policies[1:], timeout=20)
+                else:
+                    signal = await _assess(client, messages)
+            except budget.CallDenied:
+                failures += 1
+                continue
             except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as exc:
                 # A failed optional decision leaves the segment queued for the next sleep.
                 if failures == 0:
@@ -108,7 +134,8 @@ async def process_relationships(session_id: str) -> tuple[bool, str]:
                 failures += 1
                 continue
             stage_operation(session_id, "signal", "relationships", peer, {
-                "signal": signal, "through": rows[-1]["id"], "night": night, "manual": manual,
+                "signal": signal, "through": rows[-1]["id"] if rows else 0, "night": night,
+                "manual": manual, "exchanges": refs,
             })
     return True, f"Relationship decisions deferred: {failures}"
 
@@ -117,14 +144,20 @@ def apply_relationship(conn, operation: str, peer: str, payload: dict) -> None:
     """Apply a staged change using the same transaction as the applied flag."""
     row = conn.execute("SELECT sentiment, relationship_type FROM users WHERE user_id=?",
                        (peer,)).fetchone()
-    if not row:
+    if not row or row["relationship_type"] == "blocked":
         return
     old = float(row["sentiment"] or 0)
     if operation == "signal":
+        refs = payload.get("exchanges", [])
+        if (not exchanges.valid(conn, peer, refs) or conn.execute(
+                "SELECT 1 FROM relationship_progress WHERE user_id=? AND assessed_day=?",
+                (peer, payload["night"])).fetchone()):
+            return
         consumed = conn.execute("DELETE FROM relationship_pending WHERE chat_id=? AND id<=?",
                                 (peer, payload["through"])).rowcount
-        if not consumed:
+        if not consumed and not refs:
             return
+        exchanges.consume(conn, refs, payload["night"])
         conn.execute("""
             INSERT INTO relationship_progress(user_id, assessed_day) VALUES (?,?)
             ON CONFLICT(user_id) DO UPDATE SET assessed_day=excluded.assessed_day

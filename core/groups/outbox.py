@@ -99,10 +99,15 @@ def _settle(conn, row, result):
     """, (result.status, result.temporary_id or None, result.confirmed_id or None,
           time.time(), row["turn_id"], row["part"])).rowcount
     if ok and result.status == "confirmed":
-        from core.groups import focus
+        from core.groups import exchanges, focus
         from core.needs.tracker import get_tracker
         if row["generation"] is not None:
             focus.contact(conn, row["generation"], time.time())
+        if result.confirmed_id and conn.execute("""
+            UPDATE group_message_meta SET turn_id=? WHERE chat_id=? AND topic_id=? AND message_id=?
+            AND outgoing=1 AND author_kind='self'
+        """, (row["turn_id"], row["chat_id"], row["topic_id"], result.confirmed_id)).rowcount:
+            exchanges.observe(conn, ConversationKey(row["chat_id"], row["topic_id"]), result.confirmed_id)
         get_tracker().group_activity(spoke=True)
     return result.status if ok else row["status"]
 

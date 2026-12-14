@@ -53,6 +53,7 @@ class GroupController:
         self.spawn(roster.run(self))
         self.spawn(dispatch.run(self))
         self.spawn(self.dialog.run())
+        self.spawn(focus.monitor(self))
 
     async def enter(self, notice):
         """A focus transition needs a validated, current notification."""

@@ -44,7 +44,7 @@ async def test_speech_and_unknown_ref(reading, bot, monkeypatch, answers, target
     assert await bot.groups.dialog.step() == 0
     assert request.await_count == len(answers)
     tools = request.await_args.args[1]
-    assert [t["function"]["name"] for t in tools] == ["reply_in_group"]
+    assert [t["function"]["name"] for t in tools] == ["reply_in_group", "enter_rest", "mute_chat"]
     assert tools[0]["function"]["parameters"]["properties"]["message_ref"]["enum"] == ["m1"]
     if not target:
         bot.app.sendMessage.assert_not_called()
@@ -73,5 +73,5 @@ async def test_vanished_parent_is_terminal(reading, bot, database, invitation):
 async def test_revoked_tool(reading, bot, invitation, runtime):
     turn = delivery.TurnContext.for_group(reading, invitation.route)
     runtime.set("tools.send_message", False)
-    assert not bot.groups.dialog.tools(reading)
+    assert "reply_in_group" not in str(bot.groups.dialog.tools(reading))
     assert not turn.group_plan("plain_text", {"text": "line"})

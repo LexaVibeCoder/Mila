@@ -29,6 +29,7 @@ class NeedsTracker:
         self._model_loaded = False
         self._load_error = None
 
+        self._group_effect_at = {}
         #  cache for get_needs
         self._cached_needs = None
         self._cache_key = None
@@ -129,6 +130,18 @@ class NeedsTracker:
             lines.append("You are bored. Maybe you should write something or dig into your memory.")
 
         return "\n".join(lines)
+
+    def group_activity(self, *, spoke: bool, now: float | None = None):
+        """One effect per minute and activity type. Background decisions never call this."""
+        now = time.time() if now is None else now
+        if now - self._group_effect_at.get(spoke, float("-inf")) < 60:
+            return
+        self._group_effect_at[spoke] = now
+        if spoke:
+            self.apply_action_effect("send_message")
+        else:
+            self._boredom_offset = max(self._boredom_offset - .03, -.5)
+            self._cached_needs = None
 
     def apply_action_effect(self, action_type: str):
         if action_type == "send_message":

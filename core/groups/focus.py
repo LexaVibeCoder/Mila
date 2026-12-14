@@ -1,6 +1,8 @@
 """One account-wide focus. Compare and transition in the same short SQLite write."""
 from __future__ import annotations
 
+import asyncio
+import logging
 import time
 from contextlib import closing, nullcontext
 from dataclasses import dataclass
@@ -24,7 +26,8 @@ def install(conn):
         CREATE INDEX IF NOT EXISTS idx_visits_key ON group_visits(chat_id, topic_id, started);
     """)
     from core.groups.schema import add_columns
-    add_columns(conn, "group_visits", fetched="INTEGER NOT NULL DEFAULT 0")
+    add_columns(conn, "group_visits", fetched="INTEGER NOT NULL DEFAULT 0", exit_seq="INTEGER",
+                routed="INTEGER NOT NULL DEFAULT 0")
     presence._ensure_table(conn)
 
 
@@ -74,8 +77,11 @@ def active(conn=None) -> Visit | None:
 
 def close_visit(conn, generation, reason: str) -> None:
     """Revoke this visit's holds without consuming unprocessed messages."""
-    conn.execute("UPDATE group_visits SET ended=?, exit_reason=? WHERE generation=? AND ended IS NULL",
-                 (time.time(), reason, generation))
+    conn.execute("""
+        UPDATE group_visits SET ended=?,exit_reason=?,exit_seq=(
+            SELECT max(seq) FROM group_inbox WHERE chat_id=group_visits.chat_id AND topic_id=group_visits.topic_id
+        ) WHERE generation=? AND ended IS NULL
+    """, (time.time(), reason, generation))
     inbox.release(conn, f"visit-{generation}")
 
 
@@ -143,3 +149,99 @@ def leave(generation: int, reason: str) -> bool:
         close_visit(conn, generation, reason)
     presence.changed()
     return True
+
+
+def idle_deadline(visit: Visit) -> float:
+    """Only substantive contact extends the initial ninety-second reading period."""
+    from config import settings
+    return (visit.last_contact + getattr(settings, "DIALOG_IDLE_TIMEOUT_SECONDS", 300)
+            if visit.last_contact else visit.started + 90)
+
+
+def contact(conn, generation: int, now: float):
+    """Late delivery receipts cannot extend an unrelated or already closed visit."""
+    return conn.execute("""
+        UPDATE presence_state SET last_contact=max(coalesce(last_contact,0),?)
+        WHERE generation=? AND state='dialog' AND focus_topic_id IS NOT NULL
+    """, (now, generation)).rowcount
+
+
+def renew(visit: Visit, now: float):
+    """Require a fresh explicit decision at every fifteen-minute boundary."""
+    with closing(db.get_conn()) as conn, conn:
+        return bool(conn.execute("""
+            UPDATE group_visits SET renew_at=? WHERE generation=? AND ended IS NULL AND renew_at<=?
+        """, (now+900, visit.generation, now)).rowcount)
+
+
+def revoke(conn, chat_id: str, reason: str) -> None:
+    """Cancel live capabilities in the same transaction as the policy change."""
+    notices.purge(conn, chat_id)
+    conn.execute("DELETE FROM group_cooldowns WHERE chat_id=?", (chat_id,))
+    conn.execute("UPDATE group_visits SET routed=1 WHERE chat_id=?", (chat_id,))
+    row = conn.execute("SELECT generation FROM presence_state WHERE id=1 AND focus_chat_id=? "
+                       "AND focus_topic_id IS NOT NULL", (chat_id,)).fetchone()
+    if row:
+        close_visit(conn, row[0], reason)
+        conn.execute("""
+            UPDATE presence_state SET state='rest', focus_chat_id=NULL, focus_topic_id=NULL,
+                focus_user_name=NULL, note='', last_contact=NULL, generation=generation+1, updated_at=?
+            WHERE id=1
+        """, (datetime.now(timezone.utc).isoformat(),))
+
+
+async def route_tail(controller):
+    """Reclassify only fresh unconsumed arrivals, once, in the mode after a visit."""
+    from core.groups import roster
+    from core.groups.attention import awake
+
+    with closing(db.get_conn()) as conn:
+        row = conn.execute("""
+            SELECT * FROM group_visits WHERE ended IS NOT NULL AND routed=0 ORDER BY ended LIMIT 1
+        """).fetchone()
+    if not row:
+        return
+    key = ConversationKey(row["chat_id"], row["topic_id"])
+    policy = policy_for(key)
+    events = []
+    if (policy and policy.active and policy.version == row["policy_version"] and awake()
+            and row["exit_reason"] not in ("sleep", "restart", "muted", "access_denied")):
+        with closing(db.get_conn()) as conn:
+            events = inbox.timeline(conn, key, after=max(row["entry_seq"], row["seen_seq"]),
+                                    through=row["exit_seq"])
+        events = [e for e in events if e.candidate and time.time()-e.received < notices.DIRECT_TTL]
+    with closing(db.get_conn()) as conn, conn:
+        if not conn.execute("UPDATE group_visits SET routed=1 WHERE generation=? AND routed=0",
+                            (row["generation"],)).rowcount:
+            return
+    if events and policy.current():
+        route = await roster.resolve_route(controller.bot.app, key)
+        if route:
+            for event in events:
+                if controller.stopped or not policy.current():
+                    break
+                await controller.on_candidate(policy, route, event)
+
+
+async def monitor(controller):
+    """Enforce deadlines during slow calls and notice cross-process policy changes."""
+    from core.groups.attention import awake
+    from core.groups.queue import focus_snapshot
+    while not controller.stopped:
+        try:
+            chat, topic, generation = focus_snapshot()
+            if topic is not None:
+                visit = active()
+                reason = None
+                if not awake():
+                    reason = "sleep"
+                elif not visit:
+                    reason = "policy_changed"
+                elif time.time() >= idle_deadline(visit):
+                    reason = "idle" if visit.last_contact else "silent_timeout"
+                if reason and leave(generation, reason):
+                    controller.focus_changed.set()
+            await route_tail(controller)
+        except Exception as exc:
+            logging.getLogger(__name__).error("Visit check deferred (%s)", type(exc).__name__)
+        await asyncio.sleep(2)

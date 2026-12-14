@@ -1186,6 +1186,9 @@ def single_action(message: dict, tools: list[dict]) -> tuple[str, dict]:
             if rule.get("type") == "string" and (not isinstance(value, str) or
                     len(value) > rule.get("maxLength", 4096) or field != "note" and not value.strip()):
                 return "invalid_arguments", {}
+            if rule.get("type") == "integer" and (type(value) is not int or
+                    not rule["minimum"] <= value <= rule["maximum"]):
+                return "invalid_arguments", {}
             if "enum" in rule and value not in rule["enum"]:
                 return ("wrong_target" if field == "chat_alias" else "unknown_ref"), {}
         return name, args
@@ -1215,3 +1218,23 @@ def group_reply_tools(labels: dict) -> list:
             "required": ["message_ref", "text"],
         },
     }}]
+
+
+def group_visit_tools(*, review=False) -> list:
+    """Only the current visit can be closed, extended or muted."""
+    from Mila_observatory.runtime import runtime_config
+
+    flags = runtime_config.get("tools", {})
+    actions = []
+    if flags.get("presence", True):
+        actions.append(("enter_rest", "Выйти из этой беседы", {}))
+        if review:
+            actions.append(("stay_in_group", "Остаться в этой беседе ещё на один период", {}))
+    if flags.get("mute_chat", True):
+        actions.append(("mute_chat", "Выйти и заглушить всю эту группу на указанное время",
+                        {"duration_minutes": {"type": "integer", "minimum": 1, "maximum": 1440}}))
+    return [{"type": "function", "function": {
+        "name": name, "description": description,
+        "parameters": {"type": "object", "properties": fields, "required": list(fields),
+                       "additionalProperties": False},
+    }} for name, description, fields in actions]

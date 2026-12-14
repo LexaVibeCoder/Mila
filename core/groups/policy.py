@@ -110,6 +110,10 @@ def configure_group(chat_id: str, options: GroupOptions, *, expected_version: in
         row = conn.execute("SELECT version FROM group_access WHERE chat_id=?", (chat_id,)).fetchone()
         if expected_version is not None and (row[0] if row else 0) != expected_version:
             raise ValueError("Access changed")
+        if row:
+            from core.groups import focus
+            reason = "muted" if options.mute_until > time.time() else "policy_changed"
+            focus.revoke(conn, chat_id, reason)
         return conn.execute("""
             INSERT INTO group_access(chat_id, mode, options) VALUES(?,?,?)
             ON CONFLICT(chat_id) DO UPDATE SET mode=excluded.mode, options=excluded.options,

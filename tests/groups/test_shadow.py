@@ -33,7 +33,7 @@ async def test_shadow_chain_without_live_effects(shadow, database, telegram, mon
     before = focus_snapshot()
     await shadow.resolve(shadow.bot.app, telegram())
     await drain(shadow.decisions)
-    shadow.notices.clock = lambda: shadow.decisions.clock() + 3
+    shadow.notices.clock = lambda: shadow.decisions.clock() + 16  # include the high-fatigue delay
 
     async def answer(messages, tools, usage):
         args = {"chat_alias": json.loads(messages[-1]["content"])["chat_alias"]}

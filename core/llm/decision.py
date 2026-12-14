@@ -12,7 +12,7 @@ def decision_model_config() -> dict | None:
     return None
 
 
-async def decide_choice(client, config, state, question, instructions, criteria) -> str:
+async def decide_choice(client, config, state, question, instructions, criteria, *, usage=None) -> str:
     """Ask one choice question and validate the returned choice."""
     base = config["api_base"].strip().rstrip("/")
     if not base or base == "https://openrouter.ai/api/v1":
@@ -29,7 +29,10 @@ async def decide_choice(client, config, state, question, instructions, criteria)
         },
     )
     response.raise_for_status()
-    answer = response.json()["answers"][question]
+    data = response.json()
+    if usage is not None:
+        usage(data.get("usage") or {})
+    answer = data["answers"][question]
     if answer.get("type") != "choice" or answer.get("choice") not in criteria:
         raise ValueError("Invalid Decisions API choice")
     return answer["choice"]

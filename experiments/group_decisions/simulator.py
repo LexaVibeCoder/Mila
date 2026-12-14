@@ -113,6 +113,7 @@ class TraceStep:
     event: TDLibEvent | None
     state: Snapshot
     effects: tuple[TDLibEffect, ...]
+    failure: str | None = None
 
 
 @dataclass(order=True)
@@ -134,6 +135,7 @@ class Simulator:
         self._trace: list[TraceStep] = []
         self._received = 0
         self._running = False
+        self._failed = False
         self._on_update = on_update
         self.tdlib = TDLibStub(lambda: self._running)
 
@@ -166,13 +168,21 @@ class Simulator:
 
     def schedule_update(self, at: int, event: TDLibEvent) -> None:
         """Schedule a synthetic TDLib update for the configured handler."""
+        self._schedule_update(at, event, self._on_update)
+
+    def _schedule_update(
+        self,
+        at: int,
+        event: TDLibEvent,
+        on_update: Callable[["Simulator", TDLibEvent], None] | None,
+    ) -> None:
         if not isinstance(event, TDLibEvent):
             raise TypeError("event must be a TDLibEvent")
 
         def receive(sim: Simulator) -> None:
             sim._received += 1
-            if sim._on_update is not None:
-                sim._on_update(sim, event)
+            if on_update is not None:
+                on_update(sim, event)
 
         self._schedule(at, "tdlib", receive, event)
 
@@ -183,6 +193,8 @@ class Simulator:
         callback: Callable[["Simulator"], None],
         event: TDLibEvent | None = None,
     ) -> None:
+        if self._failed:
+            raise RuntimeError("cannot schedule actions after a failed callback")
         self._validate_time(at)
         _validate_id(name, "action name")
         if not callable(callback):
@@ -193,6 +205,8 @@ class Simulator:
         """Run through a tick inclusively, or until no action remains."""
         if self._running:
             raise RuntimeError("cannot run the simulator inside a scheduled action")
+        if self._failed:
+            raise RuntimeError("cannot resume after a failed callback")
         if until is not None:
             self._validate_time(until)
         self._running = True
@@ -201,15 +215,23 @@ class Simulator:
                 entry = heappop(self._pending)
                 self._now = entry.at
                 effects_before = len(self.tdlib._effects)
-                entry.callback(self)
-                self._trace.append(TraceStep(
-                    at=self.now,
-                    order=entry.order,
-                    action=entry.name,
-                    event=entry.event,
-                    state=self.snapshot(),
-                    effects=tuple(self.tdlib._effects[effects_before:]),
-                ))
+                failure = None
+                try:
+                    entry.callback(self)
+                except BaseException as exc:
+                    self._failed = True
+                    failure = type(exc).__name__
+                    raise
+                finally:
+                    self._trace.append(TraceStep(
+                        at=self.now,
+                        order=entry.order,
+                        action=entry.name,
+                        event=entry.event,
+                        state=self.snapshot(),
+                        effects=tuple(self.tdlib._effects[effects_before:]),
+                        failure=failure,
+                    ))
             if until is not None:
                 self._now = until
         finally:
@@ -226,6 +248,12 @@ def saved_updates(dataset: str) -> tuple[TDLibEvent, ...]:
     )
 
 
+def print_trace(trace: tuple[TraceStep, ...]) -> None:
+    """Write a trace as JSON Lines to standard output."""
+    for step in trace:
+        print(json.dumps(asdict(step), ensure_ascii=False))
+
+
 def main() -> int:
     """Print a deterministic JSON Lines trace of a saved dataset."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -238,8 +266,7 @@ def main() -> int:
     simulator = Simulator()
     for at, event in enumerate(updates):
         simulator.schedule_update(at, event)
-    for step in simulator.run():
-        print(json.dumps(asdict(step), ensure_ascii=False))
+    print_trace(simulator.run())
     return 0
 
 

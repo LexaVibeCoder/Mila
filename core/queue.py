@@ -373,6 +373,17 @@ class MessageCoordinate:
         # so Mila never saw the user's name).
         user_id = self._chat_user.get(chat_id, bot.pipeline.user_id)
 
+        # A group focus never enters the private transcript or the private history loader.
+        snapshot = get_presence()
+        if snapshot.get("focus_topic_id") is not None:
+            from core.groups.private import choose
+            if not await choose(bot, client, chat_id, user_id, batch_text, snapshot,
+                                lambda: self._interrupted(chat_id, event, allow_typing_abort)):
+                if event.is_set():
+                    self._restore_pending(chat_id, pending, media)
+                    return True
+                return False
+
         # Compress context before processing (oldest messages → summary).
         await bot._compress_context(chat_id)
 
@@ -416,6 +427,8 @@ class MessageCoordinate:
                 presence_snapshot = get_presence()
             except Exception:
                 presence_snapshot = {"state": "rest"}
+            if presence_snapshot.get("focus_topic_id") is not None:
+                return False
             turn = TurnContext(
                 turn_id=uuid.uuid4().hex,
                 chat_id=chat_id,
@@ -435,7 +448,7 @@ class MessageCoordinate:
                     if allow_typing_abort and self._should_abort_for_typing(focus):
                         return "focus typing"
                 current = get_presence()
-                for key in ("state", "focus_chat_id", "updated_at"):
+                for key in ("state", "focus_chat_id", "focus_topic_id", "generation", "updated_at"):
                     if current.get(key) != turn.presence.get(key):
                         return "presence changed"
                 return None

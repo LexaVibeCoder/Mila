@@ -219,7 +219,7 @@ class MilaUserbot:
                 if online != should_be_online:
                     accepted = await set_online(self.app, should_be_online)
                     online = should_be_online if accepted else None
-                if should_be_online:
+                if should_be_online and presence.get("focus_topic_id") is None:
                     focus_key = (focus, presence["updated_at"])
                     if read_focus != focus_key and await mark_chat_read(
                         self.app, int(focus), still_focused=lambda: is_in_dialog_with(focus),

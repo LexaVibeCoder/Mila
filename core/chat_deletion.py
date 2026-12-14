@@ -28,7 +28,7 @@ USER_CHATS = """
 
 _CHAT_TABLES = (
     "chat_aliases", "chat_mutes", "chat_members", "media_logs", "media_assets",
-    "group_sends", "group_send_pause", "group_log", "group_notices", "group_cooldowns",
+    "group_visits", "group_sends", "group_send_pause", "group_log", "group_notices", "group_cooldowns",
     "group_calls", "group_inbox", "group_receipts", "group_bookmarks", "message_archive", "relationship_pending", "sleep_message_queue", "sleep_dialog_summary_log",
 )
 _MEDIA = (("chunks", "media_path"), ("media_logs", "file_path"), ("media_assets", "local_path"))
@@ -180,6 +180,7 @@ def _delete_rows(user_id: str, chat_id: str | None, own_id: str | None = None, *
         if "presence_state" in tables:
             conn.execute(
                 "UPDATE presence_state SET state='rest', focus_chat_id=NULL, focus_user_name=NULL, "
+                "generation=generation+1, focus_topic_id=NULL, last_contact=NULL, "
                 f"note='', updated_at=:now WHERE focus_chat_id IN ({_CHAT_IDS})",
                 {**params, "now": datetime.now(timezone.utc).isoformat()},
             )

@@ -16,6 +16,7 @@ from core.chat_activity import chat_activity
 from core.events import ConversationKey, GroupEvent, GroupRoute
 from core.groups import attention, bookmarks, budget, inbox, members, roster
 from core.groups.normalize import identify, normalize, provisional_key, with_content
+from core.groups.notices import Notices
 from core.groups.policy import Policy, group_defaults, policy_for
 from core.groups.queue import DecisionQueue
 from core.groups.schema import bind_route
@@ -37,6 +38,7 @@ class GroupController:
         self.bot = bot
         self.stores = Stores()
         self.decisions = DecisionQueue(self)
+        self.notices = Notices(self)
         self._locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         self._pending: dict[tuple[str, str], _Pending] = {}
         self._tasks: set[asyncio.Task] = set()
@@ -165,6 +167,7 @@ class GroupController:
 
     def notify(self, signal: attention.Signal):
         """Submit a verified invitation to the account queue."""
+        self.record(signal, "notification", self.notices.enqueue(signal))
 
     def background(self, signal: attention.Signal):
         """Submit a non-addressed message for a background decision."""

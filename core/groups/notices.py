@@ -13,6 +13,7 @@ from core.groups import bookmarks, inbox
 from core.groups.attention import Signal
 from core.groups.policy import Policy
 from core.groups.queue import focus_snapshot
+from core.groups.schema import add_columns
 
 MERGE = 2
 NORMAL_TTL = 120
@@ -39,6 +40,7 @@ def install(conn):
             PRIMARY KEY(chat_id, topic_id, kind, subject)
         );
     """)
+    add_columns(conn, "group_notices", granted="INTEGER NOT NULL DEFAULT 0")
 
 
 def _drop(conn, row_id):
@@ -134,6 +136,7 @@ class Notices:
             row_id = uuid.uuid4().hex
             inserted = conn.execute("""
                 INSERT OR IGNORE INTO group_notices
+                (id,chat_id,topic_id,seq,message_id,version,policy_version,reason,thread,ready,expires,shown)
                 VALUES(?,?,?,?,?,?,?,?,?,?,?,NULL)
             """, (row_id, *key.ids, event.seq, event.message_id, event.version,
                   policy.version, signal.reason, thread, ready, expires)).rowcount

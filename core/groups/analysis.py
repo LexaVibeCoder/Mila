@@ -57,12 +57,12 @@ async def ask(policy, task, data, schema, *, night=False, check=None):
     return await budget.call(policy, "night" if night else "main", request, interactive=not night, timeout=40)
 
 
-async def verify(policy, episode, candidates, *, night=False, category="summary"):
+async def verify(policy, episode, candidates, *, night=False, category="summary", check=None):
     """Make an independent decision using originals, never the first model's rationale."""
     if not candidates:
         return set()
     verdict = await ask(policy, "verify", {"originals": episode.packet(), "kind": category,
-        "candidates": candidates}, Verdict, night=night, check=lambda c: valid(c, policy, episode))
+        "candidates": candidates}, Verdict, night=night, check=check or (lambda c: valid(c, policy, episode)))
     if any(n < 0 or n >= len(candidates) for n in verdict.approved):
         raise budget.CallDenied("invalid_response")
     return set(verdict.approved)

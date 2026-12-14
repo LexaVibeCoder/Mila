@@ -778,6 +778,7 @@ def get_or_create_memory(user_id: str, content: str, importance: float = 0.5,
     key = _memory_key(content)
     if not key:
         raise ValueError("memory content must not be empty")
+    staged = mem_id is not None
     mem_id = mem_id or str(uuid.uuid4())
     time_now = datetime.now(timezone.utc).isoformat()
     tags_json = json.dumps(tags) if tags else '[]'
@@ -788,10 +789,16 @@ def get_or_create_memory(user_id: str, content: str, importance: float = 0.5,
         conn.create_function("memory_key", 1, _memory_key, deterministic=True)
         conn.execute("BEGIN IMMEDIATE")
         existing = conn.execute(
-            "SELECT mem_id FROM private_memories WHERE user_id=? AND memory_key(content)=? "
-            "ORDER BY rowid LIMIT 1", (user_id, key),
+            "SELECT mem_id,private_origin FROM memories WHERE user_id=? AND memory_key(content)=? "
+            "AND fact_status='current' AND (private_origin=1 OR ?=0) "
+            "ORDER BY private_origin DESC,rowid LIMIT 1", (user_id, key, staged),
         ).fetchone()
         if existing:
+            if not existing["private_origin"]:
+                # An exact independent private confirmation does not alter group evidence.
+                conn.execute("UPDATE memories SET private_origin=1,source_chat_id=?,source_message_id=? "
+                             "WHERE mem_id=?", (source_chat_id, source_message_id, existing["mem_id"]))
+                conn.commit()
             return existing["mem_id"], False
         conn.execute(
             "INSERT INTO memories (mem_id, user_id, content, importance, tag, time, "

@@ -173,7 +173,7 @@ class MemoryIndexer:
             # Read inside the lock: a background task may have indexed this
             # row between the caller's snapshot and now.
             row = get_memory(mem_id)
-            if not row:
+            if not row or not row.get("private_origin", 1) or row.get("fact_status", "current") != "current":
                 return False
             content = (row.get("content") or "").strip()
             if not content:
@@ -286,6 +286,11 @@ class MemoryIndexer:
                         skipped += len(edits)
                         continue
                     for mem_id, content in edits.items():
+                        # Private semantic review has no authority to reassign group evidence.
+                        if conn.execute("SELECT 1 FROM memory_evidence WHERE item_kind='fact' AND item_id=?",
+                                        (mem_id,)).fetchone():
+                            skipped += 1
+                            continue
                         row = conn.execute("SELECT faiss_id FROM memories WHERE mem_id=?",
                                            (mem_id,)).fetchone()
                         if row["faiss_id"] is not None:

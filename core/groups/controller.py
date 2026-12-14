@@ -14,7 +14,7 @@ from pytdbot import types as td
 from core import db
 from core.chat_activity import chat_activity
 from core.events import ConversationKey, GroupEvent, GroupRoute
-from core.groups import attention, audit, bookmarks, budget, dialog, dispatch, focus, inbox, members, roster
+from core.groups import archive, attention, audit, bookmarks, budget, dialog, dispatch, focus, inbox, members, roster
 from core.groups.normalize import identify, normalize, provisional_key, with_content
 from core.groups.notices import Notices
 from core.groups.policy import Policy, group_defaults, policy_for
@@ -158,6 +158,10 @@ class GroupController:
                 return None
             if policy.mode == "active":
                 bind_route(conn, route)
+                if conn.execute(
+                        "SELECT 1 FROM group_message_meta WHERE chat_id=? AND message_id=? AND version>=?",
+                        (event.key.chat_id, *event.ref)).fetchone():
+                    return None
             if event.parent_id:
                 parent = inbox.message(conn, event.key, event.parent_id)
                 if parent:
@@ -174,6 +178,8 @@ class GroupController:
                 return
             if policy.mode == "active":
                 members.observe_sender(conn, event)
+                if event.outgoing and event.author_kind == "self":
+                    archive.save(conn, event, self.bot.me)
         signal = attention.Signal(policy, route, event, "incoming")
         self.record(signal, "event", "own" if event.outgoing else "service" if event.service else "incoming")
         if not policy.muted and event.candidate:

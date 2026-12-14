@@ -126,7 +126,8 @@ def init_db():
     from core.groups.schema import init_groups
     try:
         init_groups(conn)
-        from core.groups import audit, bookmarks, budget, dialog, focus, inbox, notices, outbox
+        from core.groups import archive, audit, bookmarks, budget, dialog, focus, inbox, notices, outbox
+        archive.install(conn)
         audit.install(conn)
         budget.install(conn)
         inbox.install(conn)

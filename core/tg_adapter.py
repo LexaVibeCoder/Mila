@@ -580,3 +580,101 @@ def parse_chat_action_update(update) -> tuple[int | None, int | None, object]:
         return chat_id, extract_sender_user_id(sender_id), action
     except Exception:
         return None, None, None
+
+
+@dataclass(frozen=True, slots=True)
+class GroupSendResult:
+    """A temporary ID is not a receipt. Unknown outcomes must never be retried blindly."""
+    status: str
+    temporary_id: str = ""
+    confirmed_id: str = ""
+    retry_after: float = 0
+
+
+def group_topic(route: GroupRoute):
+    """Fail closed if a selected topic cannot be represented by this TDLib."""
+    if not route.can_send or not int(route.key.chat_id):
+        raise ValueError("Group not writable")
+    topic = int(route.key.topic_id)
+    if route.kind == "forum" and 0 < topic < 2**31:
+        return types.MessageTopicForum(forum_topic_id=topic)
+    if route.kind in ("basic_group", "supergroup") and topic == 0:
+        return None
+    raise ValueError("Unsupported conversation")
+
+
+def group_send_error(error) -> GroupSendResult:
+    """Honor FLOOD_WAIT/SLOWMODE_WAIT or Retry After without exposing server text."""
+    import re
+    code = getattr(error, "code", 0) or 0
+    wait = re.search(r"(?:flood_wait|slowmode_wait|retry after)[_ :]*(\d+)",
+                     getattr(error, "message", "") or "", re.I)
+    if wait or code == 429:
+        return GroupSendResult("rate_limited", retry_after=max(1, int(wait[1])) if wait else 60)
+    return GroupSendResult("failed" if 400 <= code < 500 else "unknown")
+
+
+def group_send_result(message, key: ConversationKey, parent_id: str = "") -> GroupSendResult:
+    """Validate acknowledgements in the exact destination, including native replies."""
+    from core.groups.normalize import provisional_key
+
+    if isinstance(message, types.Error):
+        return group_send_error(message)
+    if (not isinstance(message, types.Message) or not message.id or
+            provisional_key(message) != key or message.scheduling_state):
+        return GroupSendResult("unknown")
+    if parent_id:
+        reply = message.reply_to
+        if (not isinstance(reply, types.MessageReplyToMessage) or str(reply.message_id) != parent_id
+                or reply.chat_id not in (0, message.chat_id)):
+            return GroupSendResult("unknown")
+    state = message.sending_state
+    if isinstance(state, types.MessageSendingStatePending):
+        return GroupSendResult("pending", temporary_id=str(message.id))
+    if isinstance(state, types.MessageSendingStateFailed):
+        error = group_send_error(state.error)
+        delay = max(state.retry_after or 0, error.retry_after)
+        return GroupSendResult("rate_limited" if delay else "failed", retry_after=delay)
+    if state is None and message.id > 0:
+        return GroupSendResult("confirmed", confirmed_id=str(message.id))
+    return GroupSendResult("unknown")
+
+
+async def send_group_text(client, route: GroupRoute, text: str, *, parent_id: str = "",
+                          sending_id: int = 0) -> GroupSendResult:
+    """One typed send. Never drop a parent or a forum topic to retry a call."""
+    import inspect
+    try:
+        if not text.strip() or len(text) > 4096 or (parent_id and not 0 < int(parent_id) < 2**63):
+            return GroupSendResult("invalid_target")
+        kwargs = dict(
+            chat_id=int(route.key.chat_id), topic_id=group_topic(route),
+            reply_to=types.InputMessageReplyToMessage(message_id=int(parent_id)) if parent_id else None,
+            options=types.MessageSendOptions(sending_id=sending_id),
+            input_message_content=types.InputMessageText(
+                text=types.FormattedText(text=text, entities=[]),
+                link_preview_options=types.LinkPreviewOptions(is_disabled=True)),
+        )
+        send = client.sendMessage
+        inspect.signature(send).bind(**kwargs)
+    except (AttributeError, ValueError, TypeError):
+        return GroupSendResult("invalid_target")
+    try:
+        async with asyncio.timeout(30):
+            message = await send(**kwargs)
+        return group_send_result(message, route.key, parent_id)
+    except Exception:
+        return GroupSendResult("unknown")
+
+
+async def group_typing(client, route: GroupRoute) -> GroupSendResult:
+    """Signal typing only within the selected topic, without a plain-chat retry."""
+    try:
+        async with asyncio.timeout(4):
+            res = await client.sendChatAction(chat_id=int(route.key.chat_id), topic_id=group_topic(route),
+                                              action=types.ChatActionTyping())
+        if isinstance(res, types.Error):
+            return group_send_error(res)
+        return GroupSendResult("ok" if isinstance(res, types.Ok) else "unknown")
+    except Exception:
+        return GroupSendResult("unknown")

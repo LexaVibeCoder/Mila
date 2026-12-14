@@ -217,3 +217,13 @@ def remove(conn, chat_id: str, message_id: str, *, now: float | None = None,
     conn.execute("DELETE FROM group_inbox WHERE chat_id=? AND message_id=?", (chat_id, message_id))
     conn.execute("INSERT OR REPLACE INTO group_receipts VALUES(?,?,0,1,?)", (chat_id, message_id, now))
     _trim_receipts(conn, chat_id, limits)
+
+
+def enrich(conn, event: GroupEvent) -> bool:
+    """Fill verified identity and parent metadata only for the registered version."""
+    return bool(conn.execute("""
+        UPDATE group_inbox SET payload=json_set(payload,'$.author_kind',?,'$.author_name',?,
+                                               '$.parent_author',?)
+        WHERE seq=? AND chat_id=? AND topic_id=? AND message_id=? AND version=?
+    """, (event.author_kind, event.author_name, event.parent_author, event.seq,
+          *event.key.ids, *event.ref)).rowcount)

@@ -11,6 +11,7 @@ from core.chat_activity import chat_activity
 from core.db import ensure_chat_exists
 from core.delivery import is_chat_target
 from core.events import Notification
+from core.groups.controller import GroupController
 from core.llm.summary_guard import (
     SUMMARY_LANGUAGE_RULES, SUMMARY_STYLE_RULES, add_period_prefix, contains_cjk
 )
@@ -30,7 +31,7 @@ from core.presence import (
 )
 from core.queue import MessageCoordinate
 from core.tg_adapter import (
-    classify_message_content, extract_sender_user_id, get_private_chat,
+    classify_message_content, extract_sender_user_id, get_chat,
     mark_chat_read, set_online,
 )
 from core.tg_auth import register_auth_handlers
@@ -60,6 +61,7 @@ class MilaUserbot:
         self.summarizer_llm = None  # lazy init
         # Per-chat batching / debounce coordinator
         self.messages = MessageCoordinate(self)
+        self.groups = GroupController(self)
         self._ready = asyncio.Event()
         self._periodic_save_task: asyncio.Task | None = None
         self._heartbeat_task: asyncio.Task | None = None
@@ -86,6 +88,14 @@ class MilaUserbot:
             # delivering the message. The archive deduplicates by Telegram ID.
             if update.message.is_outgoing:
                 await self.handle_new_message(c, update.message)
+
+        @self.app.on_updateMessageContent()
+        async def _on_content(c: Client, update: types.UpdateMessageContent):
+            self.groups.edit(update)
+
+        @self.app.on_updateDeleteMessages()
+        async def _on_deleted(c: Client, update: types.UpdateDeleteMessages):
+            self.groups.delete(update)
 
         # Peer typing (updateChatAction): if the human is typing, the
         # batcher stops generation and waits for their message.
@@ -381,11 +391,12 @@ class MilaUserbot:
         await self.messages.handle(client, message)
 
     async def handle_new_message(self, client: Client, message: types.Message):
-        """Route incoming private messages and archive confirmed outgoing messages."""
+        """Only verified private chats can reach the private capture path."""
         if message.is_outgoing and (message.sending_state or message.scheduling_state):
             return
-        chat = await get_private_chat(client, message.chat_id)
-        if chat is None:
+        groups = getattr(self, "groups", None)
+        chat = await groups.resolve(client, message) if groups else await get_chat(client, message.chat_id)
+        if not isinstance(getattr(chat, "type", None), types.ChatTypePrivate):
             return
         if not message.is_outgoing:
             await self.handle_text_message(client, message)
@@ -410,6 +421,8 @@ class MilaUserbot:
 
     async def stop(self):
         set_presence_change_listener(None)
+        if getattr(self, "groups", None):
+            await self.groups.close()
         for attr in ("_periodic_save_task", "_heartbeat_task", "_alert_task",
                      "_memory_maintenance_task", "_telegram_presence_task"):
             task = getattr(self, attr, None)

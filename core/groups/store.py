@@ -1,0 +1,44 @@
+"""Short, synchronous SQLite scopes, with a separate volatile database for shadow."""
+
+import sqlite3
+from contextlib import closing, contextmanager
+
+from core import db
+from core.groups import inbox
+from core.groups.policy import Policy
+
+
+class Stores:
+    """Shadow buffers never share tables, IDs or foreign keys with live conversations."""
+
+    def __init__(self):
+        self.shadow: dict[str, tuple[str, sqlite3.Connection]] = {}
+
+    @contextmanager
+    def open(self, policy: Policy, *, write: bool = False):
+        """Do not await in this scope. Check current permissions in the transaction."""
+        if policy.mode == "shadow":
+            chat = policy.key.chat_id
+            previous = self.shadow.get(chat)
+            if not previous or previous[0] != policy.version:
+                if previous:
+                    previous[1].close()
+                conn = sqlite3.connect(":memory:")
+                conn.row_factory = sqlite3.Row
+                conn.execute("PRAGMA foreign_keys=ON")
+                inbox.install(conn)
+                self.shadow[chat] = (policy.version, conn)
+            conn = self.shadow[chat][1]
+            with conn:
+                yield conn
+        else:
+            with closing(db.get_conn()) as conn, conn:
+                if write:
+                    conn.execute("BEGIN IMMEDIATE")
+                yield conn
+
+    def close(self):
+        """Discard all volatile data on shutdown."""
+        for _, connection in self.shadow.values():
+            connection.close()
+        self.shadow.clear()

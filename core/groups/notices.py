@@ -80,6 +80,10 @@ class Notice:
     expires: float
 
     @property
+    def alias(self) -> str:
+        return "group_" + self.token[:12]
+
+    @property
     def primary(self) -> Signal:
         return next((signal for signal in self.signals if signal.direct), self.signals[0])
 

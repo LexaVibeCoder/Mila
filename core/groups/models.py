@@ -1,0 +1,58 @@
+"""One isolated OpenAI-compatible request, without a conversation or a fallback."""
+from __future__ import annotations
+
+import httpx
+
+from config import normalize_api_base, settings
+from core.groups.budget import CallDenied
+
+
+async def complete(messages: list, tools: list, usage, *, limit=512, client=None) -> dict:
+    """Never borrow provider history, arbitrary extra_body, or the private pipeline logger."""
+    from Mila_observatory.runtime import runtime_config
+
+    config = runtime_config.get("llm", {})
+    if config.get("provider", "api") != "api":
+        raise CallDenied("unsupported_provider")
+    key = settings.LLM_API_KEY
+    if not key.strip():
+        raise CallDenied("missing_key")
+    base = normalize_api_base(config.get("api_base") or settings.LLM_API_BASE)
+    payload = {
+        "model": config.get("model") or settings.MAIN_LLM_MODEL,
+        "messages": messages,
+        "max_tokens": min(limit, config.get("max_tokens") or settings.MAIN_LLM_MAX_TOKENS),
+        "temperature": (config["temperature"] if config.get("temperature") is not None
+                        else settings.MAIN_LLM_TEMPERATURE),
+    }
+    if tools:
+        payload.update(tools=tools, tool_choice="auto")
+    effort = config.get("reasoning_effort")
+    if effort:
+        if "openrouter.ai" in base:
+            payload["reasoning"] = {"effort": effort}
+        else:
+            payload["reasoning_effort"] = effort
+
+    async def send(session):
+        response = await session.post(base.rstrip("/") + "/chat/completions",
+                                      headers={"Authorization": f"Bearer {key}"}, json=payload)
+        response.raise_for_status()
+        data = response.json()
+        if isinstance(data.get("usage"), dict):
+            usage(data["usage"])
+        if len(data.get("choices", [])) != 1:
+            raise CallDenied("invalid_response")
+        choice = data["choices"][0]
+        if choice.get("finish_reason") not in ("stop", "tool_calls"):
+            raise CallDenied("incomplete")
+        message = choice["message"]
+        if (not isinstance(message, dict) or message.get("refusal") or
+                ("content" not in message and not message.get("tool_calls"))):
+            raise CallDenied("invalid_response")
+        return message
+
+    if client is not None:
+        return await send(client)
+    async with httpx.AsyncClient(timeout=30) as session:
+        return await send(session)

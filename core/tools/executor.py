@@ -1129,3 +1129,65 @@ class ToolExecutor:
         except Exception as e:
             return {"type": "peek_recent_chats", "status": "error",
                     "error": str(e)}
+
+
+def notification_tools(alias: str, *, writable: bool) -> list[dict]:
+    """Restrict the tool surface itself, including the only permissible alias."""
+    from Mila_observatory.runtime import runtime_config
+
+    flags = runtime_config.get("tools", {})
+    result = []
+    for name, description, field, enabled in (
+        ("enter_dialog", "Открыть беседу и увидеть актуальную историю", "note", flags.get("presence", True)),
+        ("send_message", "Одна короткая записка без входа", "text", writable and flags.get("send_message", True)),
+    ):
+        if enabled:
+            result.append({"type": "function", "function": {
+                "name": name, "description": description,
+                "parameters": {
+                    "type": "object", "additionalProperties": False,
+                    "properties": {"chat_alias": {"type": "string", "enum": [alias]},
+                                   field: {"type": "string", "maxLength": 800}},
+                    "required": ["chat_alias", "text"] if field == "text" else ["chat_alias"],
+                },
+            }})
+    return result
+
+
+def single_action(message: dict, tools: list[dict]) -> tuple[str, dict]:
+    """Validate a choice without executing any of the private tool handlers."""
+    if not isinstance(message, dict):
+        return "invalid_response", {}
+    calls, content = message.get("tool_calls"), message.get("content")
+    if (content is not None and not isinstance(content, str) or
+            calls is not None and not isinstance(calls, list) or
+            not calls and "content" not in message or message.get("function_call")):
+        return "invalid_response", {}
+    text = (content or "").strip()
+    if not calls:
+        return ("plain_text", {"text": text}) if text else ("silence", {})
+    if len(calls) != 1 or text:
+        return "conflicting_actions", {}
+    try:
+        call = calls[0]
+        if call.get("type") != "function":
+            return "invalid_response", {}
+        action = call["function"]
+        name = action["name"]
+        definition = next((t["function"] for t in tools if t["function"]["name"] == name), None)
+        if not definition:
+            return "forbidden_tool", {}
+        params = definition["parameters"]
+        args = json.loads(action["arguments"])
+        if not isinstance(args, dict) or set(args) - params["properties"].keys() or set(params["required"]) - args.keys():
+            return "invalid_arguments", {}
+        for field, value in args.items():
+            rule = params["properties"][field]
+            if rule.get("type") == "string" and (not isinstance(value, str) or
+                    len(value) > rule.get("maxLength", 4096) or field != "note" and not value.strip()):
+                return "invalid_arguments", {}
+            if "enum" in rule and value not in rule["enum"]:
+                return ("wrong_target" if field == "chat_alias" else "unknown_ref"), {}
+        return name, args
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return "invalid_arguments", {}

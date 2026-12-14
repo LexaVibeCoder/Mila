@@ -679,3 +679,58 @@ async def group_typing(client, route: GroupRoute) -> GroupSendResult:
         return GroupSendResult("ok" if isinstance(res, types.Ok) else "unknown")
     except Exception:
         return GroupSendResult("unknown")
+
+
+async def mark_group_read(client, key: ConversationKey, events, *, current) -> bool:
+    """Advance only a complete, verified unread suffix. A gap means internal-only."""
+    from core.groups.normalize import provisional_key
+
+    if not events or any(e.key != key for e in events) or not current():
+        return False
+    chat_id = int(key.chat_id)
+    try:
+        async with asyncio.timeout(5):
+            if key.topic_id != "0":
+                topic = int(key.topic_id)
+                state = await client.getForumTopic(chat_id=chat_id, forum_topic_id=topic)
+                if (not isinstance(state, types.ForumTopic) or not state.info or state.info.is_closed
+                        or state.info.is_hidden or state.info.forum_topic_id != topic or state.info.chat_id != chat_id):
+                    return False
+                source = types.MessageSourceForumTopicHistory()
+            else:
+                state = await client.getChat(chat_id=chat_id)
+                if (not isinstance(state, types.Chat) or state.id != chat_id
+                        or not isinstance(state.type, (types.ChatTypeBasicGroup, types.ChatTypeSupergroup))):
+                    return False
+                source = types.MessageSourceChatHistory()
+            last = state.last_message
+            if (not state.unread_count or not last or last.sending_state or
+                    provisional_key(last) != key or state.last_read_inbox_message_id is None):
+                return False
+            boundary = state.last_read_inbox_message_id
+            selected = {int(e.message_id) for e in events if not e.outgoing and int(e.message_id) > boundary}
+            if (not selected or len(selected) != state.unread_count or len(selected) > 40
+                    or max(selected) > last.id or not current()):
+                return False
+            params = dict(chat_id=chat_id, from_message_id=0, offset=0, limit=50)
+            if key.topic_id != "0":
+                page = await client.getForumTopicHistory(**params, forum_topic_id=topic)
+            else:
+                page = await client.getChatHistory(**params, only_local=True)
+            if not isinstance(page, types.Messages) or not page.messages or page.messages[0].id != last.id:
+                return False
+            actual = set()
+            for item in page.messages:
+                if provisional_key(item) != key or item.sending_state or item.scheduling_state:
+                    return False
+                if item.id <= boundary:
+                    break
+                if not item.is_outgoing:
+                    actual.add(item.id)
+            if actual != selected or not current():
+                return False
+            result = await client.viewMessages(chat_id=chat_id, message_ids=sorted(selected),
+                                               source=source, force_read=True)
+            return isinstance(result, types.Ok)
+    except Exception:
+        return False

@@ -402,6 +402,23 @@ class MilaUserbot:
         """
         return histories
 
+    async def mark_group_read(self, data) -> bool:
+        """Publish only an exact, already committed set of displayed versions."""
+        from contextlib import closing
+        from core import db
+        from core.groups.attention import awake
+        from core.tg_adapter import mark_group_read
+
+        def current():
+            if self.groups.stopped or not awake():
+                return False
+            with closing(db.get_conn()) as conn:
+                return data.valid(conn) and all(conn.execute(
+                    "SELECT 1 FROM group_seen WHERE chat_id=? AND topic_id=? AND seq=? AND version=?",
+                    (*event.key.ids, event.seq, event.version)).fetchone() for event in data.seen)
+
+        return await mark_group_read(self.app, data.visit.key, data.seen, current=current)
+
     async def handle_text_message(self, client: Client, message: types.Message):
         """Thin delegator — the batching/processing lives in self.messages."""
         await self.messages.handle(client, message)

@@ -107,6 +107,10 @@ class Dialog:
             conn.execute("BEGIN IMMEDIATE")
             if not commit_read(conn, data, self.clock(), self.controller.bot.me):
                 return "cancelled"
+        published = await self.controller.bot.mark_group_read(data)
+        for event in data.new:
+            self.controller.record(attention.Signal(data.visit.policy, route, event, "focused"),
+                                   "read", "published" if published else "internal")
         return choice
 
     async def process(self, visit, through):

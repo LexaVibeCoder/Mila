@@ -87,3 +87,22 @@ def telegram():
         return td.Message(id=mid, **{**args, **overrides})
 
     return message
+
+
+@pytest.fixture
+def invitation(enabled, bot, database):
+    """One direct invitation ready for selection, without waiting on timers."""
+    from time import time
+    from core.events import GroupEvent
+    from core.groups import inbox
+    from core.groups.attention import Signal
+
+    route = GroupRoute(enabled.key, "forum", "77", "alpha", "topic", can_send=True)
+    with database:
+        event = inbox.accept(database, GroupEvent(enabled.key, "7", "101", 123, "line-7",
+                             author_name="actor", mentions=("42",)), now=time()-4)
+    signal = Signal(enabled, route, event, "mention")
+    assert bot.groups.notices.enqueue(signal) == "queued"
+    with database:
+        database.execute("UPDATE group_notices SET ready=0")
+    return signal

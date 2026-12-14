@@ -14,7 +14,7 @@ from pytdbot import types as td
 from core import db
 from core.chat_activity import chat_activity
 from core.events import ConversationKey, GroupEvent, GroupRoute
-from core.groups import attention, bookmarks, budget, inbox, members, roster
+from core.groups import attention, bookmarks, budget, dispatch, inbox, members, roster
 from core.groups.normalize import identify, normalize, provisional_key, with_content
 from core.groups.notices import Notices
 from core.groups.policy import Policy, group_defaults, policy_for
@@ -47,6 +47,15 @@ class GroupController:
     def start(self):
         """Begin bounded background work once the Telegram account is known."""
         self.spawn(roster.run(self))
+        self.spawn(dispatch.run(self))
+
+    async def enter(self, notice):
+        """A focus transition needs a validated, current notification."""
+        return "entry_unavailable"
+
+    async def brush_off(self, notice, args):
+        """A one-off note must only go through the group gateway."""
+        return "gateway_unavailable"
 
     def member_update(self, client, update):
         """Ignore private, unconfigured and shadow membership updates."""

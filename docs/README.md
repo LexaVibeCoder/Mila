@@ -207,6 +207,7 @@ Observatory ◄──► runtime_config.json ◄──► бот
 | [Проактивность](proactive.md) | От State Agent до инициативы; `runtime_config` как мост bot ↔ Observatory |
 | [Observatory](observatory.md) | FastAPI + React, API, Basic Auth, runtime config |
 | [Базы данных](database.md) | Схема `mila.db`, `context_buffer.db`, FAISS |
+| [Офлайн-симулятор групповых бесед](group-simulator.md) | Синтетический вход TDLib, сохранённые решения Liquid и трасса сценариев |
 
 ---
 

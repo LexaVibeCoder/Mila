@@ -178,3 +178,17 @@ def decisions(chat: str, hours: int = Query(24, ge=1, le=2160),
         since = time.time() - min(hours, days*24)*3600
         rows = audit.history(conn, chat, since=since, topic=topic, before=before, limit=limit+1)
     return {"since": since, "items": rows[:limit], "next": rows[limit-1]["last"] if len(rows) > limit else None}
+
+
+@router.get("/{chat}/metrics")
+def load_metrics(chat: str, hours: int = Query(24, ge=1, le=2160), mode: str | None = Query(None, pattern="^(active|shadow)$")):
+    """Only historical counts are mode-specific. Both modes share the same daily budget."""
+    from core.groups import metrics
+    with closing(db.get_conn()) as conn:
+        conn.execute("BEGIN")
+        options = _access(conn, chat)
+        data = metrics.report(conn, chat, options, hours, mode=mode)
+        topics = [_topic(conn, ConversationKey(chat, tid), "", data["until"]) for tid in options.topics]
+        data["queue"] = {field: sum(row[field] for row in topics)
+                         for field in ("notifications", "waiting", "running")}
+    return data

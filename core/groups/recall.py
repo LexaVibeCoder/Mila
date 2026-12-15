@@ -180,6 +180,7 @@ class Recall:
             if ranker is None:
                 from core.llm.reranker import reranker as ranker
             async def rank(usage):
+                usage({"cost": 0})  # The installed BGE ranker runs locally.
                 docs = [value[0]["text"] for value in ready.values()]
                 return await ranker.rerank(query, docs)
             try:

@@ -279,7 +279,8 @@ async def describe(controller, visit, event):
                                         {"role": "user", "content": [part]}], [], usage, analyzer=analyzer, limit=400)
         return shorten(result.get("content") or "", 300)
 
-    return await budget.call(visit.policy, "media", request, timeout=FIRST_VIEW_TIMEOUT)
+    return await budget.call(visit.policy, "media", request, timeout=FIRST_VIEW_TIMEOUT,
+                             model=analyzer.model)
 
 
 async def prepare(controller, visit, through, *, tools=()) -> GroupContext:

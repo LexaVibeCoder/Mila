@@ -116,7 +116,8 @@ class Dialog:
 
         async def request(usage):
             return await models.complete(messages, tools, usage, limit=1024)
-        message = await budget.call(data.visit.policy, "main", request)
+        queued = self.clock() - min((e.received for e in data.new), default=self.clock())
+        message = await budget.call(data.visit.policy, "main", request, queued=queued)
         choice, args = single_action(message, tools)
         if choice == "search_memory":
             if not group_search_tools() or not data.visit.current():

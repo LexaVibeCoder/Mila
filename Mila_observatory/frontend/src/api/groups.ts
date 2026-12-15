@@ -116,3 +116,59 @@ export const decisions = (id: string, hours: number, before?: number) =>
   request<Decisions>(path(id) + '/decisions?hours=' + hours + (before ? '&before=' + before : '') + '&limit=20');
 export const metrics = (id: string, hours: number) =>
   request<Metrics>(path(id) + '/metrics?hours=' + hours);
+
+export interface Evidence {
+  message: string;
+  version: number;
+  scope: string;
+  valid_until: number | null;
+  retained: boolean;
+  at: number | null;
+  text: string | null;
+}
+
+export interface Member {
+  user_id: string;
+  public_name: string | null;
+  member_kind: string;
+  role: string;
+  observed_via: string;
+  last_seen: number | null;
+}
+
+export interface CardItem {
+  id: string;
+  body: string;
+  kind: string;
+  sources: Evidence[];
+  version: number;
+  manual: boolean;
+}
+
+export interface GroupMemory {
+  topic: string;
+  classification: string;
+  assessment: null | {
+    evaluated: number; night: string; proposal: string; streak: number; reason: string; stale: boolean;
+    metrics: Record<string, number>; norm?: { description: string; restrict: boolean };
+    evidence: string[]; contradictions: string[];
+  };
+  roster: { known: number; expected: number | null; complete: boolean; members: Member[] };
+  card: null | { id: string; tone: string; items: CardItem[] };
+  agreements: { id: string; owner: string | null; body: string; due: string | null; kind: string; sources: Evidence[] }[];
+  episodes: {
+    id: string; version: number; started: number; ended: number; gap: boolean; previous: string | null;
+    items: { kind: string; text: string; date: string | null; sources: Evidence[] }[];
+  }[];
+  more_episodes: boolean;
+  preview: null | {
+    group: string; topic: string; type: string; initiative: boolean; summaries: string[];
+    people: Record<string, { name: string; role: string; tone?: string; details?: string[] }>;
+  };
+}
+
+export function memory(id: string, topic: string, members: number, episodes: number, peer?: string) {
+  const query = new URLSearchParams({ topic, member_offset: String(members), episode_offset: String(episodes) });
+  if (peer) query.set('peer', peer);
+  return request<GroupMemory>(path(id) + '/memory?' + query, { cache: 'no-store' });
+}

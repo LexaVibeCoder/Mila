@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as api from '../../api/groups';
 import { GlobalPolicy, GroupPolicy, labels, modes, type Controls } from './Policy';
 import Diagnostics from './Diagnostics';
+import Memory from './Memory';
 import { formatTime } from './shared';
 import './groups.css';
 
@@ -119,8 +120,10 @@ export default function Groups() {
       {group && <nav className="gp-tabs" aria-label="Вкладки группы">
         <button aria-pressed={panel === "settings"} onClick={() => show("settings")}>Доступ</button>
         <button aria-pressed={panel === "diagnostics"} onClick={() => show("diagnostics")}>Решения и нагрузка</button>
+        <button aria-pressed={panel === "memory"} onClick={() => show("memory")}>Память</button>
       </nav>}
       {group && panel === "diagnostics" && <Diagnostics key={group.id} chat={group.id} />}
+      {group && panel === "memory" && <Memory key={group.id} group={group} />}
       <div hidden={!!group && panel !== "settings"}>
         <GroupPolicy key={(group?.id || "new") + "-" + group?.version} {...controls} group={group} />
       </div>

@@ -53,3 +53,15 @@
 .gp-trace li { background: var(--bg-secondary); border-radius: 6px; padding: 6px 10px; font-size: 13px; }
 .gp-trace li small { display: block; color: var(--accent); }
 .gp-trace small { font-size: 11px; }
+.gp-preview { border-color: #55436d; }
+.gp-roster { display: grid; grid-template-columns: minmax(215px, 32%) minmax(0, 1fr); gap: 20px; }
+.gp-roster > div:first-child { max-height: 28rem; overflow: auto; }
+.gp-member { display: grid; width: 100%; background: none; border: 0; color: var(--text-primary); text-align: left;
+  font-size: 14px; padding: 12px; gap: 4px; border-radius: 7px; }
+.gp-member[aria-pressed=true] { background: var(--bg-hover); color: var(--accent); }
+.gp-member small { font-size: 12px; }
+.gp-fact { margin-top: 10px; display: grid; gap: 4px; padding-block: 8px; }
+.groups .gp-sources summary { color: var(--accent); font-size: 13px; font-weight: 500; }
+.gp-sources blockquote { border-left: 2px solid var(--border); padding-left: 12px; margin-top: 10px; }
+.gp-sources blockquote p { color: var(--text-primary); }
+@media (max-width: 780px) { .gp-roster { grid-template-columns: 1fr; } .gp-roster > div:first-child { max-height: 14rem; } }

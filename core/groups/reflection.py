@@ -67,7 +67,7 @@ def freeze(conn, session):
     conn.execute("INSERT INTO group_night VALUES(?,?,?,?)",
                  (session, now.timestamp(), (now-timedelta(hours=12)).date().isoformat(), through))
     for chat, topic, high in conn.execute("""
-        SELECT chat_id,topic_id,max(read_seq) FROM group_message_meta WHERE service=0 GROUP BY chat_id,topic_id
+        SELECT chat_id,topic_id,max(read_seq) FROM group_message_meta WHERE service=0 AND redacted=0 GROUP BY chat_id,topic_id
     """).fetchall():
         policy = policy_for(ConversationKey(chat, topic), conn=conn)
         if not policy or not policy.permits("night"):
@@ -76,7 +76,7 @@ def freeze(conn, session):
         conn.execute("""
             INSERT INTO group_night_sources
             SELECT ?,chat_id,topic_id,message_id,version,read_seq,chunk_id FROM group_message_meta m
-            WHERE m.chat_id=? AND m.topic_id=? AND m.service=0 AND m.read_seq<=?
+            WHERE m.chat_id=? AND m.topic_id=? AND m.service=0 AND m.redacted=0 AND m.read_seq<=?
             AND NOT EXISTS (SELECT 1 FROM group_receipts r WHERE r.chat_id=m.chat_id
                 AND r.message_id=m.message_id AND (r.deleted OR r.version>m.version))
             AND NOT EXISTS (SELECT 1 FROM users WHERE user_id=m.author_id AND relationship_type='blocked')

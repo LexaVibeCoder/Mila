@@ -96,7 +96,7 @@ def _neighbour(conn, row):
         AND other.message_id=m.parent_id JOIN chunks c ON c.chunk_id=other.chunk_id
         JOIN users u ON u.user_id=other.author_id
         WHERE m.chunk_id IN (?,?) AND other.author_kind='user' AND other.author_id!=?
-        AND other.read_seq<m.read_seq AND u.relationship_type!='blocked'
+        AND other.read_seq<m.read_seq AND other.redacted=0 AND u.relationship_type!='blocked'
         AND NOT (other.quoted OR other.automatic OR other.forwarded OR other.service)
         AND NOT EXISTS (SELECT 1 FROM group_receipts r WHERE r.chat_id=other.chat_id
             AND r.message_id=other.message_id AND (r.deleted OR r.version>other.version))

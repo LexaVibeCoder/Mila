@@ -26,6 +26,10 @@ def observe(conn: sqlite3.Connection, chat_id: str, member: Member, *, source: s
     uid = member.user_id
     if not uid or member.kind not in ("self", "user", "bot"):
         return False
+    from core.groups.forgetting import cutoff
+    boundary = cutoff(conn, uid)
+    if boundary and not boundary["returned"]:
+        return False
     observed = time.time() if observed is None else observed
     conn.execute("""
         INSERT INTO users(user_id, user_name, relationship_type, actor_kind)
@@ -50,6 +54,11 @@ def observe(conn: sqlite3.Connection, chat_id: str, member: Member, *, source: s
 
 def observe_sender(conn: sqlite3.Connection, event: GroupEvent) -> bool:
     """Private chats are never created as a side effect of a group message."""
+    from core.groups.forgetting import contact, permitted
+    if not permitted(conn, event):
+        return False
+    if event.candidate and not contact(conn, event.author_id, event.sent):
+        return False
     return observe(conn, event.key.chat_id,
                    Member(event.author_id, event.author_name, event.author_kind),
                    source="message", observed=event.received)

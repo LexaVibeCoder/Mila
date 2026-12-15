@@ -82,12 +82,15 @@ def retire_episode(conn, episode_id):
     conn.execute("DELETE FROM group_episodes WHERE id=?", (episode_id,))
 
 
-def _discard_original(conn, chat, mid):
+def _discard_original(conn, chat, mid, *, keep_original=False):
     row = conn.execute("SELECT chunk_id FROM group_message_meta WHERE chat_id=? AND message_id=?",
                        (chat, mid)).fetchone()
     if row:
         _discard_vector(conn, "message", row[0])
-        conn.execute("DELETE FROM chunks WHERE chunk_id=?", (row[0],))
+        if keep_original:
+            conn.execute("DELETE FROM group_exchanges WHERE incoming=? OR outgoing=?", (row[0], row[0]))
+        else:
+            conn.execute("DELETE FROM chunks WHERE chunk_id=?", (row[0],))
     for (nid,) in conn.execute("SELECT id FROM group_notices WHERE chat_id=? AND message_id=?",
                                (chat, mid)).fetchall():
         notices._drop(conn, nid)
@@ -95,7 +98,7 @@ def _discard_original(conn, chat, mid):
         conn.execute(f"DELETE FROM {table} WHERE chat_id=? AND message_id=?", (chat, mid))
 
 
-def revoke(conn, chat, mid):
+def revoke(conn, chat, mid, *, keep_original=False):
     """For a known edit or deletion, not planned archive expiry."""
     episodes = [r[0] for r in conn.execute("""
         SELECT episode_id FROM group_episode_sources WHERE chat_id=? AND message_id=?
@@ -109,7 +112,7 @@ def revoke(conn, chat, mid):
     proofs = [r[0] for r in conn.execute("SELECT proof FROM memory_evidence WHERE chat_id=? AND message_id=?",
                                         (chat, mid))]
     revoke_proofs(conn, proofs)
-    _discard_original(conn, chat, mid)
+    _discard_original(conn, chat, mid, keep_original=keep_original)
     # A staged candidate can contain a paraphrase. Redact only operations using this source.
     if conn.execute("SELECT 1 FROM sqlite_master WHERE name='sleep_transaction_staging'").fetchone():
         conn.execute("""

@@ -109,7 +109,7 @@ def source(conn, key, message_id, version):
     """Return a still-current displayed original, never a newer unseen edit."""
     return conn.execute("""
         SELECT m.*, c.content,c.kind FROM group_message_meta m JOIN chunks c USING(chunk_id)
-        WHERE m.chat_id=? AND m.topic_id=? AND m.message_id=? AND m.version=?
+        WHERE m.chat_id=? AND m.topic_id=? AND m.message_id=? AND m.version=? AND m.redacted=0
         AND NOT EXISTS (SELECT 1 FROM group_receipts r WHERE r.chat_id=m.chat_id
             AND r.message_id=m.message_id AND (r.deleted OR r.version>m.version))
     """, (*key.ids, message_id, version)).fetchone()

@@ -15,8 +15,10 @@ from core.groups import audit, community, focus
 from core.groups.policy import (GroupDefaults, GroupOptions, configure_group, group_defaults,
                                 policy_for, read_options, resume_topic)
 from Mila_observatory import runtime
+from Mila_observatory.api.group_memory import router as memory_router
 
 router = APIRouter(prefix="/api/groups", tags=["groups"])
+router.include_router(memory_router)
 
 
 class DefaultsEdit(BaseModel):

@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 
 from core.db import get_bot_user_id, get_conn, record_attitude
-from core.groups import budget, exchanges
+from core.groups import budget, exchanges, reflection
 from core.llm.alerts import report_llm_failure
 from core.llm.decision import decide_choice, decision_model_config
 from core.llm.persona import load_prompt
@@ -80,6 +80,11 @@ async def process_relationships(session_id: str) -> tuple[bool, str]:
         # Freeze the upper bound before waiting for any model requests.
         end = conn.execute("SELECT coalesce(max(id),0) FROM relationship_pending").fetchone()[0]
         upper = conn.execute("SELECT coalesce(max(read_seq),0) FROM group_message_meta").fetchone()[0]
+        frozen = conn.execute("SELECT max_seq,night FROM group_night WHERE session=?", (session_id,)).fetchone()
+        if frozen:
+            upper = frozen["max_seq"]
+            if conn.execute("SELECT 1 FROM group_night_topics WHERE session=?", (session_id,)).fetchone():
+                night = frozen["night"]
         peers = conn.execute("""
             SELECT DISTINCT p.chat_id FROM (
                 SELECT chat_id FROM relationship_pending WHERE id<=?
@@ -104,7 +109,11 @@ async def process_relationships(session_id: str) -> tuple[bool, str]:
                     ORDER BY p.id LIMIT ?
                 """, (peer, end, peer, own_id, BATCH_SIZE)).fetchall()
                 manual = _last_manual_id(conn, peer)
-                grouped, refs, policies = exchanges.collect(conn, peer, through=upper)
+                def included(policy, row):
+                    return reflection.include_pair(conn, session_id, policy, row)
+
+                grouped, refs, policies = exchanges.collect(conn, peer, through=upper,
+                                                            include=included if frozen else None)
             if not rows and not refs:
                 continue
             messages = [{"speaker": "Мила" if r["user_id"] == own_id else "Собеседник",

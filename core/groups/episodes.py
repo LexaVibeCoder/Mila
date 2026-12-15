@@ -182,7 +182,7 @@ def split(episode, limit=SLICE_LIMIT):
         previous, gap = part.id, True
 
 
-def sources(conn, key, *, through=None, uncovered=False):
+def sources(conn, key, *, through=None, uncovered=False, session=None):
     """Load displayed evidence in one topic, including late arrivals below old Telegram IDs."""
     sql = """
         SELECT m.*,c.content FROM group_message_meta m JOIN chunks c USING(chunk_id)
@@ -195,16 +195,20 @@ def sources(conn, key, *, through=None, uncovered=False):
     if through is not None:
         sql += " AND m.read_seq<=?"
         args.append(through)
+    if session is not None:
+        sql += """ AND EXISTS (SELECT 1 FROM group_night_sources s WHERE s.session=?
+            AND s.chunk_id=m.chunk_id AND s.version=m.version AND s.read_seq=m.read_seq)"""
+        args.append(session)
     if uncovered:
         sql += """ AND NOT EXISTS (SELECT 1 FROM group_episode_sources s WHERE s.chat_id=m.chat_id
           AND s.message_id=m.message_id AND s.version=m.version AND s.covered=1)"""
     return [original(row) for row in conn.execute(sql + " ORDER BY m.read_seq", args)]
 
 
-def plan(conn, key, *, night=False, through=None, hot=HOT_LIMIT, limit=SLICE_LIMIT, now=None):
+def plan(conn, key, *, night=False, through=None, hot=HOT_LIMIT, limit=SLICE_LIMIT, now=None, session=None):
     """Produce oldest work first. Daytime keeps a live tail and questions available."""
     now = time.time() if now is None else now
-    rows = sources(conn, key, through=through, uncovered=True)
+    rows = sources(conn, key, through=through, uncovered=True, session=session)
     total = sum(count(row.text) for row in rows)
     if not rows or not night and total <= hot:
         return []

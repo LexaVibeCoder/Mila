@@ -13,7 +13,6 @@ import httpx
 
 from config import settings
 from core import db
-from core.groups import liquid
 from core.groups.attention import awake
 from core.groups.policy import Policy, Provider
 from core.local_time import now_local
@@ -162,6 +161,8 @@ async def call(policy: Policy, provider: Provider, request, *, queued: float = 0
 
 async def evaluate(signal, state, *, client=None) -> str:
     """Return one valid Liquid choice or an explicit degradation code."""
+    from core.groups import liquid
+
     if not signal.policy.permits("liquid"):
         return "access_denied"
     if not settings.DECISION_API_KEY.strip():

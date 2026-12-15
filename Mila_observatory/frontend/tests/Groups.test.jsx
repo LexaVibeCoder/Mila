@@ -87,3 +87,36 @@ it('uses separate labels for missing decisions, errors and bypass, and never pri
   expect(api.metrics).toHaveBeenLastCalledWith('-10', 168);
   expect(api.decisions).toHaveBeenLastCalledWith('-10', 168, undefined);
 });
+
+const memory = {
+  topic: '3', classification: 'unknown', assessment: null,
+  roster: { known: 1, expected: null, complete: false, members: [
+    { user_id: '101', public_name: 'member-a', role: 'member', observed_via: 'message', last_seen: 10 },
+  ] },
+  preview: { type: 'ordinary', group: 'group-a', topic: 'topic-3', initiative: false,
+    people: { u1: { name: 'member-a', role: 'member', details: ['permitted-line'] } }, summaries: ['preview-1'] },
+  card: { id: '101', tone: 'unknown', items: [
+    { id: 'f1', kind: 'fact', manual: false, version: 1, body: 'card-only-line', sources: [
+      { message: '7', at: 10, text: 'evidence-1', version: 2, scope: 'topic' },
+    ] },
+  ] },
+  agreements: [{ id: 'p1', body: 'plan-1', sources: [], kind: 'agreement' }],
+  episodes: [{ id: 'ep-1', started: 10, ended: 20, version: 1, gap: true, items: [] }],
+};
+
+it('renders the remote preview separately from the operator card and labels incomplete rosters', async () => {
+  await mount();
+  api.memory.mockResolvedValue(memory);
+  await act(async () => button('Память').props.onClick());
+  expect(api.memory).toHaveBeenCalledWith('-10', '3', 0, 0, undefined);
+  for (const line of ['Частичный состав', 'Неизвестно', 'Ночной оценки пока нет', 'card-only-line',
+    'plan-1', 'evidence-1', 'есть пропуски']) expect(tree()).toContain(line);
+  const preview = JSON.stringify(view.root.findByProps({ className: 'gp-card gp-preview' })
+    .findAllByType('div').flatMap(node => node.children.filter(child => typeof child === 'string')));
+  expect(preview).toContain('permitted-line');
+  expect(preview).not.toContain('card-only-line');
+  api.memory.mockResolvedValue({ ...memory, preview: null, card: null });
+  await act(async () => button('Обновить память').props.onClick());
+  expect(tree()).not.toContain('permitted-line');
+  expect(tree()).not.toContain('card-only-line');
+});

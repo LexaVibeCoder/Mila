@@ -69,3 +69,50 @@ export const resume = (id: string, topic: string, expected_version: number) =>
   request(path(id) + '/topics/' + encodeURIComponent(topic) + '/resume', {
     method: 'POST', body: JSON.stringify({ expected_version }),
   });
+
+export interface Trace {
+  id: string;
+  mode: Mode;
+  topic: string;
+  version: string;
+  liquid: 'none' | 'bypassed' | 'direct' | 'decided' | 'error';
+  steps: { at: number; stage: string; reason: string }[];
+}
+export interface Decisions { since: number; next: number | null; items: Trace[] }
+export interface ModelStats {
+  provider: Provider;
+  model: string | null;
+  calls: number;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  token_reports: number;
+  known_usd: number | null;
+  priced: number;
+  per_100: number | null;
+  failed: number;
+  pending: number;
+  queue_p50: number | null;
+  queue_p95: number | null;
+  model_p50: number | null;
+  model_p95: number | null;
+}
+export interface Metrics {
+  since: number;
+  until: number;
+  incoming: number;
+  stale: number;
+  stale_rate: number | null;
+  models: ModelStats[];
+  queue: { waiting: number; running: number; notifications: number };
+  today: {
+    day: string; known_usd: number | null; unknown: number; limit_usd: number | null;
+    budgets: Record<Provider, { limit: number; used: number; reason: string | null }>;
+  };
+  storage: Record<string, { count: number; bytes: number }>;
+  backlog: Record<string, number>;
+}
+
+export const decisions = (id: string, hours: number, before?: number) =>
+  request<Decisions>(path(id) + '/decisions?hours=' + hours + (before ? '&before=' + before : '') + '&limit=20');
+export const metrics = (id: string, hours: number) =>
+  request<Metrics>(path(id) + '/metrics?hours=' + hours);

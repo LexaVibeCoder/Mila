@@ -65,3 +65,25 @@ it('starts a new group disabled and rejects an invalid topic list', async () => 
   expect(button('Добавить группу').props.disabled).toBe(true);
   expect(api.setGroup).not.toHaveBeenCalled();
 });
+
+it('uses separate labels for missing decisions, errors and bypass, and never prices unknown calls as free', async () => {
+  await mount();
+  api.metrics.mockResolvedValue({
+    incoming: 20, since: 10, stale: 0, stale_rate: 0, storage: {}, backlog: {},
+    queue: { waiting: 0, running: 0, notifications: 0 },
+    models: [{ provider: 'liquid', model: 'model-a', known_usd: null, calls: 1, priced: 0, per_100: 5 }],
+    today: { day: '2026-01-01', known_usd: null, unknown: 1, limit_usd: null,
+      budgets: Object.fromEntries(names.map(key => [key, { used: 1, limit: 1, reason: 'budget_exhausted' }])) },
+  });
+  api.decisions.mockResolvedValue({ next: null, items: ['none', 'error', 'bypassed'].map((liquid, i) => ({
+    id: 'id-' + i, liquid, mode: 'active', topic: '3', version: 'v1',
+    steps: [{ at: 10, stage: 'route', reason: i === 2 ? 'focused' : 'background' }],
+  })) });
+  await act(async () => button('Решения и нагрузка').props.onClick());
+  for (const expected of ['Цена неизвестна', 'лимит исчерпан', 'Нет решения Liquid', 'Ошибка Liquid',
+    'Активная беседа · без Liquid']) expect(tree()).toContain(expected);
+  expect(tree()).not.toContain('$0');
+  await act(async () => field('Период наблюдения').props.onChange({ target: { value: '168' } }));
+  expect(api.metrics).toHaveBeenLastCalledWith('-10', 168);
+  expect(api.decisions).toHaveBeenLastCalledWith('-10', 168, undefined);
+});

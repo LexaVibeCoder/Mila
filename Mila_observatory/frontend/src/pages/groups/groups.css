@@ -35,3 +35,21 @@
   .gp-provider { grid-template-columns: 1fr; gap: 6px; }
   .gp-provider > label { grid-template-columns: 1fr 105px; align-items: center; }
 }
+.gp-tabs { display: flex; gap: 18px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.gp-tabs button { padding: 10px 2px; background: transparent; color: var(--text-secondary); border: 0; border-bottom: 2px solid transparent; font-size: 14px; }
+.gp-tabs button[aria-pressed=true] { color: var(--accent); border-bottom-color: currentColor; }
+.groups table { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+.groups th, .groups td { text-align: left; padding: 10px; border-bottom: 1px solid var(--border); }
+.groups td small { display: block; font-size: 11px; }
+.groups summary { font-size: 14px; font-weight: 600; }
+.groups details[open] summary { margin-bottom: 12px; }
+.groups details dl div { display: flex; justify-content: space-between; align-items: baseline; }
+.gp-usage { display: grid; font-size: 13px; }
+.gp-usage span { display: flex; justify-content: space-between; }
+.gp-usage progress { width: 100%; height: 8px; margin: 5px 0; accent-color: var(--accent); }
+.gp-usage strong { color: var(--warning); font-weight: 500; }
+.gp-trace { border-top: 1px solid var(--border); padding-block: 14px 4px; font-size: 14px; }
+.gp-trace ol { display: flex; gap: 8px; flex-wrap: wrap; list-style: none; margin-block: 10px; }
+.gp-trace li { background: var(--bg-secondary); border-radius: 6px; padding: 6px 10px; font-size: 13px; }
+.gp-trace li small { display: block; color: var(--accent); }
+.gp-trace small { font-size: 11px; }

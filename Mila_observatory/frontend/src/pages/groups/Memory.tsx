@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import * as api from '../../api/groups';
+import { deleteUser } from '../../api/client';
+import type { Controls } from './Policy';
 import { formatTime } from './shared';
 
 const kinds: Record<string, string> = {
@@ -85,7 +87,24 @@ function Pager({ offset, more, size, go }: {
   </div> : null;
 }
 
-export default function Memory({ group }: { group: api.Group }) {
+function EditFact({ item, apply, busy }: { item: api.CardItem; apply: (text: string) => void; busy: boolean }) {
+  const [text, setText] = useState(item.body);
+  const [editing, edit] = useState(false);
+  if (item.kind !== 'fact' || !item.sources.length) return null;
+  return editing ? <form onSubmit={e => { e.preventDefault(); apply(text.trim()); }}>
+    <label>Факт для этой темы
+      <textarea required maxLength={260} rows={3} value={text} onChange={e => setText(e.target.value)} />
+    </label>
+    <p>Правка останется в этой теме. Зависящие от прежней версии пункты портрета будут отозваны.</p>
+    <div className="gp-row">
+      <button className="gp-primary" disabled={busy || !text.trim() || text.trim() === item.body}>Применить правку</button>
+      <button type="button" className="btn-subtle" disabled={busy}
+        onClick={() => { edit(false); setText(item.body); }}>Отмена</button>
+    </div>
+  </form> : <button className="btn-subtle" disabled={busy} onClick={() => edit(true)}>Исправить факт</button>;
+}
+
+export default function Memory({ group, save, busy }: { group: api.Group } & Pick<Controls, 'save' | 'busy'>) {
   const [topic, choose] = useState(group.focus ?? group.topics.find(t => t.mode === 'active' && !t.muted)?.id
     ?? group.topics[0]?.id ?? '0');
   const [peer, select] = useState<string>();
@@ -95,6 +114,12 @@ export default function Memory({ group }: { group: api.Group }) {
   const [error, fail] = useState(false);
   const [data, set] = useState<api.GroupMemory>();
   const current = group.topics.find(t => t.id === topic);
+  const selected = data?.roster.members.find(m => m.user_id === (peer ?? data.roster.members[0]?.user_id));
+  const change = (operation: () => Promise<unknown>, message: string, reset = false) => save(async () => {
+    await operation();
+    if (reset) { select(undefined); rosterPage(0); episodePage(0); }
+    reload(n => n + 1);
+  }, message);
   useEffect(() => {
     let currentRequest = true;
     set(undefined);
@@ -143,6 +168,9 @@ export default function Memory({ group }: { group: api.Group }) {
                 {data.card.items.map(item => <div className="gp-fact" key={item.id}>
                   <small>{title(item.kind)} · версия {item.version}{item.manual && ' · ручная правка'}</small>
                   <div>{item.body}</div><Sources items={item.sources} />
+                  <EditFact item={item} busy={busy} apply={text => change(
+                    () => api.correctFact(group.id, topic, item, text), 'Правка применена только в выбранной теме.'
+                  )} />
                 </div>)}
               </>}
             </div>
@@ -170,6 +198,29 @@ export default function Memory({ group }: { group: api.Group }) {
             {!row.items.length && <p>Нет разрешённых выводов.</p>}
           </details>)}
           <Pager offset={episodes} more={data.more_episodes} size={10} go={episodePage} />
+        </section>
+        <section className="gp-card gp-actions">
+          <h2>Удаление локальных данных</h2>
+          <div className="gp-row">
+            <div><b>Группа · {group.name || group.id}</b>
+              <p>Остановить участие и очистить все темы этой группы. Личные чаты и независимые источники сохранятся.</p>
+            </div>
+            <button className="gp-stop" disabled={busy} onClick={() => {
+              if (window.confirm('Очистить все темы группы ' + group.id + '? Удаление необратимо.'))
+                change(() => api.clearGroup(group.id), 'История группы удалена. Группа остановлена.', true);
+            }}>Очистить группу</button>
+          </div>
+          {selected?.member_kind === 'user' && <div className="gp-row">
+            <div><b>Собеседник · {selected.public_name || selected.user_id} · {selected.user_id}</b>
+              <p>Удалить личную переписку, карточку и связанные данные этого человека во всех группах.
+                Чужие реплики могут содержать упоминания о нём.</p>
+            </div>
+            <button className="gp-stop" disabled={busy} onClick={() => {
+              if (window.confirm('Забыть собеседника ' + selected.user_id +
+                ' во всех группах и удалить личную историю? Удаление необратимо.'))
+                change(() => deleteUser(selected.user_id), 'Карточка и личная история удалены.', true);
+            }}>Забыть человека</button>
+          </div>}
         </section>
       </>}
   </>;

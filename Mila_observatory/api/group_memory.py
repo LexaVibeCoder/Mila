@@ -6,6 +6,7 @@ import time
 from contextlib import closing
 
 from fastapi import APIRouter, HTTPException, Query, Response
+from pydantic import BaseModel, ConfigDict, Field
 
 from core import db
 from core.events import ConversationKey
@@ -147,3 +148,34 @@ def inspect_memory(chat: str, response: Response, topic: str = Query(pattern=r"^
         if not target.current(conn):
             raise HTTPException(409, "Доступ к группе изменился.")
         return data
+
+
+class Correction(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    expected_version: int = Field(ge=1, lt=2**63)
+    text: str = Field(min_length=1, max_length=260)
+
+
+@router.put("/{chat}/topics/{topic}/facts/{mid}")
+def correct_fact(chat: str, topic: str, mid: str, edit: Correction):
+    """A correction stays inside one authorized topic, even for previously shared facts."""
+    from core.groups.corrections import correct
+    try:
+        new_id, version = correct(ConversationKey(chat, topic), mid, edit.expected_version, edit.text)
+    except ValueError:
+        raise HTTPException(409, "Проверьте текст правки, версию факта и доступ к теме.") from None
+    return {"id": new_id, "version": version}
+
+
+@router.delete("/{chat}/memory")
+def clear(chat: str):
+    """Clear all local topics of exactly one group and retry deferred cleanup."""
+    from core.chat_deletion import ChatCleanupError, ChatDeletionConflict, clear_group
+    try:
+        if not clear_group(chat):
+            raise HTTPException(404, "Группа не найдена.")
+    except ChatDeletionConflict as exc:
+        raise HTTPException(409, str(exc)) from None
+    except ChatCleanupError:
+        raise HTTPException(503, "Очистка файлов прервалась. Повторите очистку группы.") from None
+    return {"success": True}

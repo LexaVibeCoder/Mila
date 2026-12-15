@@ -79,12 +79,12 @@ async def list_memories(
 
     where = "WHERE " + " AND ".join(conditions) if conditions else ""
 
-    cur.execute(f"SELECT COUNT(*) as cnt FROM memories {where}", params)
+    cur.execute(f"SELECT COUNT(*) as cnt FROM private_memories {where}", params)
     total = cur.fetchone()["cnt"]
 
     offset = (page - 1) * limit
     cur.execute(
-        f"SELECT * FROM memories {where} ORDER BY time DESC, mem_id LIMIT ? OFFSET ?",
+        f"SELECT * FROM private_memories {where} ORDER BY time DESC, mem_id LIMIT ? OFFSET ?",
         params + [limit, offset]
     )
     rows = cur.fetchall()
@@ -106,7 +106,7 @@ async def list_memory_users():
                             CASE WHEN m.user_id='user' THEN 'Общая память' ELSE m.user_id END)
                        AS display_name,
                    count(*) AS count
-            FROM memories m LEFT JOIN users u ON u.user_id=m.user_id
+            FROM private_memories m LEFT JOIN users u ON u.user_id=m.user_id
             GROUP BY m.user_id
             ORDER BY display_name COLLATE NOCASE, m.user_id
         """).fetchall()
@@ -168,7 +168,7 @@ async def memory_index_health():
 async def get_memory(mem_id: str):
     """Get a single memory by ID."""
     d = db_get_memory(mem_id)
-    if not d:
+    if not d or not d.get('private_origin', 1) or d.get('fact_status', 'current') != 'current':
         raise HTTPException(status_code=404, detail="Memory not found")
     return _to_item(d)
 

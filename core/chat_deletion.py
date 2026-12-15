@@ -147,7 +147,12 @@ def _delete_rows(user_id: str, chat_id: str | None, own_id: str | None = None, *
             if pending:
                 return pending
         if group:
-            known = conn.execute("SELECT 1 FROM group_profiles WHERE chat_id=?", (chat_id,)).fetchone()
+            known = conn.execute("""
+                SELECT 1 FROM group_access a LEFT JOIN chats c USING(chat_id)
+                WHERE a.chat_id=? AND (c.chat_kind IS NULL OR c.chat_kind!='private')
+                AND (c.chat_kind IS NOT NULL OR a.mode!='off' OR a.options!='{}'
+                     OR EXISTS(SELECT 1 FROM group_log WHERE chat_id=a.chat_id))
+            """, (chat_id,)).fetchone()
         elif forgetting:
             known = peer_exists(conn, user_id)
         else:

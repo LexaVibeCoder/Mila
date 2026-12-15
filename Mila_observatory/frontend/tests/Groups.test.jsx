@@ -3,12 +3,15 @@ import { act, create } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
 import Groups from '../src/pages/groups/Groups';
 import * as api from '../src/api/groups';
+import { deleteUser } from '../src/api/client';
 
 vi.mock('../src/api/groups');
+vi.mock('../src/api/client');
 let view;
 afterEach(() => {
   act(() => view?.unmount());
   vi.resetAllMocks();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -119,4 +122,29 @@ it('renders the remote preview separately from the operator card and labels inco
   await act(async () => button('Обновить память').props.onClick());
   expect(tree()).not.toContain('permitted-line');
   expect(tree()).not.toContain('card-only-line');
+});
+
+it('separates topic correction, group clearing and peer erasure with explicit confirmations', async () => {
+  await mount();
+  api.memory.mockResolvedValue({ ...memory, roster: { ...memory.roster, members: [
+    { ...memory.roster.members[0], member_kind: 'user' },
+  ] } });
+  await act(async () => button('Память').props.onClick());
+  act(() => button('Исправить факт').props.onClick());
+  act(() => view.root.findByType('textarea').props.onChange({ target: { value: 'manual-1' } }));
+  await act(async () => view.root.findAllByType('form').find(form =>
+    form.findAllByType('textarea').length).props.onSubmit({ preventDefault() {} }));
+  expect(api.correctFact).toHaveBeenCalledWith('-10', '3', memory.card.items[0], 'manual-1');
+  expect(api.memory).toHaveBeenCalledTimes(2);
+  const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+  vi.stubGlobal('window', { confirm });
+  await act(async () => button('Очистить группу').props.onClick());
+  expect(api.clearGroup).not.toHaveBeenCalled();
+  await act(async () => button('Очистить группу').props.onClick());
+  expect(api.clearGroup).toHaveBeenCalledWith('-10');
+  expect(deleteUser).not.toHaveBeenCalled();
+  await act(async () => button('Забыть человека').props.onClick());
+  expect(deleteUser).toHaveBeenCalledWith('101');
+  expect(api.clearGroup).toHaveBeenCalledTimes(1);
+  expect(api.stop).not.toHaveBeenCalled();
 });

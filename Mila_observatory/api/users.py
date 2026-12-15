@@ -119,7 +119,7 @@ def _all_user_ids(cur) -> set[str]:
 def _stats_for(cur, user_id: str) -> dict:
     stats = {"memories_count": 0, "messages_count": 0, "chats_count": 0, "last_activity": None}
     try:
-        r = cur.execute("SELECT COUNT(*) c FROM memories WHERE user_id = ?", (user_id,)).fetchone()
+        r = cur.execute("SELECT COUNT(*) c FROM private_memories WHERE user_id = ?", (user_id,)).fetchone()
         stats["memories_count"] = r["c"] if r else 0
     except Exception:
         pass
@@ -139,7 +139,7 @@ def _stats_for(cur, user_id: str) -> dict:
     except Exception:
         pass
     try:
-        r = cur.execute("SELECT MAX(time) m FROM memories WHERE user_id = ?", (user_id,)).fetchone()
+        r = cur.execute("SELECT MAX(time) m FROM private_memories WHERE user_id = ?", (user_id,)).fetchone()
         mem_last = r["m"] if r else None
         if mem_last and (not last or mem_last > last):
             last = mem_last
@@ -252,7 +252,7 @@ def _user_detail(user_id: str) -> UserDetailResponse:
         recent_memories: list[MemoryItem] = []
         try:
             for r in cur.execute(
-                "SELECT * FROM memories WHERE user_id = ? ORDER BY time DESC LIMIT 10",
+                "SELECT * FROM private_memories WHERE user_id = ? ORDER BY time DESC LIMIT 10",
                 (user_id,)).fetchall():
                 d = dict(r)
                 recent_memories.append(MemoryItem(
@@ -441,10 +441,10 @@ async def list_user_memories(
             conds.append("content LIKE ?")
             params.append(f"%{search}%")
         where = "WHERE " + " AND ".join(conds)
-        total = cur.execute(f"SELECT COUNT(*) c FROM memories {where}", params).fetchone()["c"]
+        total = cur.execute(f"SELECT COUNT(*) c FROM private_memories {where}", params).fetchone()["c"]
         offset = (page - 1) * limit
         rows = cur.execute(
-            f"SELECT * FROM memories {where} ORDER BY time DESC LIMIT ? OFFSET ?",
+            f"SELECT * FROM private_memories {where} ORDER BY time DESC LIMIT ? OFFSET ?",
             params + [limit, offset]).fetchall()
         items = []
         for r in rows:

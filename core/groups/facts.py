@@ -122,6 +122,13 @@ def publish(conn, policy, episode, candidate, prior, *, now=None):
     if until and until <= now:
         return None
     sources = [episode.sources[label] for label in candidate.evidence_refs]
+    # A retry of this episode may not replace a manually corrected source.
+    if any(conn.execute("""
+        SELECT 1 FROM memory_evidence e JOIN memories m ON e.item_id=m.mem_id
+        WHERE e.chat_id=? AND e.topic_id=? AND e.message_id=? AND e.source_version=?
+        AND e.item_kind='fact' AND e.revoked=0 AND m.user_id=? AND m.manually_edited=1
+    """, (*policy.key.ids, *row.ref, who)).fetchone() for row in sources):
+        return None
     claim = candidate.claim.strip()
     matched = _match(conn, who, claim)
     if matched and (matched["manually_edited"] or matched["confidence_source"] == "manual"):

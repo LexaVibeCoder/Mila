@@ -123,7 +123,7 @@ export default function Groups() {
         <button aria-pressed={panel === "memory"} onClick={() => show("memory")}>Память</button>
       </nav>}
       {group && panel === "diagnostics" && <Diagnostics key={group.id} chat={group.id} />}
-      {group && panel === "memory" && <Memory key={group.id} group={group} />}
+      {group && panel === "memory" && <Memory key={group.id} group={group} busy={busy} save={save} />}
       <div hidden={!!group && panel !== "settings"}>
         <GroupPolicy key={(group?.id || "new") + "-" + group?.version} {...controls} group={group} />
       </div>

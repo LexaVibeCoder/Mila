@@ -152,10 +152,12 @@ def set_state(state: SleepState, session_id: str = None, triggered_by: str = "ma
             )
             if cur.rowcount == 0:
                 return False
-            from core.groups import morning
-            from core.groups.reflection import freeze
-            morning.close(conn)
-            freeze(conn, session_id)
+            # The diary's standalone sleep state can predate initialization of the main store.
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE name='group_night'").fetchone():
+                from core.groups import morning
+                from core.groups.reflection import freeze
+                morning.close(conn)
+                freeze(conn, session_id)
         elif state == SleepState.COMMITTING:
             cur = conn.execute(
                 """UPDATE sleep_state SET 
@@ -167,7 +169,8 @@ def set_state(state: SleepState, session_id: str = None, triggered_by: str = "ma
             if cur.rowcount == 0:
                 return False
         elif state == SleepState.AWAKE:
-            conn.execute("DELETE FROM group_night WHERE session=(SELECT session_id FROM sleep_state WHERE id=1)")
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE name='group_night'").fetchone():
+                conn.execute("DELETE FROM group_night WHERE session=(SELECT session_id FROM sleep_state WHERE id=1)")
             conn.execute(
                 """UPDATE sleep_state SET 
                    state=?, current_stage='idle', progress_pct=0.0,

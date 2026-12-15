@@ -107,6 +107,11 @@ def configure_group(chat_id: str, options: GroupOptions, *, expected_version: in
         raise ValueError("Invalid chat ID")
     with closing(db.get_conn()) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
+        if (options.mode != "off" and conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='chat_deletion_cleanup'").fetchone()
+                and conn.execute("SELECT 1 FROM chat_deletion_cleanup WHERE chat_id=?",
+                                 (chat_id,)).fetchone()):
+            raise ValueError("Group cleanup is pending")
         row = conn.execute("SELECT version FROM group_access WHERE chat_id=?", (chat_id,)).fetchone()
         if expected_version is not None and (row[0] if row else 0) != expected_version:
             raise ValueError("Access changed")

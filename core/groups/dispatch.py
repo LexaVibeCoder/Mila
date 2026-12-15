@@ -90,6 +90,7 @@ async def dispatch(controller) -> bool:
     for signal in notice.signals:
         controller.record(signal, "notification", "shown")
     outcome = "internal_error"
+    stage = "choice"
     try:
         async with controller.model_lock:
             choice, args = await choose(controller, notice, occupation)
@@ -101,15 +102,24 @@ async def dispatch(controller) -> bool:
             elif focus_snapshot() != notice.focus:
                 outcome = "covered" if focus_snapshot()[:2] == notice.key.ids else "requeue"
             elif choice == "enter_dialog":
+                for signal in notice.signals:
+                    controller.record(signal, "choice", choice)
+                stage = "focus"
                 outcome = await controller.enter(notice)
             elif choice == "send_message":
+                for signal in notice.signals:
+                    controller.record(signal, "choice", choice)
+                stage = "delivery"
                 outcome = await controller.brush_off(notice, args)
             else:
                 outcome = choice
+    except asyncio.CancelledError:
+        outcome = "cancelled"
+        raise
     finally:
         notices.finish(notice, outcome)
         for signal in notice.signals:
-            controller.record(signal, "choice", outcome)
+            controller.record(signal, stage, outcome)
     return True
 
 

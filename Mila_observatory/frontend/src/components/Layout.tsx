@@ -10,6 +10,7 @@ const groups = [
   ] },
   { title: 'Общение', items: [
     { path: '/users', label: 'Собеседники', icon: '◎' },
+    { path: '/groups', label: 'Группы', icon: '◫' },
     { path: '/memory', label: 'Память', icon: '▤' },
     { path: '/test-chat', label: 'Тестовый чат', icon: '✎' },
   ] },

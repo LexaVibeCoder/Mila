@@ -6,7 +6,7 @@ from contextlib import closing
 
 from core import db
 from core.events import GroupEvent
-from core.groups import audience, inbox
+from core.groups import audience, community, inbox
 from core.groups.attention import Signal, mentions_account
 from core.groups.tokens import count, encoded, shorten
 from core.llm.decision import decide_choice
@@ -22,10 +22,10 @@ CRITERIA = {
 INPUT_LIMIT = 1200
 
 
-def _relationships(chat_id: str, aliases: dict[str, str], me: str) -> dict:
+def _relationships(policy, aliases: dict[str, str], me: str) -> tuple[dict, bool]:
     with closing(db.get_conn()) as conn:
-        profile = conn.execute("SELECT group_class FROM group_profiles WHERE chat_id=?", (chat_id,)).fetchone()
-        result = {"group": profile[0] if profile else "unknown"}
+        kind, initiative = community.effective(conn, policy)
+        result = {"group": kind}
         for uid, alias in aliases.items():
             if uid == me:
                 continue
@@ -37,7 +37,7 @@ def _relationships(chat_id: str, aliases: dict[str, str], me: str) -> dict:
                 result[alias] = relationship_tier(row[0] or 0, row[1], messages).key
             else:
                 result[alias] = "unknown"
-        return result
+        return result, initiative
 
 
 def build_state(conn, signal: Signal, me, *, anchors: tuple[GroupEvent, ...] = (),
@@ -92,7 +92,7 @@ def build_state(conn, signal: Signal, me, *, anchors: tuple[GroupEvent, ...] = (
         state["event"]["text"] = shorten(" ".join(part.body for part in album), 1000)
     if extras:
         state["anchors"] = [line(e) for e in extras]
-    state["relationships"] = _relationships(event.key.chat_id, aliases, own)
+    state["relationships"], state["initiative"] = _relationships(signal.policy, aliases, own)
     # First shorten the longest text, then drop the farthest context.
     while count(encoded(state)) > limit:
         parts = [*state["history"], *state.get("anchors", []), state["event"]]

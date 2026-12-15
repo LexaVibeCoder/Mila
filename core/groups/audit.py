@@ -7,9 +7,10 @@ from contextlib import closing
 
 from core import db
 
-STAGES = {"event", "route", "liquid", "notification", "choice", "focus", "turn", "delivery",
+STAGES = {"event", "route", "liquid", "community", "notification", "choice", "focus", "turn", "delivery",
           "read", "night", "memory", "recovery"}
 CODES = set("""
+    boundary close_circle
     stay_in_group enter_rest review_timeout silent_timeout idle rebuild published internal incoming overload service own excluded muted sleep blocked mention reply_to_self background focused
     ignore look reply error cancelled capacity expired superseded focus_changed album
     duplicate merged queued shown silence_pause silence plain_text conflicting_actions

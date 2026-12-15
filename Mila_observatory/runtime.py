@@ -299,17 +299,20 @@ class RuntimeConfig:
                 raise RuntimeConfigWriteError("Настройки групп временно недоступны")
             return deepcopy(self._config["groups"]), str(self._config["group_version"])
 
-    def set_group_defaults(self, values: dict) -> None:
+    def set_group_defaults(self, values: dict, *, expected_version: str | None = None) -> str:
         """Use a fresh epoch even if the resulting settings match an earlier policy."""
         from core.groups.policy import GroupDefaults
 
         validated = GroupDefaults.model_validate(values)
         with self._lock, _config_write_lock():
             self._maybe_auto_reload()
+            if expected_version is not None and self.group_defaults()[1] != expected_version:
+                raise ValueError("Access changed")
             candidate = deepcopy(self._config)
             candidate["groups"] = validated.model_dump()
             candidate["group_version"] = uuid.uuid4().hex
             self._publish(candidate, "observatory")
+            return candidate["group_version"]
 
     def get_media_analyzers(self):
         """Return effective assignments without credentials."""

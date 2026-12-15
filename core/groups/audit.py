@@ -32,6 +32,12 @@ def install(conn):
         );
         CREATE INDEX IF NOT EXISTS idx_group_trace ON group_log(trace,id);
         CREATE INDEX IF NOT EXISTS idx_group_log_time ON group_log(chat_id,created);
+        CREATE TABLE IF NOT EXISTS group_queue_depth (
+            chat_id TEXT NOT NULL REFERENCES group_access(chat_id) ON DELETE CASCADE,
+            topic_id TEXT NOT NULL, policy_version TEXT NOT NULL, sampled REAL NOT NULL,
+            waiting INTEGER NOT NULL, running INTEGER NOT NULL, simulated INTEGER NOT NULL,
+            PRIMARY KEY(chat_id,topic_id)
+        );
     """)
 
 

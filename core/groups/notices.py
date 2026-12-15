@@ -21,6 +21,7 @@ DIRECT_TTL = 900
 AUTHOR_PAUSE = 30
 SILENCE_PAUSE = 300
 CAPACITY = 128
+MAX_REASONS = 32
 
 
 def install(conn):
@@ -40,7 +41,8 @@ def install(conn):
             PRIMARY KEY(chat_id, topic_id, kind, subject)
         );
     """)
-    add_columns(conn, "group_notices", granted="INTEGER NOT NULL DEFAULT 0", trace="TEXT")
+    add_columns(conn, "group_notices", granted="INTEGER NOT NULL DEFAULT 0", trace="TEXT",
+                recovering="INTEGER NOT NULL DEFAULT 0")
 
 
 def _drop(conn, row_id):
@@ -130,7 +132,7 @@ class Notices:
                 return "silence_pause"
             waiting = conn.execute("""
                 SELECT min(ready) FROM group_notices WHERE chat_id=? AND topic_id=?
-                AND shown IS NULL AND expires>? AND policy_version=?
+                AND shown IS NULL AND recovering=0 AND expires>? AND policy_version=?
             """, (*key.ids, now, policy.version)).fetchone()[0]
             ready = min(waiting, now + MERGE) if waiting is not None else now + MERGE
             row_id = uuid.uuid4().hex
@@ -142,6 +144,15 @@ class Notices:
                   policy.version, signal.reason, thread, ready, expires, audit.trace(signal))).rowcount
             if not inserted:
                 return "duplicate"
+            # Preserve direct questions first. Bound the number of sources in a merged notice.
+            excess = conn.execute("""
+                SELECT id FROM group_notices WHERE chat_id=? AND topic_id=? AND shown IS NULL
+                ORDER BY (reason IN ('mention','reply_to_self')) DESC,seq DESC LIMIT -1 OFFSET ?
+            """, (*key.ids, MAX_REASONS)).fetchall()
+            for old, in excess:
+                _drop(conn, old)
+            if any(old == row_id for old, in excess):
+                return "capacity"
             inbox.hold(conn, [event], row_id, expires, priority=2)
         self.routes[key] = (policy, signal.route)
         self.changed.set()
@@ -156,7 +167,8 @@ class Notices:
             return result
         with self.controller.stores.open(policy, write=True) as conn:
             rows = conn.execute("""
-                SELECT * FROM group_notices WHERE chat_id=? AND topic_id=? AND shown IS NULL ORDER BY seq
+                SELECT * FROM group_notices WHERE chat_id=? AND topic_id=? AND shown IS NULL
+                AND recovering=0 ORDER BY seq
             """, key.ids).fetchall()
             for row in rows:
                 event = inbox.message(conn, key, row["message_id"])

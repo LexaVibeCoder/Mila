@@ -100,6 +100,7 @@ export interface Metrics {
   since: number;
   until: number;
   incoming: number;
+  uncertain: number;
   stale: number;
   stale_rate: number | null;
   models: ModelStats[];

@@ -50,8 +50,11 @@ class GroupController:
         self.model_lock = asyncio.Lock()
         self.typing = freshness.Typing()
 
-    def start(self):
+    def start(self, recovered=()):
         """Begin bounded background work once the Telegram account is known."""
+        if recovered:
+            from core.groups import recovery
+            self.spawn(recovery.restore(self, recovered))
         self.spawn(roster.run(self))
         self.spawn(dispatch.run(self))
         self.spawn(self.dialog.run())
@@ -69,6 +72,7 @@ class GroupController:
         with closing(db.get_conn()) as conn, conn:
             queue.discard_stale(conn)
             self.stores.discard_stale(conn)
+            self.stores.prune(now)
             for key, (policy, _) in list(routes.items()):
                 if not policy.current(conn=conn):
                     del routes[key]

@@ -64,7 +64,7 @@ def _topic(conn, key, name, now):
         if policy.active:
             queued = conn.execute("""
                 SELECT count(*) FROM group_notices WHERE chat_id=? AND topic_id=? AND policy_version=?
-                AND expires>? AND shown IS NULL
+                AND expires>? AND shown IS NULL AND recovering=0
             """, (*key.ids, policy.version, now)).fetchone()[0]
         depth = conn.execute("""
             SELECT * FROM group_queue_depth WHERE chat_id=? AND topic_id=? AND policy_version=? AND sampled>?

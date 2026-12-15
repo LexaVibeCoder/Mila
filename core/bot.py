@@ -146,6 +146,8 @@ class MilaUserbot:
     async def start(self):
         # Crash recovery: check if previous sleep was interrupted
         await recover_from_crash()
+        from core.groups import recovery
+        recovered = await asyncio.to_thread(recovery.prepare)
         await asyncio.to_thread(backfill_archive)
 
         await self.app.start(wait_login=False)
@@ -178,7 +180,7 @@ class MilaUserbot:
         )
         self.pipeline.media_context = MediaContext(self.app)
         self._media_task = asyncio.create_task(self.pipeline.media_context.run())
-        self.groups.start()
+        self.groups.start(recovered)
 
         if settings.TD_DATABASE_ENCRYPTION_KEY == "mila-tdlib-key-change-me":
             print(

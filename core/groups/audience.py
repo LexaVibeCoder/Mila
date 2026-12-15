@@ -162,7 +162,7 @@ def _allows(conn, target, row, subject, now):
             row["author_id"] == subject == target.peer)
 
 
-def allowed(conn, target: Audience, kind: Kind, item_id: str, *, now=None) -> bool:
+def allowed(conn, target: Audience, kind: Kind, item_id: str, *, now=None, evidence=None) -> bool:
     """Never union fragments of two partial or expired proofs into one permission."""
     now = time.time() if now is None else now
     if not target.current(conn):
@@ -202,7 +202,14 @@ def allowed(conn, target: Audience, kind: Kind, item_id: str, *, now=None) -> bo
         SELECT * FROM memory_evidence WHERE item_kind=? AND item_id=? AND item_version=?
     """, (kind, item_id, version)):
         proofs.setdefault(item["proof"], []).append(item)
-    return any(all(_allows(conn, target, r, subject, now) for r in items) for items in proofs.values())
+    permitted = False
+    for items in proofs.values():
+        if all(_allows(conn, target, r, subject, now) for r in items):
+            if evidence is None:
+                return True
+            permitted = True
+            evidence.extend(items)
+    return permitted
 
 
 def visible(conn, target: Audience, kind: Kind, subject: str = "", *, limit=6, now=None) -> list:

@@ -111,7 +111,7 @@ def _sources(conn, visit, through, me):
     return rows, sorted(selected.values(), key=lambda e: int(e.message_id)), fresh, protect
 
 
-def _cards(conn, visit, events, grants):
+def _cards(conn, policy, events, grants):
     result = {}
     for event in events:
         label = speaker(event)
@@ -119,27 +119,28 @@ def _cards(conn, visit, events, grants):
             continue
         row = conn.execute("""
             SELECT public_name,role FROM chat_members WHERE chat_id=? AND user_id=? AND member_kind=?
-        """, (visit.key.chat_id, event.author_id, event.author_kind)).fetchone()
+        """, (policy.key.chat_id, event.author_id, event.author_kind)).fetchone()
         result[label] = {"name": shorten((row[0] if row else None) or event.author_name or label, 60),
                          "role": (row[1] if row else event.author_kind)}
         if len(result) <= 6 and event.author_kind == "user":
-            result[label].update(audience.card(conn, audience.Audience(visit.policy),
+            result[label].update(audience.card(conn, audience.Audience(policy),
                                                event.author_id, grants=grants))
     return result
 
 
-def _header(conn, visit, ordered, grants):
+def memory_header(conn, policy, ordered, grants):
+    """Render the same permitted cards and current plans for a turn and a local preview."""
     profile = conn.execute("""
         SELECT chat_name, name FROM chats JOIN group_profiles USING(chat_id)
         JOIN group_topics USING(chat_id) WHERE chat_id=? AND topic_id=?
-    """, visit.key.ids).fetchone()
+    """, policy.key.ids).fetchone()
     if not profile:
         raise ContextChanged("route")
-    summaries = plans.brief(conn, visit.policy, grants)
-    kind, initiative = community.effective(conn, visit.policy)
+    summaries = plans.brief(conn, policy, grants)
+    kind, initiative = community.effective(conn, policy)
     return {"group": shorten(profile[0] or "", 100), "topic": shorten(profile[1], 70),
             "type": kind, "initiative": initiative,
-            "people": _cards(conn, visit, ordered, grants),
+            "people": _cards(conn, policy, ordered, grants),
             "summaries": summaries}
 
 
@@ -191,7 +192,7 @@ def build(conn, visit: Visit, through: int, me, *, tools=(), limit=None, descrip
     rows, selected, fresh, protected = _sources(conn, visit, through, me)
     priority = sorted(selected, key=lambda e: (e.message_id != visit.anchor_id, not _direct(e, me), -e.seq))
     grants = []
-    header = _header(conn, visit, priority, grants)
+    header = memory_header(conn, visit.policy, priority, grants)
     system = "\n\n".join(load_prompt(name) for name in
                          ("groups/interests", "persona/voice", "groups/dialog"))
     available = min(6000, settings.MAX_CONTEXT_TOKENS - count(system) - count(encoded(tools))

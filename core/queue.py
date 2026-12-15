@@ -121,6 +121,9 @@ class MessageCoordinate:
     def _capture(self, client, message, notif):
         user_id = notif.user_id
         chat_id = notif.chat_id
+        from core.groups.forgetting import private_contact
+        if not private_contact(user_id, getattr(message, "date", 0)):
+            return
         self._discard_deleted_batch(chat_id)
         placeholder = notif.placeholder_text()
         if not placeholder.strip():

@@ -15,7 +15,8 @@ from core import db
 from core.chat_activity import chat_activity
 from core.events import ConversationKey, GroupEvent, GroupRoute
 from core.groups import (archive, attention, audit, bookmarks, budget, community, dialog, dispatch,
-                         focus, freshness, inbox, indexing, invalidation, members, morning, roster, summaries)
+                         focus, forgetting, freshness, inbox, indexing, invalidation, members,
+                         morning, roster, summaries)
 from core.groups.normalize import identify, normalize, provisional_key, with_content
 from core.groups.notices import Notices
 from core.groups.policy import Policy, policy_for
@@ -169,6 +170,10 @@ class GroupController:
                         "SELECT 1 FROM group_message_meta WHERE chat_id=? AND message_id=? AND version>=?",
                         (event.key.chat_id, *event.ref)).fetchone():
                     return None
+            else:
+                with closing(db.get_conn()) as live:
+                    if not forgetting.permitted(live, event):
+                        return None
             if event.parent_id:
                 parent = inbox.message(conn, event.key, event.parent_id)
                 if parent:

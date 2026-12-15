@@ -128,7 +128,9 @@ def _delete_rows(user_id: str, chat_id: str | None, own_id: str | None = None, *
             raise ChatDeletionConflict("Удаление доступно после завершения сна или восстановления.")
 
         chat_ids = _private_chats(conn, user_id, own_id) if chat_id is None else {chat_id}
-        for target in sorted(chat_ids):
+        from core.groups import forgetting as group_forgetting
+        memberships = group_forgetting.affected(conn, user_id) if forgetting else set()
+        for target in sorted(chat_ids | memberships):
             if not locks.enter_context(try_chat_lock(target, deleting=True)):
                 raise ChatDeletionConflict("Мила сейчас обрабатывает этот чат. Повторите удаление позже.")
         if group:
@@ -153,6 +155,8 @@ def _delete_rows(user_id: str, chat_id: str | None, own_id: str | None = None, *
             f"SELECT {column} FROM {name} WHERE {chat_scope} AND {column}!=''", params,
         )}
         _purge_portrait_items(conn, chat_ids, params)
+        if forgetting:
+            group_forgetting.forget(conn, user_id, memberships)
         for name in _CHAT_TABLES:
             if name in tables:
                 conn.execute(f"DELETE FROM {name} WHERE {chat_scope}", params)

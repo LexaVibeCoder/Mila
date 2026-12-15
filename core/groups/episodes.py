@@ -186,7 +186,7 @@ def sources(conn, key, *, through=None, uncovered=False, session=None):
     """Load displayed evidence in one topic, including late arrivals below old Telegram IDs."""
     sql = """
         SELECT m.*,c.content FROM group_message_meta m JOIN chunks c USING(chunk_id)
-        WHERE m.chat_id=? AND m.topic_id=? AND m.service=0
+        WHERE m.chat_id=? AND m.topic_id=? AND m.service=0 AND m.redacted=0
         AND NOT EXISTS (SELECT 1 FROM group_receipts r WHERE r.chat_id=m.chat_id
             AND r.message_id=m.message_id AND (r.deleted OR r.version>m.version))
         AND NOT EXISTS (SELECT 1 FROM users WHERE user_id=m.author_id AND relationship_type='blocked')

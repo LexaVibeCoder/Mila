@@ -87,6 +87,10 @@ def current(conn, event: GroupEvent) -> bool:
 
 def deleted(conn, key: ConversationKey, message_id: str) -> bool:
     """Check a tombstone before attempting to hydrate a parent or old history."""
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE name='group_forgotten_sources'").fetchone():
+        from core.groups.forgetting import known
+        if known(conn, key.chat_id, message_id):
+            return True
     return bool(conn.execute("""
         SELECT 1 FROM group_receipts WHERE chat_id=? AND message_id=? AND deleted=1
     """, (key.chat_id, message_id)).fetchone())
@@ -193,7 +197,9 @@ def accept(conn, event: GroupEvent, *, now: float | None = None,
         # Keep applicable bookmark holds, revoke version-bound grants by changing seq.
         conn.execute("DELETE FROM group_holds WHERE chat_id=? AND message_id=? AND priority>1", (chat, mid))
     if conn.execute("SELECT 1 FROM sqlite_master WHERE name='group_profiles'").fetchone():
-        from core.groups import invalidation
+        from core.groups import forgetting, invalidation
+        if not forgetting.permitted(conn, event):
+            return None
         previous = conn.execute("SELECT version,audience_version FROM group_message_meta WHERE chat_id=? AND message_id=?",
                                 (chat, mid)).fetchone()
         if not previous:

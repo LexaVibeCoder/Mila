@@ -15,7 +15,7 @@ from core import db
 from core.chat_activity import chat_activity
 from core.events import ConversationKey, GroupEvent, GroupRoute
 from core.groups import (archive, attention, audit, bookmarks, budget, community, dialog, dispatch,
-                         focus, freshness, inbox, indexing, members, roster, summaries)
+                         focus, freshness, inbox, indexing, members, morning, roster, summaries)
 from core.groups.normalize import identify, normalize, provisional_key, with_content
 from core.groups.notices import Notices
 from core.groups.policy import Policy, group_defaults, policy_for
@@ -57,6 +57,7 @@ class GroupController:
         self.spawn(focus.monitor(self))
         self.spawn(summaries.run(self))
         self.spawn(indexing.run(self))
+        self.spawn(morning.run(self))
 
     async def enter(self, notice):
         """A focus transition needs a validated, current notification."""
@@ -175,6 +176,8 @@ class GroupController:
             return inbox.accept(conn, event)
 
     async def _finish(self, client, policy: Policy, route: GroupRoute, event: GroupEvent):
+        with self.stores.open(policy) as conn:
+            session = morning.sleeping(conn) if policy.active else None
         event = await identify(client, event)
         if self.stopped or not policy.current():
             return
@@ -185,13 +188,19 @@ class GroupController:
             if policy.mode == "active":
                 members.observe_sender(conn, event)
                 stopped = policy.active and community.observe(conn, event, self.bot.me)
-                if event.outgoing and event.author_kind == "self":
+                session = session or morning.sleeping(conn)
+                if session and not stopped:
+                    morning.remember(conn, session, policy, event, self.bot.me)
+                elif event.outgoing and event.author_kind == "self":
                     archive.save(conn, event, self.bot.me)
         signal = attention.Signal(policy, route, event, "incoming")
         self.record(signal, "event", "own" if event.outgoing else "service" if event.service else "incoming")
         if stopped:
             self.focus_changed.set()
             self.record(signal, "route", "boundary")
+            return
+        if session:
+            self.record(signal, "route", "sleep")
             return
         if not policy.muted and event.candidate:
             await self.on_candidate(policy, route, event)

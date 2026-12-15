@@ -152,7 +152,9 @@ def set_state(state: SleepState, session_id: str = None, triggered_by: str = "ma
             )
             if cur.rowcount == 0:
                 return False
+            from core.groups import morning
             from core.groups.reflection import freeze
+            morning.close(conn)
             freeze(conn, session_id)
         elif state == SleepState.COMMITTING:
             cur = conn.execute(

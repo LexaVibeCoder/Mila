@@ -208,16 +208,25 @@ class Dialog:
                 inbox.hold(conn, list(data.seen), owner, time.time()+120, priority=3)
             try:
                 choice, args = await self.generate(data)
+                # Membership may have been lost during generation without a member update.
+                # Refresh outside the turn lock, before committing even a silent display.
+                refreshed = None
+                if not controller.stopped and visit.current() and attention.awake():
+                    refreshed = await roster.resolve_route(controller.bot.app, visit.key)
                 async with controller.bot.messages.turn_lock:
                     if controller.stopped or not visit.current() or not attention.awake():
                         outcome = "cancelled"
+                    elif (not refreshed or refreshed.key != visit.key or refreshed.kind != route.kind
+                          or refreshed.telegram_group_id != route.telegram_group_id):
+                        focus.leave(visit.generation, "access_denied")
+                        outcome = "access_denied"
                     elif choice in ("invalid_response", "incomplete"):
                         outcome = choice
                     else:
                         for event in data.new:
                             controller.record(attention.Signal(visit.policy, route, event, "focused"),
                                               "choice", choice)
-                        outcome = await self.apply(data, route, choice, args)
+                        outcome = await self.apply(data, refreshed, choice, args)
             except budget.CallDenied as exc:
                 outcome = exc.code
             for event in data.new:

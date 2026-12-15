@@ -15,7 +15,7 @@ from core import db
 from core.chat_activity import chat_activity
 from core.events import ConversationKey, GroupEvent, GroupRoute
 from core.groups import (archive, attention, audit, bookmarks, budget, community, dialog, dispatch,
-                         focus, freshness, inbox, members, roster, summaries)
+                         focus, freshness, inbox, indexing, members, roster, summaries)
 from core.groups.normalize import identify, normalize, provisional_key, with_content
 from core.groups.notices import Notices
 from core.groups.policy import Policy, group_defaults, policy_for
@@ -56,6 +56,7 @@ class GroupController:
         self.spawn(self.dialog.run())
         self.spawn(focus.monitor(self))
         self.spawn(summaries.run(self))
+        self.spawn(indexing.run(self))
 
     async def enter(self, notice):
         """A focus transition needs a validated, current notification."""

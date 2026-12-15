@@ -197,7 +197,7 @@ class ThinkPipeline:
         from core.tools.executor import single_action
 
         system = "\n\n".join(load_prompt(name) for name in
-                             ("groups/interests", "persona/voice", "groups/notice"))
+                             ("groups/interests", "persona/voice", "groups/notice", "groups/grounding"))
         messages = [{"role": "system", "content": system},
                     {"role": "user", "content": encoded(preview)}]
 

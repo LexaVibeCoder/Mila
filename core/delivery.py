@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import random
+import re
 import uuid
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Optional
@@ -258,13 +259,30 @@ async def _check_route(controller, plan):
     return _conflict(controller, plan)
 
 
+# These are local routing and history fields, never participant-facing addresses.
+_GROUP_PROTOCOL = re.compile(
+    r"""\b(?:group_[0-9a-f]{12}|u[0-9a-f]{10})\b|"""
+    r"""["'](?:at|by|ref|to|reply_to|mentions_me|message_ref|chat_alias|text_follows|gap_before|tool_calls)["']\s*:""",
+    re.IGNORECASE,
+)
+# A model's stage direction is neither a public reply nor a valid empty turn.
+_GROUP_ASIDE = re.compile(
+    r"[\[(*_]\s*(?:молчу|молчание|тишина|пусто|silence|без ответа|не отвечаю)\s*[\])*_]",
+    re.IGNORECASE,
+)
+
+
 async def deliver_group(controller, plan: GroupPlan) -> str:
     """Grant a single attempt per part. Any ambiguity stops the rest of the draft."""
     from core import tg_adapter
     from core.groups import archive, outbox
+    from core.groups.models import QUIET_STOP
 
     if not plan.parts or any(not text.strip() or len(text) > 4096 for text in plan.parts):
         return "invalid_arguments"
+    if any(QUIET_STOP in text or _GROUP_PROTOCOL.search(text) or _GROUP_ASIDE.fullmatch(text.strip())
+           for text in plan.parts):
+        return "unsafe_format"
     async with chat_activity(plan.key.chat_id):
         if before := outbox.previous(plan.turn_id):
             return before

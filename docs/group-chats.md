@@ -7,6 +7,12 @@
 
 ## Перед включением
 
+[Результаты синтетической проверки](../experiments/group_decisions/evaluation/REPORT.md)
+показывают превышение порога отвлечений. В основном варианте было 6 лишних
+уведомлений на 108 входящих при лимите 4 на 100. Группы по умолчанию
+выключены. Условия перехода к пилоту пока не выполнены. Согласование живых
+режимов и разрешение на внешнюю обработку остаются отдельными шагами.
+
 1. Согласуйте конкретный чат, темы, время, лимиты и способ остановки.
    Отдельно согласуйте возможную передачу данных каждому сервису.
    Даже короткий отрывок может содержать имена, цитаты или личные сведения.
@@ -86,6 +92,7 @@
 .venv/bin/python -B experiments/group_decisions/analyze_top_models.py
 .venv/bin/python -B experiments/group_decisions/analyze_free_v13.py
 .venv/bin/python -B -m experiments.group_decisions.scenario
+.venv/bin/python -B -m experiments.group_decisions.evaluation.score
 ```
 
 Матрица использует имена файлов в `tests/groups/` без `test_` и `.py`.

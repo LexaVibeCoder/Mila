@@ -14,7 +14,7 @@ CODES = set("""
     stay_in_group enter_rest review_timeout silent_timeout idle rebuild published internal incoming overload service own excluded muted sleep blocked mention reply_to_self background focused
     ignore look reply error cancelled capacity expired superseded focus_changed album coalesced
     duplicate merged queued shown silence_pause silence plain_text conflicting_actions
-    forbidden_tool wrong_target invalid_arguments invalid_response unknown_ref incomplete
+    forbidden_tool wrong_target invalid_arguments invalid_response unknown_ref incomplete unsafe_format
     missing_key unsupported_provider access_denied rate_limited http_error timeout provider_error
     provider_pause budget_exhausted budget_pending price_unknown internal_error
     reply_in_group enter_dialog send_message covered requeue grant_denied entry_unavailable gateway_unavailable

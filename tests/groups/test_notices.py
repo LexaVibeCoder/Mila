@@ -4,7 +4,7 @@ from dataclasses import replace
 import pytest
 
 from core.events import ConversationKey, GroupEvent, GroupRoute
-from core.groups import inbox
+from core.groups import dispatch, inbox
 from core.groups.attention import Signal
 from core.groups.notices import Notices
 from core.groups.policy import GroupOptions, configure_group, policy_for
@@ -40,6 +40,9 @@ def test_merge_priority_and_concurrent_arrivals(database, queue, bot):
     assert [s.event.message_id for s in notice.signals] == ["1", "3"]
     assert notice.primary.reason == "mention"
     assert notice.valid(bot.groups, now[0])
+    _, packet = dispatch.preview(bot.groups, notice, {})
+    assert packet["new_count"] == 2
+    assert [row["trigger"] for row in packet["lines"]] == [False, True]
     notices.enqueue(signal(database, 4, direct=True, now=now[0]))
     notices.finish(notice, "silence")
     assert not notice.valid(bot.groups, now[0])

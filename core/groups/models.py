@@ -1,10 +1,14 @@
 """One isolated OpenAI-compatible request, without a conversation or a fallback."""
 from __future__ import annotations
 
+from urllib.parse import urlsplit
+
 import httpx
 
 from config import normalize_api_base, settings
 from core.groups.budget import CallDenied
+
+QUIET_STOP = "<|no_reply|>"
 
 
 async def complete(messages: list, tools: list, usage, *, limit=512, client=None, analyzer=None, night=False, structured=False) -> dict:
@@ -37,6 +41,14 @@ async def complete(messages: list, tools: list, usage, *, limit=512, client=None
         payload.update(response_format={"type": "json_object"}, temperature=0)
     if tools:
         payload.update(tools=tools, tool_choice="auto")
+        # DeepSeek tends to narrate silence in public. Ask the provider to end
+        # generation before the marker. Only an actually empty reply is silence.
+        if (urlsplit(base).hostname == "openrouter.ai" and payload["model"].startswith("deepseek/")
+                and messages and messages[0]["role"] == "system" and isinstance(messages[0]["content"], str)):
+            from core.llm.persona import load_prompt
+            quiet = load_prompt("groups/quiet").replace("{stop}", QUIET_STOP)
+            system = {**messages[0], "content": messages[0]["content"] + "\n\n" + quiet}
+            payload.update(stop=[QUIET_STOP], messages=[system, *messages[1:]])
     effort = config.get("reasoning_effort")
     if effort:
         if "openrouter.ai" in base:

@@ -22,6 +22,7 @@ const reasons: Record<string, string> = {
   grant_denied: 'право отозвано', access_denied: 'доступ закрыт', forbidden_tool: 'действие недоступно',
   wrong_target: 'чужой адресат', conflicting_actions: 'несовместимые действия',
   invalid_arguments: 'ошибка аргументов', invalid_response: 'неверный формат', incomplete: 'неполный ответ',
+  unsafe_format: 'служебные данные в ответе',
   unknown_ref: 'адресат не найден', missing_key: 'нет ключа', unsupported_provider: 'провайдер не поддерживается',
   rate_limited: 'лимит частоты', http_error: 'ошибка HTTP', timeout: 'таймаут', provider_error: 'ошибка провайдера',
   budget_exhausted: 'лимит исчерпан', budget_pending: 'ожидание цены', price_unknown: 'цена неизвестна',

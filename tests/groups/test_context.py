@@ -26,12 +26,20 @@ def test_entry_order_pins_gaps_and_fresh_boundary(invitation, database, bot):
     data = context.build(database, visit, visit.entry_seq, bot.me)
     assert [int(e.message_id) for e in data.seen] == [1, 6, 7, 8, 9]
     assert [m["role"] for m in data.messages].count("assistant") == 1
+    own = next(i for i, msg in enumerate(data.messages) if msg["role"] == "assistant")
+    assert data.messages[own]["content"] == "line-6"
+    metadata = json.loads(data.messages[own-1]["content"])
+    assert metadata["by"] == "Мила" and metadata["ref"] == "m2"
+    assert "text" not in metadata and str(data.messages).count("line-6") == 1
+    assert "new" not in metadata and not any(e.outgoing for e in data.new)
+    assert json.loads(data.messages[own+1]["content"])["mentions_me"]
     assert "line-10" not in str(data.messages)
     assert str(data.messages).count("line-7") == 1
     assert "родитель недоступен" in str(data.messages) and "пропуск" in str(data.messages)
     assert data.labels["m4"] == late and data.labels["m1"] == old
     last = json.loads(data.messages[-1]["content"])
     assert last["to"] == "m3" and last["new"]
+    assert last["reply_to"] == context.speaker(line)
     assert last["by"] != context.speaker(line)
     assert data.valid(database)
     with database:

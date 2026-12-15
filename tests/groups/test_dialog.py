@@ -96,3 +96,45 @@ async def test_schedule_and_overload(visit, bot, database):
     assert not focus.active()
     assert database.execute("SELECT exit_reason FROM group_visits").fetchone()[0] == "overload"
     assert database.execute("SELECT count(*) FROM group_seen").fetchone()[0] == 1
+
+
+async def test_hidden_sender_does_not_restart_the_last_exchange(visit, bot, database):
+    from core import db
+
+    active = bot.groups.dialog
+    assert await active.step() == 0
+    models.complete.reset_mock()
+    db.ensure_user_exists("303", "test-hidden")
+    with database:
+        database.execute("UPDATE users SET relationship_type='blocked' WHERE user_id='303'")
+        hidden = inbox.accept(database, GroupEvent(visit.key, "8", "303", 123, "hidden"))
+    assert hidden
+    await active.step()
+    models.complete.assert_not_called()
+    assert focus.active().seen_seq == visit.entry_seq
+    with database:
+        visible = inbox.accept(database, GroupEvent(visit.key, "9", "101", 124, "visible"))
+    await active.step()
+    models.complete.assert_awaited_once()
+    assert "hidden" not in str(models.complete.await_args.args[0])
+    assert focus.active().seen_seq == visible.seq
+    assert not database.execute("SELECT 1 FROM group_seen WHERE message_id='8'").fetchone()
+
+
+async def test_deleted_last_input_during_route_check_has_no_turn(visit, bot, database, monkeypatch):
+    active = bot.groups.dialog
+    assert await active.step() == 0
+    models.complete.reset_mock()
+    with database:
+        inbox.accept(database, GroupEvent(visit.key, "8", "101", 123, "later"))
+    resolve = dialog.roster.resolve_route
+
+    async def remove_during_lookup(*args):
+        with database:
+            inbox.remove(database, visit.key.chat_id, "8")
+        return await resolve(*args)
+
+    monkeypatch.setattr(dialog.roster, "resolve_route", remove_during_lookup)
+    await active.step()
+    models.complete.assert_not_called()
+    assert focus.active().seen_seq == visit.entry_seq

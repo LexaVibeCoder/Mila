@@ -232,3 +232,21 @@ async def test_membership_revoked_while_reading(flow, telegram, database, monkey
     bot.app.sendChatAction.assert_not_called()
     bot.app.viewMessages.assert_not_called()
     bot.app.sendMessage.assert_not_called()
+
+
+async def test_notification_includes_only_its_verified_parent(flow, telegram, monkeypatch):
+    bot = flow
+    bot.groups.decide.return_value = "ignore"
+    await receive(bot, telegram(1, content=content("specific parent")))
+    await receive(bot, telegram(2, content=content("unrelated line")))
+    await receive(bot, telegram(3, content=content("name which one?", mention=True),
+                               reply_to=td.MessageReplyToMessage(chat_id=-10, message_id=1)))
+    bot.groups.notices.clock = lambda: time.time() + 3
+    model = AsyncMock(return_value={"content": ""})
+    monkeypatch.setattr(models, "complete", model)
+    assert await dispatch.dispatch(bot.groups)
+    packet = json.loads(model.await_args.args[0][-1]["content"])
+    assert [(r["text"], r["trigger"]) for r in packet["lines"]] == [
+        ("specific parent", False), ("name which one?", True)]
+    assert packet["new_count"] == 1
+    bot.app.viewMessages.assert_not_called()

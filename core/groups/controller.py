@@ -15,10 +15,10 @@ from core import db
 from core.chat_activity import chat_activity
 from core.events import ConversationKey, GroupEvent, GroupRoute
 from core.groups import (archive, attention, audit, bookmarks, budget, community, dialog, dispatch,
-                         focus, freshness, inbox, indexing, members, morning, roster, summaries)
+                         focus, freshness, inbox, indexing, invalidation, members, morning, roster, summaries)
 from core.groups.normalize import identify, normalize, provisional_key, with_content
 from core.groups.notices import Notices
-from core.groups.policy import Policy, group_defaults, policy_for
+from core.groups.policy import Policy, policy_for
 from core.groups.queue import DecisionQueue
 from core.groups.schema import bind_route
 from core.groups.store import Stores
@@ -58,6 +58,7 @@ class GroupController:
         self.spawn(summaries.run(self))
         self.spawn(indexing.run(self))
         self.spawn(morning.run(self))
+        self.spawn(invalidation.run(self))
 
     async def enter(self, notice):
         """A focus transition needs a validated, current notification."""
@@ -252,6 +253,9 @@ class GroupController:
                 conn = self.stores.shadow[chat][1] if shadow else live
                 row = conn.execute("SELECT topic_id FROM group_inbox WHERE chat_id=? AND message_id=?",
                                    (chat, mid)).fetchone()
+                if not row and not shadow:
+                    row = conn.execute("SELECT topic_id FROM group_message_meta WHERE chat_id=? AND message_id=?",
+                                       (chat, mid)).fetchone()
                 if not row and include_parent:
                     row = conn.execute("SELECT topic_id FROM group_inbox WHERE chat_id=? AND parent_id=?",
                                        (chat, mid)).fetchone()
@@ -263,8 +267,7 @@ class GroupController:
 
     def delete(self, update):
         """Ignore local cache eviction. Permanent deletions carry no topic."""
-        if (self.stopped or update.from_cache or not update.is_permanent
-                or group_defaults()[0].mode == "off"):
+        if self.stopped or update.from_cache or not update.is_permanent:
             return
         chat = str(update.chat_id)
         for message_id in update.message_ids or []:
@@ -276,21 +279,38 @@ class GroupController:
                     if policy.current():
                         inbox.remove(conn, chat, mid)
                         bookmarks.prune(conn)
+            if not policy or policy.mode == "shadow":
+                self._retire_known(chat, mid)
+
+    def _retire_known(self, chat, mid):
+        """Redact known history even after an inbox entry expires or a group is stopped."""
+        with closing(db.get_conn()) as conn, conn:
+            if invalidation.known(conn, chat, mid) or conn.execute(
+                    "SELECT 1 FROM group_inbox WHERE chat_id=? AND message_id=?", (chat, mid)).fetchone():
+                conn.execute("BEGIN IMMEDIATE")
+                inbox.remove(conn, chat, mid)
+                bookmarks.prune(conn)
 
     def edit(self, update):
         """Apply TDLib content changes without generating a second invitation."""
-        if self.stopped or group_defaults()[0].mode == "off":
+        if self.stopped:
             return
         chat, mid = str(update.chat_id), str(update.message_id)
         pending = self._pending.get((chat, mid))
         policy = policy_for(pending.event.key) if pending else self._existing(chat, mid)
+        if not policy or policy.mode == "shadow":
+            self._retire_known(chat, mid)
         if not policy:
             return
         with self.stores.open(policy, write=True) as conn:
             if not policy.current():
                 return
             original = inbox.message(conn, policy.key, mid)
+            if not original and not pending and policy.mode == "active":
+                original = invalidation.archived(conn, policy.key, mid)
             if not original and not pending:
+                if policy.mode == "active" and invalidation.known(conn, chat, mid):
+                    invalidation.revoke(conn, chat, mid)
                 return
             event = original or pending.event
             updated = with_content(event, update.new_content)

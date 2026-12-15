@@ -6,7 +6,7 @@ import pytest
 
 from core import db, delivery
 from core.events import GroupEvent
-from core.groups import audience, context, focus, inbox, liquid, members
+from core.groups import audience, context, episodes, focus, inbox, liquid, members, summaries
 from core.tools.executor import ToolExecutor
 
 
@@ -18,8 +18,14 @@ def test_card_prompt_and_revocation(originals, invitation, database, bot):
         database.execute("UPDATE users SET preferred_name='private-name' WHERE user_id='101'")
         database.execute("UPDATE memories SET private_origin=0 WHERE mem_id=?", (shared,))
         audience.prove(database, "fact", shared, 1, e.key, [e.ref], scope="author")
-        for item, kind, scope in (("visible-item", "portrait", "topic"), ("closed-item", "portrait", "sensitive"),
-                                  ("visible-summary", "summary", "topic"), ("closed-summary", "summary", "sensitive")):
+        fragment, = episodes.plan(database, e.key, night=True)
+        summary = summaries.Summary(items=[
+            summaries.Finding(kind="topic", by="p1", evidence=["m1"], text=marker)
+            for marker in ("visible-summary", "closed-summary")])
+        assert summaries.publish(database, invitation.policy, fragment, summary)
+        database.execute("UPDATE memory_evidence SET scope='sensitive' WHERE item_id=?",
+                         (fragment.id + ".1.1",))
+        for item, kind, scope in (("visible-item", "portrait", "topic"), ("closed-item", "portrait", "sensitive")):
             database.execute("""
                 INSERT INTO group_items(id,kind,subject,version,body,created,status)
                 VALUES(?,?,?,1,?,1,'current')

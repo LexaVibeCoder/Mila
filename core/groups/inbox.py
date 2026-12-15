@@ -193,10 +193,24 @@ def accept(conn, event: GroupEvent, *, now: float | None = None,
         # Keep applicable bookmark holds, revoke version-bound grants by changing seq.
         conn.execute("DELETE FROM group_holds WHERE chat_id=? AND message_id=? AND priority>1", (chat, mid))
     if conn.execute("SELECT 1 FROM sqlite_master WHERE name='group_profiles'").fetchone():
+        from core.groups import invalidation
+        previous = conn.execute("SELECT version,audience_version FROM group_message_meta WHERE chat_id=? AND message_id=?",
+                                (chat, mid)).fetchone()
+        if not previous:
+            previous = conn.execute("""
+                SELECT source_version,audience_version FROM memory_evidence WHERE chat_id=? AND message_id=?
+                AND retained=1 ORDER BY source_version DESC LIMIT 1
+            """, (chat, mid)).fetchone()
+        if previous and previous[0] >= event.version:
+            return None
+        if old or previous or (event.version and invalidation.known(conn, chat, mid)):
+            invalidation.revoke(conn, chat, mid)
         profile = conn.execute("SELECT audience_version FROM group_profiles WHERE chat_id=?", (chat,)).fetchone()
         if profile:
-            event = replace(event, audience_version=profile[0] if not old else json.loads(
-                old["payload"]).get("audience_version", 0))
+            version = previous[1] if previous else profile[0]
+            if old:
+                version = json.loads(old["payload"]).get("audience_version", 0)
+            event = replace(event, audience_version=version)
     meta = asdict(event)
     for field in ("key", "message_id", "author_id", "sent", "text", "version", "seq", "received", "parent_id"):
         del meta[field]
@@ -221,6 +235,9 @@ def remove(conn, chat_id: str, message_id: str, *, now: float | None = None,
            limits: Retention = DEFAULTS) -> None:
     """A Telegram deletion has no topic. Its message ID is unique within the chat."""
     now = time.time() if now is None else now
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE name='group_message_meta'").fetchone():
+        from core.groups import invalidation
+        invalidation.revoke(conn, chat_id, message_id)
     conn.execute("DELETE FROM group_inbox WHERE chat_id=? AND message_id=?", (chat_id, message_id))
     conn.execute("INSERT OR REPLACE INTO group_receipts VALUES(?,?,0,1,?)", (chat_id, message_id, now))
     _trim_receipts(conn, chat_id, limits)

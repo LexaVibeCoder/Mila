@@ -120,6 +120,8 @@ def apply(conn, rows):
     sessions = {}
     for row in rows:
         if row["target_table"] == reflection.TABLE:
+            if json.loads(row["payload"]).get("retired"):
+                continue
             session = row["session_id"]
             if session not in sessions:
                 sessions[session] = _cards(conn, session)
@@ -129,7 +131,7 @@ def apply(conn, rows):
                 raise ValueError("Unknown group staging operation")
     for row in rows:
         if row["target_table"] == reflection.TABLE:
-            if row["operation_type"] == "classification":
+            if row["operation_type"] == "classification" and not json.loads(row["payload"]).get("retired"):
                 _classify(conn, json.loads(row["payload"]), now)
             # Retain the operation marker for crash recovery, never a second copy of group claims.
             conn.execute("UPDATE sleep_transaction_staging SET payload='{}' WHERE id=?", (row["id"],))

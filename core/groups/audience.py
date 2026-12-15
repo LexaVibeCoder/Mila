@@ -190,6 +190,13 @@ def allowed(conn, target: Audience, kind: Kind, item_id: str, *, now=None) -> bo
                 row["valid_until"] is not None and row["valid_until"] <= now):
             return False
         subject, version = row["subject"], row["version"]
+        if kind == "portrait":
+            for mid, revision in conn.execute(
+                    "SELECT mem_id,revision FROM group_portrait_inputs WHERE item_id=?", (item_id,)):
+                if (not conn.execute("SELECT 1 FROM memories WHERE mem_id=? AND revision=? AND user_id=?",
+                                     (mid, revision, subject)).fetchone()
+                        or not allowed(conn, target, "fact", mid, now=now)):
+                    return False
     proofs = {}
     for item in conn.execute("""
         SELECT * FROM memory_evidence WHERE item_kind=? AND item_id=? AND item_version=?

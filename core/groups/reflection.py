@@ -8,7 +8,7 @@ from datetime import timedelta
 
 from core import db
 from core.events import ConversationKey
-from core.groups import analysis, audience, budget, community, episodes, facts, plans, summaries
+from core.groups import analysis, audience, budget, community, episodes, facts, plans, portraits, summaries
 from core.groups.policy import policy_for
 from core.groups.schema import add_columns
 from core.local_time import now_local
@@ -181,6 +181,7 @@ async def prepare(session, desc):
         summary = plans.load(conn, episode) if desc["version"] else None
         extract = not done(conn, episode.key, "facts", episode.id, version)
         agenda = not done(conn, episode.key, "plans", episode.id, version)
+        portrait = not done(conn, episode.key, "portraits", episode.id, version)
         prior = facts.snapshot(conn, policy, episode) if extract else {}
     payload = {"fragment": desc}
     if not desc["version"]:
@@ -190,11 +191,17 @@ async def prepare(session, desc):
             pass
     if summary is not None and (agenda or not desc["version"]):
         payload["summary"] = summary.model_dump()
+    verified = []
     if extract:
         try:
             verified = await facts.extract(policy, episode, prior)
             payload["facts"] = [c.model_dump() for c in verified]
             payload["prior"] = {c.previous_ref: prior[c.previous_ref] for c in verified if c.previous_ref}
+        except RETRYABLE:
+            pass
+    if portrait and summary is not None and (not extract or "facts" in payload):
+        try:
+            payload["portraits"] = await portraits.propose(policy, episode, summary, verified)
         except RETRYABLE:
             pass
     if len(payload) > 1:

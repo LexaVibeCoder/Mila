@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as api from '../../api/groups';
 import { GlobalPolicy, GroupPolicy, labels, modes, type Controls } from './Policy';
+import Diagnostics from './Diagnostics';
+import { formatTime } from './shared';
 import './groups.css';
 
 const exits: Record<string, string> = {
@@ -10,9 +12,6 @@ const exits: Record<string, string> = {
   muted: 'пауза', enter_rest: 'возврат к отдыху', review_timeout: 'истекло время участия',
 };
 
-export function formatTime(seconds: number | null) {
-  return seconds === null ? 'Нет данных' : new Date(seconds * 1000).toLocaleString('ru-RU');
-}
 
 function Status({ group, busy, save }: Controls & { group: api.Group }) {
   const current = group.topics.find(topic => topic.id === group.focus);
@@ -55,6 +54,7 @@ function Status({ group, busy, save }: Controls & { group: api.Group }) {
 export default function Groups() {
   const [data, setData] = useState<api.Overview>();
   const [selected, select] = useState<string>();
+  const [panel, show] = useState("settings");
   const [busy, setBusy] = useState(false);
   const [offline, setOffline] = useState(false);
   const [notice, setNotice] = useState('');
@@ -116,7 +116,14 @@ export default function Groups() {
           onClick={() => { select(''); setNotice(''); }}>+ Новая группа</button>
       </div>
       {group && <Status {...controls} group={group} />}
-      <GroupPolicy key={(group?.id || 'new') + '-' + group?.version} {...controls} group={group} />
+      {group && <nav className="gp-tabs" aria-label="Вкладки группы">
+        <button aria-pressed={panel === "settings"} onClick={() => show("settings")}>Доступ</button>
+        <button aria-pressed={panel === "diagnostics"} onClick={() => show("diagnostics")}>Решения и нагрузка</button>
+      </nav>}
+      {group && panel === "diagnostics" && <Diagnostics key={group.id} chat={group.id} />}
+      <div hidden={!!group && panel !== "settings"}>
+        <GroupPolicy key={(group?.id || "new") + "-" + group?.version} {...controls} group={group} />
+      </div>
     </>}
   </div>;
 }

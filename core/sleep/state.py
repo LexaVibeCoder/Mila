@@ -385,15 +385,19 @@ def mark_staged_applied(staging_ids: List[int]):
         placeholders = ",".join("?" for _ in staging_ids)
         from core.memory.portraits import apply_portrait
         from core.sleep.relationships import apply_relationship
+        from core.groups import publication
 
         conn.execute("BEGIN IMMEDIATE")
         decisions = conn.execute(
-            f"SELECT operation_type, target_table, target_id, payload FROM sleep_transaction_staging "
+            f"SELECT id, session_id, operation_type, target_table, target_id, payload FROM sleep_transaction_staging "
             f"WHERE id IN ({placeholders}) AND applied=0 "
-            f"AND target_table IN ('relationships', 'user_portraits') ORDER BY id",
+            f"AND target_table IN ('relationships', 'user_portraits', 'group_reflection', 'memories') ORDER BY id",
             staging_ids,
         ).fetchall()
+        publication.apply(conn, decisions)
         for row in decisions:
+            if row["target_table"] not in ("relationships", "user_portraits"):
+                continue
             payload = json.loads(row["payload"])
             if row["target_table"] == "user_portraits":
                 if not apply_portrait(conn, row["target_id"], payload):

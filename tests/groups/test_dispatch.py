@@ -2,6 +2,7 @@
 import json
 from unittest.mock import AsyncMock, Mock
 
+import httpx
 import pytest
 
 from core.groups import dispatch, models
@@ -26,6 +27,57 @@ def action(name, **args):
 ])
 def test_one_tool(runtime, reply, expected):
     assert single_action(reply, notification_tools("test", writable=True))[0] == expected
+
+
+def test_preview_counts_only_visible_incoming_messages(invitation, bot, database):
+    from core import db
+    from core.events import GroupEvent
+    from core.groups import inbox
+
+    db.ensure_user_exists("303", "hidden")
+    key = invitation.event.key
+    with database:
+        database.execute("UPDATE users SET relationship_type='blocked' WHERE user_id='303'")
+        inbox.accept(database, GroupEvent(key, "8", "303", 124, "hidden", parent_id="7"))
+        inbox.accept(database, GroupEvent(key, "9", "42", 125, "outgoing", author_kind="self", outgoing=True))
+        inbox.accept(database, GroupEvent(key, "10", "101", 126, "service", service=True))
+        inbox.accept(database, GroupEvent(key, "11", "202", 127, "unrelated"))
+        inbox.accept(database, GroupEvent(key, "12", "101", 128, "update"))
+    notice = bot.groups.notices.take()
+    _, packet = dispatch.preview(bot.groups, notice, {})
+    assert packet["new_count"] == 3
+    assert [row["text"] for row in packet["lines"]] == ["line-7", "update"]
+
+
+@pytest.mark.parametrize("base,model,with_tools,stops", [
+    ("https://openrouter.ai/api/v1", "deepseek/test", True, True),
+    ("https://openrouter.ai/api/v1", "deepseek/test", False, False),
+    ("https://openrouter.ai/api/v1", "other/test", True, False),
+    ("https://openrouter.ai.test/v1", "deepseek/test", True, False),
+])
+async def test_empty_response_transport_is_scoped(runtime, monkeypatch, base, model, with_tools, stops):
+    from config import settings
+
+    monkeypatch.setattr(settings, "LLM_API_KEY", "synthetic")
+    runtime.set("llm.api_base", base)
+    runtime.set("llm.model", model)
+    messages = [{"role": "system", "content": "task"}, {"role": "user", "content": "event"}]
+    tools = notification_tools("example", writable=True) if with_tools else []
+
+    def respond(request):
+        body = json.loads(request.content)
+        assert ("stop" in body) == stops
+        assert (models.QUIET_STOP in body["messages"][0]["content"]) == stops
+        if stops:
+            assert body["stop"] == [models.QUIET_STOP]
+        assert body["messages"][-1] == messages[-1]
+        return httpx.Response(200, json={"choices": [{"message": {"content": ""}, "finish_reason": "stop"}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        message = await models.complete(messages, tools, Mock(), client=http)
+    assert single_action(message, tools) == ("silence", {})
+    assert messages[0]["content"] == "task"
+    assert single_action({"content": models.QUIET_STOP}, tools)[0] == "plain_text"
 
 
 @pytest.mark.parametrize("reply, reason", [

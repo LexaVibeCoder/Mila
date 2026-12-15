@@ -14,6 +14,26 @@ from core.groups.attention import Signal
 from core.groups.tokens import count, encoded
 
 
+def test_close_circle_still_needs_an_ongoing_conversation(enabled, database, bot, monkeypatch):
+    key = enabled.key
+    route = GroupRoute(key, "forum", "77")
+    monkeypatch.setattr(liquid.community, "effective", lambda *_: ("close_circle", True))
+
+    def observe(mid, when, **kwargs):
+        with database:
+            row = inbox.accept(database, GroupEvent(key, str(mid), "101", when, "line", **kwargs))
+            return liquid.build_state(database, Signal(enabled, route, row, "background"), bot.me)
+
+    first = observe(1, 100)
+    assert first["relationships"]["group"] == "close_circle"
+    assert not first["initiative"]
+    assert observe(2, 108)["initiative"]
+    assert not observe(3, 900)["initiative"]
+    assert not observe(4, 1700, service=True)["initiative"]
+    assert not observe(5, 1708)["initiative"]
+    assert observe(6, 1712)["initiative"]
+
+
 def test_decision_payload_no_future_private_data_or_other_topic(database, enabled, bot):
     key = enabled.key
     db.ensure_user_exists("987654", "private-name")

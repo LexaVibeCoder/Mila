@@ -8,7 +8,7 @@ from dataclasses import replace
 from datetime import datetime
 
 from core import db
-from core.groups import audience, inbox, liquid
+from core.groups import audience, bookmarks, inbox, liquid
 from core.groups.queue import focus_snapshot
 from core.groups.tokens import shorten
 from core.local_time import local_zone, now_local
@@ -37,27 +37,51 @@ def preview(controller, notice, occupation: dict):
     with controller.stores.open(signal.policy) as conn:
         thread = {s.event.message_id for s in notice.signals}
         lines = [s.event for s in notice.signals]
-        rows = inbox.timeline(conn, notice.key, after=event.seq)
+        # A later direct mention can outrank earlier merged signals. Count the
+        # visible incoming lines since the first signal, including unrelated ones.
+        new_ids = thread.copy()
+        rows = inbox.timeline(conn, notice.key, after=min(line.seq for line in lines))
+        relationships, initiative = liquid._relationships(
+            signal.policy, {event.author_id: "caller"}, str(controller.bot.me.id))
+        if initiative:
+            history = inbox.timeline(conn, notice.key, through=event.seq-1,
+                                     before_id=event.message_id, limit=5)
+            initiative = liquid.ongoing(event, (r for r in history
+                                        if audience.permits_original(conn, signal.policy, r)))
         for row in rows:
-            if (row.candidate and row.message_id not in thread and
-                    audience.permits_original(conn, signal.policy, row) and
+            if not row.candidate or not audience.permits_original(conn, signal.policy, row):
+                continue
+            new_ids.add(row.message_id)
+            if (row.seq > event.seq and row.message_id not in thread and
                     (row.parent_id in thread or row.author_id == event.author_id)):
                 lines.append(row)
                 thread.add(row.message_id)
+        # A question such as "which one?" needs its subject. Never guess a missing parent
+        # from a different branch. The caller and subsequent corrections retain priority.
+        if len(lines) < 3:
+            earlier = ((inbox.message(conn, notice.key, event.parent_id),) if event.parent_id
+                       else bookmarks.anchors(conn, event))
+            for row in earlier:
+                if (row and row.seq < event.seq and row.message_id not in thread
+                        and int(row.message_id) < int(event.message_id)
+                        and audience.permits_original(conn, signal.policy, row)):
+                    lines.append(row)
+                    thread.add(row.message_id)
+                    if len(lines) == 3:
+                        break
     tail = sorted((line for line in lines if line != event), key=lambda x: x.seq)[-2:]
-    relationships, initiative = liquid._relationships(
-        signal.policy, {event.author_id: "caller"}, str(controller.bot.me.id))
     # Bind the grant to the exact extra revisions shown, without consuming new notices.
     extras = tuple(line for line in tail if not any(s.event == line for s in notice.signals))
     return replace(notice, clarifications=extras), {
         "occupation": occupation, "chat_alias": notice.alias,
         "group": shorten(route.title or "", 100), "topic": shorten(route.topic_name or "", 80),
-        "reason": signal.reason, "new_count": 1 + len(rows),
+        "reason": signal.reason, "new_count": len(new_ids),
         "closeness": relationships.get("caller", "unknown"), "initiative": initiative,
         "group_type": relationships["group"],
-        "lines": [{"author": shorten(line.author_name or "участник", 60),
+        "lines": [{"author": "Мила" if line.author_kind == "self" else shorten(line.author_name or "участник", 60),
                    "time": datetime.fromtimestamp(line.sent, local_zone()).isoformat(timespec="minutes"),
-                   "text": shorten(line.body, 300)} for line in (event, *tail)],
+                   "text": shorten(line.body, 300), "trigger": line == event}
+                  for line in sorted((event, *tail), key=lambda e: e.seq)],
     }
 
 

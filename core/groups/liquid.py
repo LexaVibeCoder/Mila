@@ -20,6 +20,13 @@ CRITERIA = {
     "reply": "Показать Миле уведомление",
 }
 INPUT_LIMIT = 1200
+CONVERSATION_GAP = 600
+
+
+def ongoing(event, history):
+    """Friendship alone does not turn a first announcement into an ongoing exchange."""
+    return any((r.candidate or r.author_kind == "self" and r.outgoing and not r.service)
+               and 0 <= event.sent-r.sent <= CONVERSATION_GAP for r in history)
 
 
 def _relationships(policy, aliases: dict[str, str], me: str) -> tuple[dict, bool]:
@@ -86,13 +93,14 @@ def build_state(conn, signal: Signal, me, *, anchors: tuple[GroupEvent, ...] = (
         return result
 
     state = {"identity": load_prompt("groups/interests").strip(),
-             "initiative": signal.policy.options.initiative, "event": line(event),
+             "initiative": ongoing(first, history), "event": line(event),
              "history": [line(e) for e in history]}
     if len(album) > 1:
         state["event"]["text"] = shorten(" ".join(part.body for part in album), 1000)
     if extras:
         state["anchors"] = [line(e) for e in extras]
-    state["relationships"], state["initiative"] = _relationships(signal.policy, aliases, own)
+    state["relationships"], permitted = _relationships(signal.policy, aliases, own)
+    state["initiative"] = permitted and state["initiative"]
     # First shorten the longest text, then drop the farthest context.
     while count(encoded(state)) > limit:
         parts = [*state["history"], *state.get("anchors", []), state["event"]]

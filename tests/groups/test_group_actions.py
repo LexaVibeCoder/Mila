@@ -77,3 +77,31 @@ async def test_revoked_tool(reading, bot, invitation, runtime):
     runtime.set("tools.send_message", False)
     assert "reply_in_group" not in str(bot.groups.dialog.tools(reading))
     assert not turn.group_plan("plain_text", {"text": "line"})
+
+
+@pytest.mark.parametrize("output", [
+    {"content": '{"at":"01.01 00:01","by":"Мила","ref":"m1","text":"line","new":true}'},
+    {"content": 'prefix ```json\n{"message_ref": "m1", "text": "line"}\n```'},
+    {"content": "u0123456789, line"},
+    {"content": "(молчу)"},
+    {"content": "(пусто)"},
+    {"content": " [Молчание] "},
+    {"content": "*не отвечаю*"},
+    {"content": "prefix <|no_reply|>"},
+    reply("m1", text="(тишина)"),
+    reply("m1", text='{"to":"m1","text":"line"}'),
+    reply("m1", text="group_0123456789ab"),
+])
+async def test_history_echo_is_never_delivered(reading, bot, monkeypatch, database, output):
+    monkeypatch.setattr(models, "complete", AsyncMock(return_value=output))
+    await bot.groups.dialog.step()
+    bot.app.sendChatAction.assert_not_called()
+    bot.app.sendMessage.assert_not_called()
+    assert database.execute("SELECT 1 FROM group_log WHERE reason='unsafe_format'").fetchone()
+
+
+async def test_real_reply_about_silence_is_not_a_marker(reading, bot, monkeypatch):
+    message = {"content": "Название «Тишина» подходит для этой песни."}
+    monkeypatch.setattr(models, "complete", AsyncMock(return_value=message))
+    await bot.groups.dialog.step()
+    bot.app.sendMessage.assert_awaited_once()

@@ -16,6 +16,7 @@ from core.events import GroupEvent
 from core.groups import audience, bookmarks, budget, community, inbox, models, plans, roster
 from core.groups.attention import awake, mentions_account
 from core.groups.focus import Visit
+from core.groups.liquid import CONVERSATION_GAP
 from core.groups.normalize import normalize, provisional_key
 from core.groups.tokens import count, encoded, shorten
 from core.llm.persona import load_prompt
@@ -144,7 +145,7 @@ def memory_header(conn, policy, ordered, grants):
             "summaries": summaries}
 
 
-def _render(visit, rows, selected, new, header, descriptions, length):
+def _render(visit, rows, selected, new, header, descriptions, length, me):
     indexes = {event.message_id: i for i, event in enumerate(rows)}
     by_id = {e.message_id: f"m{i}" for i, e in enumerate(selected, 1)}
     labels = {label: item for label, item in zip(by_id.values(), selected)}
@@ -159,9 +160,13 @@ def _render(visit, rows, selected, new, header, descriptions, length):
                 "text": shorten(event.body, length)}
         if event.message_id in new:
             item["new"] = True
+        if parent := labels.get(item["to"]):
+            item["reply_to"] = speaker(parent)
+        if mentions_account(event, me):
+            item["mentions_me"] = True
         if not visit.seen_seq and event.message_id == visit.anchor_id:
             item["invitation"] = True
-        if prev is not None and (event.sent-prev.sent > 600 or
+        if prev is not None and (event.sent-prev.sent > CONVERSATION_GAP or
                 indexes.get(event.message_id, -2) != indexes.get(prev.message_id, -2)+1):
             item["gap_before"] = "пропуск"
         if event.forwarded:
@@ -171,7 +176,14 @@ def _render(visit, rows, selected, new, header, descriptions, length):
         if event.kind in FAMILY:
             item["media"] = descriptions.get(event.ref, "не просмотрено")
         own = event.author_kind == "self" and event.outgoing and not event.service
-        messages.append({"role": "assistant" if own else "user", "content": encoded(item)})
+        if own:
+            # A JSON assistant turn teaches the model to emit another timeline row.
+            # Keep its address visible without making it an example of public speech.
+            text = item.pop("text")
+            messages.append({"role": "user", "content": encoded({**item, "text_follows": True})})
+            messages.append({"role": "assistant", "content": text})
+        else:
+            messages.append({"role": "user", "content": encoded(item)})
         prev = event
     return messages, labels
 
@@ -194,19 +206,25 @@ def build(conn, visit: Visit, through: int, me, *, tools=(), limit=None, descrip
     grants = []
     header = memory_header(conn, visit.policy, priority, grants)
     system = "\n\n".join(load_prompt(name) for name in
-                         ("groups/interests", "persona/voice", "groups/dialog"))
+                         ("groups/interests", "persona/voice", "groups/dialog", "groups/grounding"))
     available = min(6000, settings.MAX_CONTEXT_TOKENS - count(system) - count(encoded(tools))
                     - min(1024, settings.MAIN_LLM_MAX_TOKENS) - 128)
     if limit is not None:
         available = min(available, limit)
     length = 1200
+    # Own receipts and service rows give context but cannot start another decision.
+    fresh = tuple(e for e in fresh if e.candidate)
+    if visit.seen_seq and not fresh:
+        # A participant may have withdrawn the only new line during the route lookup.
+        # Do not let the previously answered tail trigger another read or generation.
+        raise ContextChanged("no new input")
     new = {e.message_id for e in fresh}
     while selected:
-        messages, labels = _render(visit, rows, selected, new, header, descriptions or {}, length)
+        messages, labels = _render(visit, rows, selected, new, header, descriptions or {}, length, me)
         if sum(count(m["content"]) + 10 for m in messages) <= available:
             return GroupContext(visit, through, tuple(selected), labels,
                                 [{"role": "system", "content": system}, *messages],
-                                tuple(fresh), tuple(_media(selected)), tuple(grants))
+                                fresh, tuple(_media(selected)), tuple(grants))
         if header["summaries"]:
             header["summaries"].pop(0)
         elif len(header["people"]) > 6:

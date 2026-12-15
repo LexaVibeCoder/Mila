@@ -42,3 +42,18 @@ async def test_once_even_if_gateway_fails(invitation, bot, monkeypatch):
     assert await bot.groups.brush_off(notice, args) == "failed"
     assert await bot.groups.brush_off(notice, args) == "grant_denied"
     gateway.assert_awaited_once()
+
+
+async def test_no_alias_or_protocol_echo_in_note(invitation, bot, monkeypatch):
+    bot.app.sendChatAction = AsyncMock()
+    bot.app.sendMessage = AsyncMock()
+
+    async def echo(messages, tools, usage):
+        alias = json.loads(messages[-1]["content"])["chat_alias"]
+        args = json.dumps({"chat_alias": alias, "text": f"{alias}, line"})
+        return {"tool_calls": [{"type": "function", "function": {"name": "send_message", "arguments": args}}]}
+
+    monkeypatch.setattr(models, "complete", echo)
+    assert await dispatch.dispatch(bot.groups)
+    bot.app.sendChatAction.assert_not_called()
+    bot.app.sendMessage.assert_not_called()

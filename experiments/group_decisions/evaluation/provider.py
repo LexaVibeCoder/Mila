@@ -1,6 +1,7 @@
 """Explicit synthetic-only OpenRouter transport with a persistent spend ledger."""
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
@@ -9,6 +10,7 @@ import time
 from contextlib import closing
 from decimal import Decimal, ROUND_CEILING
 from pathlib import Path
+from time import time as wall_time
 
 import httpx
 
@@ -45,6 +47,7 @@ class Router:
     def __init__(self, path: Path, *, transport=None):
         self.path = path
         self.transport = transport
+        self._ready = None
         with closing(sqlite3.connect(path)) as conn, conn:
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS ledger (
@@ -53,10 +56,36 @@ class Router:
                     input_tokens INTEGER, output_tokens INTEGER, latency_ms INTEGER
                 )
             """)
+            conn.execute("CREATE TABLE IF NOT EXISTS cooldown(model TEXT PRIMARY KEY, until REAL NOT NULL)")
+
+    async def pace(self, model):
+        """Pace a shared account across processes and restarts, including provider pauses."""
+        if self.transport is not None:
+            return
+        with closing(sqlite3.connect(self.path)) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            now = wall_time()
+            row = conn.execute("SELECT until FROM cooldown WHERE model=?", (model,)).fetchone()
+            slot = max(now, row[0]) if row else now
+            if slot-now > 10:
+                raise Halt(f"provider pause: {int(slot-now)+1}s")
+            conn.execute("INSERT OR REPLACE INTO cooldown VALUES(?,?)", (model, slot+3.2))
+        if slot > now:
+            await asyncio.sleep(slot-now)
+            # Another process may have seen a 429 while this request was waiting.
+            with closing(sqlite3.connect(self.path)) as conn:
+                until = conn.execute("SELECT until FROM cooldown WHERE model=?", (model,)).fetchone()[0]
+                if until-wall_time() > 10:
+                    raise Halt("provider pause")
+
+    async def prepare(self, model):
+        """Take one slot for this task before entering Mila's short interactive timeout."""
+        await self.pace(model)
+        self._ready = (asyncio.current_task(), model, time.monotonic())
 
     def reserve(self, phase, payload):
         model = payload.get("model")
-        if phase not in ("blind", "static", "dynamic", "memory") or model not in URLS:
+        if phase not in ("blind", "static", "dynamic", "memory", "followup", "corrected", "anchors") or model not in URLS:
             raise Halt("unsupported phase or model")
         request = json.dumps(payload, sort_keys=True, ensure_ascii=False, allow_nan=False).encode()
         if len(request) > 48_000 or (model == MAIN and not 1 <= payload.get("max_tokens", 0) <= 2048):
@@ -98,6 +127,10 @@ class Router:
         key = os.getenv("OPENROUTER_API_KEY", "").strip()
         if not key:
             raise Halt("missing OPENROUTER_API_KEY")
+        ready, self._ready = self._ready, None
+        if not (ready and ready[:2] == (asyncio.current_task(), payload["model"])
+                and time.monotonic() - ready[2] < 1):
+            await self.pace(payload["model"])
         row = self.reserve(phase, payload)
         started = time.monotonic()
         usage, status = {}, "interrupted"
@@ -107,6 +140,13 @@ class Router:
                                             headers={"Authorization": f"Bearer {key}"})
             if not result.is_success:
                 status = f"http_{result.status_code}"
+                if result.status_code == 429:
+                    raw = result.headers.get("Retry-After", "")
+                    delay = max(60, int(raw)) if raw.isdecimal() and len(raw) < 9 else 60
+                    with closing(sqlite3.connect(self.path)) as conn, conn:
+                        conn.execute("INSERT OR REPLACE INTO cooldown VALUES(?,?)",
+                                     (payload["model"], wall_time()+delay))
+                    raise Halt(f"{status}, pause {delay}s")
                 raise Halt(status)
             data = result.json()
             if not isinstance(data, dict) or not isinstance(data.get("usage"), dict):
@@ -114,6 +154,7 @@ class Router:
                 raise Halt(status)
             usage = data["usage"]
             status = "ok"
+            data["latency_ms"] = round(1000*(time.monotonic()-started))
             return data
         except (httpx.HTTPError, ValueError) as exc:
             status = type(exc).__name__

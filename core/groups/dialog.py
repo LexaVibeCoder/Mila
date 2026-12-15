@@ -37,7 +37,8 @@ def install(conn):
 
 def pending(conn, visit):
     """Arrival order drives batching. Telegram order is restored only for display."""
-    return sorted(inbox.timeline(conn, visit.key, after=visit.seen_seq), key=lambda e: e.seq)
+    rows = inbox.timeline(conn, visit.key, after=visit.seen_seq)
+    return sorted((e for e in rows if audience.permits_original(conn, visit.policy, e)), key=lambda e: e.seq)
 
 
 def schedule(visit, events, me, now) -> tuple[float | None, int]:

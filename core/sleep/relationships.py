@@ -130,7 +130,8 @@ async def process_relationships(session_id: str) -> tuple[bool, str]:
             try:
                 if policies:
                     signal = await budget.call(policies[0], "night", assess_groups, interactive=False,
-                                               additional=policies[1:], timeout=20)
+                                               additional=policies[1:], timeout=20,
+                                               model=decision_model_config()["model"])
                 else:
                     signal = await _assess(client, messages)
             except budget.CallDenied:

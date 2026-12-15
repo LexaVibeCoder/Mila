@@ -15,6 +15,7 @@ from config import settings
 from core import db
 from core.groups.attention import awake
 from core.groups.policy import Policy, Provider
+from core.groups.schema import add_columns
 from core.local_time import now_local
 
 
@@ -42,34 +43,55 @@ def install(conn):
         );
     """)
 
+    add_columns(conn, "group_calls", model="TEXT")
 
-def _reserve(conn, policy: Policy, provider: Provider, queued: float, now: float) -> str:
-    if not policy.permits(provider) or not policy.current(conn=conn):
-        raise CallDenied("access_denied")
-    limits = policy.options.limits
-    chat = policy.key.chat_id
-    day = now_local().date().isoformat()
-    if conn.execute("SELECT 1 FROM group_provider_pause WHERE provider=? AND until>?",
-                    (provider, now)).fetchone():
-        raise CallDenied("provider_pause")
+
+def availability(conn, chat, limits, provider, day, now):
+    """Share the admission rule between the operator view and the actual reservation."""
     used = conn.execute("SELECT count(*) FROM group_calls WHERE chat_id=? AND day=? AND provider=?",
                         (chat, day, provider)).fetchone()[0]
-    if used >= getattr(limits, provider):
-        raise CallDenied("budget_exhausted")
-    if limits.usd is not None:
+    limit = getattr(limits, provider)
+    state = {"used": used, "limit": limit, "reason": None}
+    if conn.execute("SELECT 1 FROM group_provider_pause WHERE provider=? AND until>?",
+                    (provider, now)).fetchone():
+        state["reason"] = "provider_pause"
+    elif used >= limit:
+        state["reason"] = "budget_exhausted"
+    elif limits.usd is not None:
         spent, unknown, pending = conn.execute("""
             SELECT coalesce(sum(cost),0), count(*)-count(cost), sum(status='pending')
             FROM group_calls WHERE chat_id=? AND day=?
         """, (chat, day)).fetchone()
         if spent >= limits.usd:
-            raise CallDenied("budget_exhausted")
-        if pending or unknown:
-            raise CallDenied("budget_pending" if pending else "price_unknown")
+            state["reason"] = "budget_exhausted"
+        elif pending or unknown:
+            state["reason"] = "budget_pending" if pending else "price_unknown"
+    return state
+
+
+def _model(policy, provider):
+    from Mila_observatory.runtime import runtime_config
+    if provider in ("night", "main"):
+        section = "night_llm" if provider == "night" else "llm"
+        return runtime_config.get(f"{section}.model") or settings.MAIN_LLM_MODEL
+    return {"liquid": policy.decision_model, "embeddings": settings.EMBED_MODEL,
+            "reranker": "BGE"}.get(provider)
+
+
+def _reserve(conn, policy: Policy, provider: Provider, queued: float, now: float, model=None) -> str:
+    if not policy.permits(provider) or not policy.current(conn=conn):
+        raise CallDenied("access_denied")
+    chat = policy.key.chat_id
+    day = now_local().date().isoformat()
+    status = availability(conn, chat, policy.options.limits, provider, day, now)
+    if status["reason"]:
+        raise CallDenied(status["reason"])
     call_id = uuid.uuid4().hex
     conn.execute("""
-        INSERT INTO group_calls(id, chat_id, topic_id, day, mode, provider, created, queue_ms, status)
-        VALUES(?,?,?,?,?,?,?,?,'pending')
-    """, (call_id, *policy.key.ids, day, policy.mode, provider, now, max(0, round(queued * 1000))))
+        INSERT INTO group_calls(id, chat_id, topic_id, day, mode, provider, created, queue_ms, status, model)
+        VALUES(?,?,?,?,?,?,?,?,'pending',?)
+    """, (call_id, *policy.key.ids, day, policy.mode, provider, now, max(0, round(queued * 1000)),
+          model or _model(policy, provider)))
     return call_id
 
 
@@ -105,7 +127,7 @@ def _finish(call_id, provider, started, status, usage, pause):
 
 
 async def call(policy: Policy, provider: Provider, request, *, queued: float = 0,
-               timeout: float = 30, interactive: bool = True, additional=()):
+               timeout: float = 30, interactive: bool = True, additional=(), model: str | None = None):
     """Reserve once before the request. No retries, fallback, or DB lock during I/O."""
     if interactive and not awake():
         raise CallDenied("sleep")
@@ -116,7 +138,7 @@ async def call(policy: Policy, provider: Provider, request, *, queued: float = 0
         conn.execute("BEGIN IMMEDIATE")
         if not all(p.permits(provider) and p.current(conn=conn) for p in policies):
             raise CallDenied("access_denied")
-        call_ids = [_reserve(conn, p, provider, queued, time.time()) for p in unique.values()]
+        call_ids = [_reserve(conn, p, provider, queued, time.time(), model) for p in unique.values()]
     status, pause, usage = "error", 0, {}
     started = time.monotonic()
     try:

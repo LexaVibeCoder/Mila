@@ -194,6 +194,7 @@ Observatory ◄──► runtime_config.json ◄──► бот
 | [Конфигурация](config.md) | Два слоя: `.env` (`config.py`) и `runtime_config.json` |
 | [Docker](docker.md) | Compose, `start/docker.sh`, healthcheck, volumes, пересборка фронтенда |
 | [Сообщения](messaging.md) | Уведомления, presence, typing, медиа, TDLib-адаптер и auth |
+| [Групповые чаты](group-chats.md) | Включение, границы данных, аварийная остановка и матрица офлайн-проверок |
 | [Основной пайплайн](pipeline.md) | `ThinkPipeline`: direct-tools, текстовые пузыри, поток событий |
 | [Тулзы](tools.md) | Состав тулзов по состояниям, executor, `peek_recent_chats` |
 | [LLM-клиент](llm-client.md) | OpenAI-совместимая обёртка, ретраи, маскировка ключей |

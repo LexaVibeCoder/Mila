@@ -187,9 +187,10 @@ def plan_brush_off(controller, notice, args: dict) -> GroupPlan | None:
         """, (notice.token, *notice.key.ids, signal.policy.version)).rowcount
         if claimed != len(notice.signals):
             return None
+    reasons = tuple(s.event for s in notice.signals)
     return GroupPlan(notice.token, signal.policy, signal.route, notice.focus,
-                     "send_message_brush_off", (text,), tuple(s.event for s in notice.signals),
-                     notice=notice)
+                     "send_message_brush_off", (text,), reasons + notice.clarifications,
+                     notice=notice, through=max(e.seq for e in reasons))
 
 
 def _permitted(controller, plan: GroupPlan) -> bool:

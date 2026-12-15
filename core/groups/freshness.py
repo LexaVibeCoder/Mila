@@ -35,6 +35,8 @@ def conflict(conn, plan, me):
             return "rebuild" if inbox.message(conn, plan.key, mid) else "cancelled"
     through = plan.through or max(e.seq for e in plan.seen)
     for event in inbox.timeline(conn, plan.key, after=through):
+        if plan.notice and event in plan.notice.clarifications:
+            continue
         if event.outgoing and event.author_kind == "self":
             # Never answer over a manual outgoing from another Telegram session.
             sent = conn.execute("SELECT 1 FROM group_sends WHERE turn_id=? AND confirmed_id=?",

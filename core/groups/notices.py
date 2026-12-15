@@ -8,8 +8,8 @@ import uuid
 from collections import OrderedDict
 from dataclasses import dataclass
 
-from core.events import ConversationKey, GroupRoute
-from core.groups import audit, bookmarks, inbox
+from core.events import ConversationKey, GroupEvent, GroupRoute
+from core.groups import audience, audit, bookmarks, inbox
 from core.groups.attention import Signal
 from core.groups.policy import Policy
 from core.groups.queue import focus_snapshot
@@ -82,6 +82,7 @@ class Notice:
     signals: tuple[Signal, ...]
     focus: tuple
     expires: float
+    clarifications: tuple[GroupEvent, ...] = ()
 
     @property
     def alias(self) -> str:
@@ -100,6 +101,9 @@ class Notice:
         if self.expires <= now or not all(s.valid(controller) for s in self.signals):
             return False
         with controller.stores.open(self.primary.policy) as conn:
+            if not all(audience.permits_original(conn, self.primary.policy, row)
+                       for row in self.clarifications):
+                return False
             return conn.execute("SELECT count(*) FROM group_notices WHERE shown=?",
                                 (self.token,)).fetchone()[0] == len(self.signals)
 

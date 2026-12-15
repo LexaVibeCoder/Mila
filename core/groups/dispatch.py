@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from contextlib import closing
+from dataclasses import replace
 from datetime import datetime
 
 from core import db
@@ -29,7 +30,7 @@ def activity() -> dict:
             "time": now_local().isoformat(timespec="minutes")}
 
 
-def preview(controller, notice, occupation: dict) -> dict:
+def preview(controller, notice, occupation: dict):
     """Keep the caller and the latest clarifications, without a second history."""
     signal = notice.primary
     event, route = signal.event, signal.route
@@ -46,7 +47,9 @@ def preview(controller, notice, occupation: dict) -> dict:
     tail = sorted((line for line in lines if line != event), key=lambda x: x.seq)[-2:]
     relationships, initiative = liquid._relationships(
         signal.policy, {event.author_id: "caller"}, str(controller.bot.me.id))
-    return {
+    # Bind the grant to the exact extra revisions shown, without consuming new notices.
+    extras = tuple(line for line in tail if not any(s.event == line for s in notice.signals))
+    return replace(notice, clarifications=extras), {
         "occupation": occupation, "chat_alias": notice.alias,
         "group": shorten(route.title or "", 100), "topic": shorten(route.topic_name or "", 80),
         "reason": signal.reason, "new_count": 1 + len(rows),
@@ -58,7 +61,7 @@ def preview(controller, notice, occupation: dict) -> dict:
     }
 
 
-async def choose(controller, notice, occupation):
+async def choose(controller, notice, packet):
     """Freeze tools at selection and validate again before handing over the action."""
     route = notice.primary.route
     if not notice.valid(controller):
@@ -67,9 +70,7 @@ async def choose(controller, notice, occupation):
     if not tools:
         return "forbidden_tool", {}
     from core.pipeline import ThinkPipeline
-    choice, args = await ThinkPipeline.group_notification(
-        notice, preview(controller, notice, occupation), tools,
-    )
+    choice, args = await ThinkPipeline.group_notification(notice, packet, tools)
     if not notice.valid(controller):
         return "cancelled", {}
     current = notification_tools(notice.alias, writable=route.can_send)
@@ -93,7 +94,11 @@ async def dispatch(controller) -> bool:
     stage = "choice"
     try:
         async with controller.model_lock:
-            choice, args = await choose(controller, notice, occupation)
+            if not notice.valid(controller):
+                outcome = "cancelled"
+                return True
+            notice, packet = preview(controller, notice, occupation)
+            choice, args = await choose(controller, notice, packet)
         async with controller.bot.messages.turn_lock:
             if not notice.valid(controller):
                 outcome = "cancelled"

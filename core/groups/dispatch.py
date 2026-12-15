@@ -44,12 +44,14 @@ def preview(controller, notice, occupation: dict) -> dict:
                 lines.append(row)
                 thread.add(row.message_id)
     tail = sorted((line for line in lines if line != event), key=lambda x: x.seq)[-2:]
+    relationships, initiative = liquid._relationships(
+        signal.policy, {event.author_id: "caller"}, str(controller.bot.me.id))
     return {
         "occupation": occupation, "chat_alias": notice.alias,
         "group": shorten(route.title or "", 100), "topic": shorten(route.topic_name or "", 80),
         "reason": signal.reason, "new_count": 1 + len(rows),
-        "closeness": liquid._relationships(notice.key.chat_id, {event.author_id: "caller"},
-                                            str(controller.bot.me.id)).get("caller", "unknown"),
+        "closeness": relationships.get("caller", "unknown"), "initiative": initiative,
+        "group_type": relationships["group"],
         "lines": [{"author": shorten(line.author_name or "участник", 60),
                    "time": datetime.fromtimestamp(line.sent, local_zone()).isoformat(timespec="minutes"),
                    "text": shorten(line.body, 300)} for line in (event, *tail)],

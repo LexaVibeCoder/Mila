@@ -137,13 +137,17 @@ def policy_for(key: ConversationKey, *, conn: sqlite3.Connection | None = None,
         return None
     with closing(db.get_conn()) if conn is None else nullcontext(conn) as current:
         row = current.execute("SELECT * FROM group_access WHERE chat_id=?", (key.chat_id,)).fetchone()
+        boundary = current.execute("SELECT changed FROM group_boundaries WHERE chat_id=? AND topic_id=?",
+                                   key.ids).fetchone()
     if not row:
         return None
     options = read_options(row)
     if options.mode == "off" or key.topic_id not in options.topics:
         return None
     mode = "shadow" if "shadow" in (defaults.mode, options.mode) else "active"
-    muted = options.mute_until > (time.time() if now is None else now)
+    if boundary:
+        version = f"{version}:stop:{boundary[0]}"
+    muted = bool(boundary) or options.mute_until > (time.time() if now is None else now)
     return Policy(key, mode, f"{version}:{row['version']}", muted,
                   frozenset(options.providers if defaults.external else ()), options,
                   defaults.decision_model)

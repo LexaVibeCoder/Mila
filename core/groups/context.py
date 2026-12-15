@@ -13,7 +13,7 @@ from pytdbot import types as td
 from config import settings
 from core import db
 from core.events import GroupEvent
-from core.groups import audience, bookmarks, budget, inbox, models, plans, roster
+from core.groups import audience, bookmarks, budget, community, inbox, models, plans, roster
 from core.groups.attention import awake, mentions_account
 from core.groups.focus import Visit
 from core.groups.normalize import normalize, provisional_key
@@ -130,14 +130,15 @@ def _cards(conn, visit, events, grants):
 
 def _header(conn, visit, ordered, grants):
     profile = conn.execute("""
-        SELECT chat_name, name, group_class FROM chats JOIN group_profiles USING(chat_id)
+        SELECT chat_name, name FROM chats JOIN group_profiles USING(chat_id)
         JOIN group_topics USING(chat_id) WHERE chat_id=? AND topic_id=?
     """, visit.key.ids).fetchone()
     if not profile:
         raise ContextChanged("route")
     summaries = plans.brief(conn, visit.policy, grants)
+    kind, initiative = community.effective(conn, visit.policy)
     return {"group": shorten(profile[0] or "", 100), "topic": shorten(profile[1], 70),
-            "type": profile[2], "initiative": visit.policy.options.initiative,
+            "type": kind, "initiative": initiative,
             "people": _cards(conn, visit, ordered, grants),
             "summaries": summaries}
 

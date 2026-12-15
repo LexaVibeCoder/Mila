@@ -28,8 +28,11 @@ USER_CHATS = """
 
 _CHAT_TABLES = (
     "chat_aliases", "chat_mutes", "chat_members", "media_logs", "media_assets",
-    "group_episode_retry", "group_episodes", "group_vectors", "group_message_meta", "group_seen", "group_visits", "group_sends", "group_send_pause", "group_log", "group_notices", "group_cooldowns",
-    "group_calls", "group_inbox", "group_receipts", "group_bookmarks", "message_archive", "relationship_pending", "sleep_message_queue", "sleep_dialog_summary_log",
+    "group_index_jobs", "group_episode_retry", "group_episodes", "group_vectors", "group_progress",
+    "group_missed", "group_reviewed", "group_observations", "group_night_topics", "group_forgotten_sources",
+    "group_message_meta", "group_seen", "group_visits", "group_sends", "group_send_pause", "group_log",
+    "group_notices", "group_cooldowns", "group_calls", "group_inbox", "group_receipts", "group_bookmarks",
+    "message_archive", "relationship_pending", "sleep_message_queue", "sleep_dialog_summary_log",
 )
 _MEDIA = (("chunks", "media_path"), ("media_logs", "file_path"), ("media_assets", "local_path"))
 _CHAT_IDS = "SELECT value FROM json_each(:chat_ids)"
@@ -95,6 +98,38 @@ def _purge_portrait_items(conn, chat_ids: set[str], params: dict) -> None:
             )
 
 
+def _purge_group(conn, chat_id, tables):
+    """Revoke one origin. A matching claim in another audience keeps its own proofs."""
+    from core.groups import focus, invalidation
+
+    focus.revoke(conn, chat_id, "cleared")
+    conn.execute("UPDATE group_access SET mode='off',options='{}',version=version+1 WHERE chat_id=?",
+                 (chat_id,))
+    if "sleep_transaction_staging" in tables:
+        conn.execute("""
+            DELETE FROM sleep_transaction_staging WHERE target_table='group_reflection' AND (
+                target_id=? OR target_id IN (SELECT id FROM group_episodes WHERE chat_id=?)
+                OR CASE WHEN json_valid(payload) THEN json_extract(payload,'$.fragment.chat')=?
+                    OR json_extract(payload,'$.group.chat')=? END)
+        """, (chat_id, chat_id, chat_id, chat_id))
+    proofs = [r[0] for r in conn.execute("SELECT DISTINCT proof FROM memory_evidence WHERE chat_id=?", (chat_id,))]
+    invalidation.revoke_proofs(conn, proofs)
+    for (eid,) in conn.execute("SELECT id FROM group_episodes WHERE chat_id=?", (chat_id,)).fetchall():
+        invalidation.retire_episode(conn, eid)
+    conn.execute("UPDATE group_access_epoch SET revision=revision+1")
+
+
+def _detach_private_source(conn, params):
+    """Drop private disclosure and its vector, without destroying an independent group fact."""
+    conn.execute(f"""
+        UPDATE memories SET private_origin=0,source_chat_id=NULL,source_message_id=NULL,faiss_id=NULL,
+            confidence_source='group',confidence_verified=1,tag='[]'
+        WHERE source_chat_id IN ({_CHAT_IDS}) AND private_origin=1 AND manually_edited=0
+        AND EXISTS (SELECT 1 FROM memory_evidence e WHERE e.item_kind='fact' AND e.item_id=memories.mem_id
+            AND e.item_version=memories.revision AND e.revoked=0)
+    """, params)
+
+
 def _delete_rows(user_id: str, chat_id: str | None, own_id: str | None = None, *,
                  group: bool = False) -> sqlite3.Row | None:
     forgetting = chat_id is None
@@ -133,8 +168,6 @@ def _delete_rows(user_id: str, chat_id: str | None, own_id: str | None = None, *
         for target in sorted(chat_ids | memberships):
             if not locks.enter_context(try_chat_lock(target, deleting=True)):
                 raise ChatDeletionConflict("Мила сейчас обрабатывает этот чат. Повторите удаление позже.")
-        if group:
-            conn.execute("UPDATE group_access SET mode='off', version=version+1 WHERE chat_id=?", (chat_id,))
         params = {"chat_ids": json.dumps(sorted(chat_ids)), "forgotten_user": user_id if forgetting else None}
         chat_scope = f"chat_id IN ({_CHAT_IDS})"
         if has_context:
@@ -157,6 +190,10 @@ def _delete_rows(user_id: str, chat_id: str | None, own_id: str | None = None, *
         _purge_portrait_items(conn, chat_ids, params)
         if forgetting:
             group_forgetting.forget(conn, user_id, memberships)
+        elif group:
+            _purge_group(conn, chat_id, tables)
+        else:
+            _detach_private_source(conn, params)
         for name in _CHAT_TABLES:
             if name in tables:
                 conn.execute(f"DELETE FROM {name} WHERE {chat_scope}", params)

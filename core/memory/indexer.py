@@ -247,12 +247,14 @@ class MemoryIndexer:
         with self.vector.locked_index():
             with closing(get_conn()) as conn, conn:
                 conn.execute("BEGIN IMMEDIATE")
-                row = conn.execute("SELECT content, faiss_id FROM memories WHERE mem_id=?",
+                row = conn.execute("SELECT content, faiss_id FROM private_memories WHERE mem_id=?",
                                    (mem_id,)).fetchone()
                 if row is None:
                     return False, False
                 changed = "content" in values and (values["content"] or "") != (row["content"] or "")
                 if changed:
+                    from core.groups.corrections import detach_private
+                    detach_private(conn, mem_id)
                     values["faiss_id"] = None
                 assignments = ", ".join(f"{name}=?" for name in values)
                 conn.execute(f"UPDATE memories SET {assignments} WHERE mem_id=?",

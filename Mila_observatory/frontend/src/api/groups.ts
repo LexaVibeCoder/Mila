@@ -172,3 +172,10 @@ export function memory(id: string, topic: string, members: number, episodes: num
   if (peer) query.set('peer', peer);
   return request<GroupMemory>(path(id) + '/memory?' + query, { cache: 'no-store' });
 }
+
+export const correctFact = (id: string, topic: string, item: CardItem, text: string) =>
+  request<{ id: string; version: number }>(path(id) + '/topics/' + encodeURIComponent(topic) +
+    '/facts/' + encodeURIComponent(item.id), {
+    method: 'PUT', body: JSON.stringify({ expected_version: item.version, text }),
+  });
+export const clearGroup = (id: string) => request<{ success: boolean }>(path(id) + '/memory', { method: 'DELETE' });

@@ -826,6 +826,11 @@ def delete_memory(mem_id: str) -> tuple[bool, int | None]:
     """Delete one fact and return whether it existed and its last vector ID."""
     conn = get_conn()
     try:
+        from core.groups.corrections import detach_private
+        conn.execute("BEGIN IMMEDIATE")
+        if not conn.execute("SELECT 1 FROM private_memories WHERE mem_id=?", (mem_id,)).fetchone():
+            return False, None
+        detach_private(conn, mem_id)
         cur = conn.execute("DELETE FROM memories WHERE mem_id=? RETURNING faiss_id", (mem_id,))
         row = cur.fetchone()
         conn.commit()

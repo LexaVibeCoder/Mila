@@ -65,3 +65,8 @@
 .gp-sources blockquote { border-left: 2px solid var(--border); padding-left: 12px; margin-top: 10px; }
 .gp-sources blockquote p { color: var(--text-primary); }
 @media (max-width: 780px) { .gp-roster { grid-template-columns: 1fr; } .gp-roster > div:first-child { max-height: 14rem; } }
+.gp-fact button, .gp-fact summary { justify-self: start; }
+.gp-actions { border-color: #614145; }
+.gp-actions .gp-row { align-items: flex-start; }
+.gp-actions .gp-row > div { flex: 1 1 240px; }
+.gp-actions .gp-row p { margin-top: 5px; }

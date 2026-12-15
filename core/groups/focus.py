@@ -177,7 +177,8 @@ def renew(visit: Visit, now: float):
 def revoke(conn, chat_id: str, reason: str) -> None:
     """Cancel live capabilities in the same transaction as the policy change."""
     notices.purge(conn, chat_id)
-    conn.execute("DELETE FROM group_cooldowns WHERE chat_id=?", (chat_id,))
+    for table in ("group_cooldowns", "group_missed", "group_bookmarks", "group_holds", "group_queue_depth"):
+        conn.execute(f"DELETE FROM {table} WHERE chat_id=?", (chat_id,))
     conn.execute("UPDATE group_visits SET routed=1 WHERE chat_id=?", (chat_id,))
     row = conn.execute("SELECT generation FROM presence_state WHERE id=1 AND focus_chat_id=? "
                        "AND focus_topic_id IS NOT NULL", (chat_id,)).fetchone()
@@ -229,6 +230,7 @@ async def monitor(controller):
     from core.groups.queue import focus_snapshot
     while not controller.stopped:
         try:
+            controller.reconcile()
             chat, topic, generation = focus_snapshot()
             if topic is not None:
                 visit = active()

@@ -61,6 +61,38 @@ class GroupController:
         self.spawn(morning.run(self))
         self.spawn(invalidation.run(self))
 
+    def reconcile(self):
+        """Release obsolete in-process work. The version check at each effect is immediate."""
+        queue = self.decisions
+        routes = self.notices.routes
+        now = time()
+        with closing(db.get_conn()) as conn, conn:
+            queue.discard_stale(conn)
+            self.stores.discard_stale(conn)
+            for key, (policy, _) in list(routes.items()):
+                if not policy.current(conn=conn):
+                    del routes[key]
+            keys = set(routes) | set(queue.queues) | set(queue.running)
+            if not keys and not conn.execute("SELECT 1 FROM group_queue_depth LIMIT 1").fetchone():
+                return
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("DELETE FROM group_queue_depth")
+            for key in keys:
+                policy = policy_for(key, conn=conn)
+                if not policy or policy.muted:
+                    continue
+                simulated = 0
+                if policy.mode == "shadow" and key in routes:
+                    with self.stores.open(policy) as temp:
+                        simulated = temp.execute("SELECT count(*) FROM group_notices WHERE chat_id=? "
+                                                 "AND topic_id=? AND shown IS NULL AND expires>?",
+                                                 (*key.ids, now)).fetchone()[0]
+                running = queue.inflight.get(key)
+                conn.execute("INSERT INTO group_queue_depth VALUES(?,?,?,?,?,?,?)", (
+                    *key.ids, policy.version, now,
+                    sum(job.signal.policy == policy for job in queue.queues.get(key, ())),
+                    int(running is not None and running.signal.policy == policy), simulated))
+
     async def enter(self, notice):
         """A focus transition needs a validated, current notification."""
         route = await roster.resolve_route(self.bot.app, notice.key)

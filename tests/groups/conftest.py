@@ -125,3 +125,17 @@ def originals(enabled, database, bot):
             archive.save(database, row, bot.me, generation=generation)
         return row
     return save
+
+
+@pytest.fixture
+async def api(database, runtime):
+    """Call the group router via ASGI in the test process without opening a network port."""
+    import httpx
+    from fastapi import FastAPI
+    from Mila_observatory.api.groups import router
+
+    app = FastAPI()
+    app.include_router(router)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                 base_url="http://test/api/groups") as client:
+        yield client

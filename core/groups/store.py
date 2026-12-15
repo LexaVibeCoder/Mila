@@ -13,6 +13,7 @@ class Stores:
 
     def __init__(self):
         self.shadow: dict[str, tuple[str, sqlite3.Connection]] = {}
+        self.policies: dict[str, Policy] = {}
 
     @contextmanager
     def open(self, policy: Policy, *, write: bool = False):
@@ -30,6 +31,7 @@ class Stores:
                 bookmarks.install(conn)
                 notices.install(conn)
                 self.shadow[chat] = (policy.version, conn)
+                self.policies[chat] = policy
             conn = self.shadow[chat][1]
             with conn:
                 yield conn
@@ -39,8 +41,16 @@ class Stores:
                     conn.execute("BEGIN IMMEDIATE")
                 yield conn
 
+    def discard_stale(self, conn):
+        """Release volatile buffers after a cross-process settings change."""
+        for chat, policy in list(self.policies.items()):
+            if not policy.current(conn=conn):
+                self.shadow.pop(chat)[1].close()
+                del self.policies[chat]
+
     def close(self):
         """Discard all volatile data on shutdown."""
         for _, connection in self.shadow.values():
             connection.close()
         self.shadow.clear()
+        self.policies.clear()

@@ -37,7 +37,8 @@ class GroupDefaults(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     mode: Mode = "off"
     external: bool = False
-    decision_model: str = Field(default="liquid/d1.3-ultra", min_length=1, max_length=160)
+    decision_model: str = Field(default="liquid/d1.3-ultra", min_length=1, max_length=160,
+                                pattern=r"^[a-zA-Z0-9._:/-]+$")
 
 
 class GroupOptions(BaseModel):
@@ -107,6 +108,8 @@ def configure_group(chat_id: str, options: GroupOptions, *, expected_version: in
         raise ValueError("Invalid chat ID")
     with closing(db.get_conn()) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
+        if conn.execute("SELECT 1 FROM chats WHERE chat_id=? AND chat_kind='private'", (chat_id,)).fetchone():
+            raise ValueError("Private chat")
         if (options.mode != "off" and conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE name='chat_deletion_cleanup'").fetchone()
                 and conn.execute("SELECT 1 FROM chat_deletion_cleanup WHERE chat_id=?",
@@ -124,6 +127,22 @@ def configure_group(chat_id: str, options: GroupOptions, *, expected_version: in
             ON CONFLICT(chat_id) DO UPDATE SET mode=excluded.mode, options=excluded.options,
                 version=version+1 RETURNING version
         """, (chat_id, options.mode, options.model_dump_json(exclude={"mode"}))).fetchone()[0]
+
+
+def resume_topic(key: ConversationKey, expected_version: int) -> int:
+    """Release a topic-level stop only on an explicit, current operator decision."""
+    from core.groups import focus
+
+    with closing(db.get_conn()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if not conn.execute("DELETE FROM group_boundaries WHERE chat_id=? AND topic_id=?", key.ids).rowcount:
+            raise ValueError("No restriction")
+        row = conn.execute("UPDATE group_access SET version=version+1 WHERE chat_id=? AND version=? "
+                           "RETURNING version", (key.chat_id, expected_version)).fetchone()
+        if not row:
+            raise ValueError("Access changed")
+        focus.revoke(conn, key.chat_id, "policy_changed")
+        return row[0]
 
 
 def read_options(row) -> GroupOptions:

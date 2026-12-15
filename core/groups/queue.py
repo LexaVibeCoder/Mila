@@ -57,6 +57,7 @@ class DecisionQueue:
         self.clock = clock
         self.queues: OrderedDict[ConversationKey, deque[Job]] = OrderedDict()
         self.running: dict[ConversationKey, asyncio.Task] = {}
+        self.inflight: dict[ConversationKey, Job] = {}
         self.outcomes = Counter()
         self._wake: asyncio.TimerHandle | None = None
 
@@ -134,11 +135,13 @@ class DecisionQueue:
                 del self.queues[key]
             task = self.controller.spawn(self._execute(job))
             self.running[key] = task
+            self.inflight[key] = job
             task.add_done_callback(lambda _, k=key: self._finished(k))
         if delay is not None:
             self._wake = asyncio.get_running_loop().call_later(delay, self.pump)
 
     def _finished(self, key):
+        self.inflight.pop(key, None)
         self.running.pop(key, None)
         if key in self.queues:
             self.queues.move_to_end(key)
@@ -185,6 +188,23 @@ class DecisionQueue:
             raise
         except Exception:
             self._record(job, "error")
+
+    def discard_stale(self, conn):
+        """Release obsolete work without cancelling new jobs for a re-enabled topic."""
+        for key, jobs in list(self.queues.items()):
+            kept = deque()
+            for job in jobs:
+                if job.signal.policy.current(conn=conn):
+                    kept.append(job)
+                else:
+                    self._record(job, "cancelled")
+            if kept:
+                self.queues[key] = kept
+            else:
+                self.queues.pop(key)
+        for key, job in self.inflight.items():
+            if not job.signal.policy.current(conn=conn):
+                self.running[key].cancel()
 
     def discard(self, chat: str | None = None):
         """Stop a group or the entire queue, including delayed albums."""

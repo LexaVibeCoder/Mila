@@ -127,7 +127,7 @@ def init_db():
     try:
         init_groups(conn)
         from core.groups import (archive, audience, audit, bookmarks, budget, community, dialog, episodes, exchanges,
-                                 focus, inbox, notices, outbox, plans, recall, reflection, summaries)
+                                 focus, inbox, notices, outbox, plans, portraits, recall, reflection, summaries)
         archive.install(conn)
         audience.install(conn)
         audit.install(conn)
@@ -145,6 +145,7 @@ def init_db():
         exchanges.install(conn)
         community.install(conn)
         reflection.install(conn)
+        portraits.install(conn)
         bookmarks.prune(conn)
         inbox.prune(conn, startup=True)
         conn.commit()

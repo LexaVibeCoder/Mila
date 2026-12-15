@@ -4,14 +4,14 @@ from __future__ import annotations
 import time
 from contextlib import closing
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from config import settings
 from core import db
 from core.chat_deletion import disable_group
 from core.events import ConversationKey
-from core.groups import community, focus
+from core.groups import audit, community, focus
 from core.groups.policy import (GroupDefaults, GroupOptions, configure_group, group_defaults,
                                 policy_for, read_options, resume_topic)
 from Mila_observatory import runtime
@@ -159,3 +159,22 @@ def release_boundary(chat: str, topic: str, edit: Version):
         return {"version": resume_topic(ConversationKey(chat, topic), edit.expected_version)}
     except ValueError:
         raise HTTPException(409, "Ограничение или настройки изменились. Обновите список.") from None
+
+
+def _access(conn, chat):
+    row = conn.execute("SELECT * FROM group_access WHERE chat_id=?", (chat,)).fetchone()
+    if not row:
+        raise HTTPException(404, "Группа не найдена.")
+    return read_options(row)
+
+
+@router.get("/{chat}/decisions")
+def decisions(chat: str, hours: int = Query(24, ge=1, le=2160),
+              topic: str | None = None, before: int | None = Query(None, ge=1, lt=2**63),
+              limit: int = Query(50, ge=1, le=100)):
+    """Do not include text, message IDs, tools, profiles or hidden reasoning."""
+    with closing(db.get_conn()) as conn:
+        days = _access(conn, chat).diagnostic_days
+        since = time.time() - min(hours, days*24)*3600
+        rows = audit.history(conn, chat, since=since, topic=topic, before=before, limit=limit+1)
+    return {"since": since, "items": rows[:limit], "next": rows[limit-1]["last"] if len(rows) > limit else None}

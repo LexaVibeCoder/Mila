@@ -209,10 +209,13 @@ class Dialog:
                 choice, args = await self.generate(data)
                 async with controller.bot.messages.turn_lock:
                     if controller.stopped or not visit.current() or not attention.awake():
-                        return "cancelled"
-                    if choice in ("invalid_response", "incomplete"):
+                        outcome = "cancelled"
+                    elif choice in ("invalid_response", "incomplete"):
                         outcome = choice
                     else:
+                        for event in data.new:
+                            controller.record(attention.Signal(visit.policy, route, event, "focused"),
+                                              "choice", choice)
                         outcome = await self.apply(data, route, choice, args)
             except budget.CallDenied as exc:
                 outcome = exc.code

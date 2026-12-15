@@ -66,7 +66,7 @@ def _day(at):
 
 def observe(conn, event, me):
     """Observe one person/day. A direct, unquoted stop takes effect before another decision."""
-    from core.groups import attention, focus, notices
+    from core.groups import attention, audit, focus, notices
     if not event.candidate or event.author_kind != "user":
         return False
     conn.execute("INSERT OR REPLACE INTO group_observations VALUES(?,?,?,?)",
@@ -77,6 +77,7 @@ def observe(conn, event, me):
             not STOP.search(event.text or "") or not audience.member(conn, event.key.chat_id, event.author_id)):
         return False
     conn.execute("INSERT OR REPLACE INTO group_boundaries VALUES(?,?,?)", (*event.key.ids, time.time()))
+    audit.finish_waiting(conn, event.key.chat_id, reason="boundary", topic_id=event.key.topic_id)
     notices.purge(conn, event.key.chat_id, key=event.key)
     active = conn.execute("SELECT generation FROM presence_state WHERE id=1 AND focus_chat_id=? "
                           "AND focus_topic_id=?", event.key.ids).fetchone()

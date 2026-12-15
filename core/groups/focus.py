@@ -176,6 +176,8 @@ def renew(visit: Visit, now: float):
 
 def revoke(conn, chat_id: str, reason: str) -> None:
     """Cancel live capabilities in the same transaction as the policy change."""
+    from core.groups import audit
+    audit.finish_waiting(conn, chat_id)
     notices.purge(conn, chat_id)
     for table in ("group_cooldowns", "group_missed", "group_bookmarks", "group_holds", "group_queue_depth"):
         conn.execute(f"DELETE FROM {table} WHERE chat_id=?", (chat_id,))

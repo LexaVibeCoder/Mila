@@ -204,8 +204,10 @@ def prune(conn, *, now=None, limit=100):
 
 
 def maintain():
+    from core.groups import audit
     with closing(db.get_conn()) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
+        audit.prune(conn, time.time())
         inbox.prune(conn)
         bookmarks.prune(conn)
         return prune(conn)

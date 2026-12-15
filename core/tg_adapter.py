@@ -94,7 +94,7 @@ async def get_chat(client, chat_id: int) -> types.Chat | None:
             if attempt == 0:
                 await asyncio.sleep(1.0)
                 continue
-            print(f"[TG] getChat failed for {chat_id}: {e}")
+            print(f"[TG] getChat failed: {type(e).__name__}")
             return None
         if isinstance(chat, types.Error):
             # Rate-limited / transient: retry once.

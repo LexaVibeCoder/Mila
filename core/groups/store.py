@@ -14,6 +14,7 @@ class Stores:
     def __init__(self):
         self.shadow: dict[str, tuple[str, sqlite3.Connection]] = {}
         self.policies: dict[str, Policy] = {}
+        self._next_prune = 0
 
     @contextmanager
     def open(self, policy: Policy, *, write: bool = False):
@@ -45,6 +46,21 @@ class Stores:
         """Release volatile buffers after a cross-process settings change."""
         for chat, policy in list(self.policies.items()):
             if not policy.current(conn=conn):
+                self.shadow.pop(chat)[1].close()
+                del self.policies[chat]
+
+    def prune(self, now):
+        """Quiet shadow groups must age out even when no new event triggers admission."""
+        if now < self._next_prune:
+            return
+        self._next_prune = now + 60
+        for chat, (_, conn) in list(self.shadow.items()):
+            with conn:
+                conn.execute("DELETE FROM group_notices WHERE expires<=?", (now,))
+                conn.execute("DELETE FROM group_cooldowns WHERE until<=?", (now,))
+                bookmarks.prune(conn, now)
+                inbox.prune(conn, now=now)
+            if not conn.execute("SELECT 1 FROM group_receipts UNION ALL SELECT 1 FROM group_inbox LIMIT 1").fetchone():
                 self.shadow.pop(chat)[1].close()
                 del self.policies[chat]
 

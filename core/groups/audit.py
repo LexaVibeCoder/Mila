@@ -18,7 +18,7 @@ CODES = set("""
     missing_key unsupported_provider access_denied rate_limited http_error timeout provider_error
     provider_pause budget_exhausted budget_pending price_unknown internal_error
     reply_in_group enter_dialog send_message covered requeue grant_denied entry_unavailable gateway_unavailable
-    confirmed failed partial pending unknown denied disabled restart
+    confirmed failed partial pending unknown denied disabled restart restored
 """.split())
 
 
@@ -89,12 +89,19 @@ def prune(conn, now):
         cutoff = now - read_options(row).diagnostic_days * 86400
         conn.execute("DELETE FROM group_log WHERE chat_id=? AND created<?", (chat, cutoff))
         conn.execute("DELETE FROM group_calls WHERE chat_id=? AND created<? AND day<?", (chat, cutoff, day))
+        conn.execute("DELETE FROM group_visits WHERE chat_id=? AND ended<? AND routed=1", (chat, cutoff))
+        conn.execute("DELETE FROM group_sends WHERE chat_id=? AND updated<?", (chat, cutoff))
         conn.execute("""
             DELETE FROM group_log WHERE chat_id=? AND id<=(
                 SELECT id FROM group_log WHERE chat_id=? ORDER BY id DESC LIMIT 1 OFFSET 100000
             )
         """, (chat, chat))
     conn.execute("DELETE FROM group_queue_depth WHERE sampled<?", (now-6,))
+    conn.execute("DELETE FROM group_cooldowns WHERE until<=?", (now,))
+    conn.execute("DELETE FROM group_send_pause WHERE until<=?", (now,))
+    conn.execute("DELETE FROM group_provider_pause WHERE until<=?", (now,))
+    conn.execute("DELETE FROM group_notices WHERE expires<=?", (now,))
+    conn.execute("DELETE FROM group_episode_retry WHERE retry_at<=?", (now,))
 
 
 def history(conn, chat, *, since, topic=None, before=None, limit=50):

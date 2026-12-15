@@ -27,7 +27,7 @@ const reasons: Record<string, string> = {
   budget_exhausted: 'лимит исчерпан', budget_pending: 'ожидание цены', price_unknown: 'цена неизвестна',
   provider_pause: 'пауза провайдера', internal_error: 'внутренняя ошибка', error: 'ошибка',
   published: 'статус передан', internal: 'только локально', confirmed: 'подтверждено', failed: 'сбой',
-  partial: 'частично', pending: 'ожидается', unknown: 'исход неизвестен', restart: 'перезапуск',
+  partial: 'частично', pending: 'ожидается', unknown: 'исход неизвестен', restart: 'перезапуск', restored: 'восстановлено',
 };
 const liquid = {
   none: 'Нет решения Liquid', bypassed: 'Активная беседа · без Liquid',
@@ -70,6 +70,8 @@ function Activity({ stats }: { stats: api.Metrics }) {
       </table>
     </div>}
     <p>Задержка в миллисекундах. Токены и расходы учтены по доступным отчётам моделей.</p>
+    {stats.uncertain > 0 && <p className="notice">Отправок без подтверждения · {stats.uncertain}.
+      Автоматической досылки нет.</p>}
     <h3>Суточный бюджет · {today.day}</h3>
     <p>{today.known_usd == null ? 'Нет подтверждённых расходов' : money(today.known_usd)}
       {today.limit_usd != null && ' из ' + money(today.limit_usd)}

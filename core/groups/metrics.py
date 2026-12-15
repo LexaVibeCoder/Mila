@@ -101,4 +101,6 @@ def report(conn, chat, options, hours, *, mode=None, now=None):
                   "budgets": {key: budget.availability(conn, chat, options.limits, key, day, now)
                               for key in get_args(Provider)}},
         "storage": _storage(conn, chat), "backlog": _backlog(conn, chat),
+        "uncertain": conn.execute("SELECT count(*) FROM group_sends WHERE chat_id=? "
+                                  "AND status IN ('pending','unknown')", (chat,)).fetchone()[0],
     }

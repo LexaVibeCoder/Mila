@@ -16,6 +16,7 @@ import json
 import os
 import threading
 import tempfile
+import uuid
 from typing import Any, Dict, Optional
 from copy import deepcopy
 from contextlib import contextmanager
@@ -140,6 +141,8 @@ class RuntimeConfig:
             **{section: dict.fromkeys(fields) for section, fields in MODEL_ENV_FIELDS.items()},
             "media_analyzers": {},
             "saved_models": [],
+            "groups": {"mode": "off", "external": False, "decision_model": "liquid/d1.3-ultra"},
+            "group_version": "initial",
             # Tools (enabled/disabled)
             # silence is legacy (empty content = silence now), kept for compat.
             "tools": {
@@ -276,7 +279,7 @@ class RuntimeConfig:
             candidate = deepcopy(self._config)
             for key, value in self._strip_secret_updates(updates, prefix).items():
                 full_key = f"{prefix}.{key}" if prefix else key
-                if full_key.split(".", 1)[0] in {"media_analyzers", "saved_models"}:
+                if full_key.split(".", 1)[0] in {"media_analyzers", "saved_models", "groups", "group_version"}:
                     continue  # Managed by dedicated model endpoints.
                 self._deep_set(candidate, full_key, deepcopy(value))
             self._publish(candidate, updated_by)
@@ -287,6 +290,29 @@ class RuntimeConfig:
         candidate["_meta"]["updated_by"] = updated_by
         self._save(candidate)
         self._config = candidate
+
+    def group_defaults(self) -> tuple[dict, str]:
+        """Do not keep a stale permission if another process removed or corrupted the file."""
+        with self._lock:
+            self._maybe_auto_reload()
+            if self._last_version != _file_version(os.stat(RUNTIME_CONFIG_PATH)):
+                raise RuntimeConfigWriteError("Настройки групп временно недоступны")
+            return deepcopy(self._config["groups"]), str(self._config["group_version"])
+
+    def set_group_defaults(self, values: dict, *, expected_version: str | None = None) -> str:
+        """Use a fresh epoch even if the resulting settings match an earlier policy."""
+        from core.groups.policy import GroupDefaults
+
+        validated = GroupDefaults.model_validate(values)
+        with self._lock, _config_write_lock():
+            self._maybe_auto_reload()
+            if expected_version is not None and self.group_defaults()[1] != expected_version:
+                raise ValueError("Access changed")
+            candidate = deepcopy(self._config)
+            candidate["groups"] = validated.model_dump()
+            candidate["group_version"] = uuid.uuid4().hex
+            self._publish(candidate, "observatory")
+            return candidate["group_version"]
 
     def get_media_analyzers(self):
         """Return effective assignments without credentials."""
@@ -357,6 +383,11 @@ class RuntimeConfig:
                 with open(RUNTIME_CONFIG_PATH, "r", encoding="utf-8") as f:
                     saved = json.load(f)
                     version = _file_version(os.fstat(f.fileno()))
+                # Removed permissions must not survive a reload from an older file.
+                if not isinstance(saved, dict):
+                    return False
+                self._config["groups"] = {}
+                self._config["group_version"] = "initial"
                 # Deep merge saved into defaults
                 self._deep_merge(self._config, saved)
                 self._drop_secret_keys()

@@ -4,7 +4,7 @@ import asyncio
 import re
 import sqlite3
 import uuid
-from contextlib import closing
+from contextlib import closing, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -64,6 +64,7 @@ def record_message(
     llm_full_response: str | None = None,
     media_path: str | None = None,
     token_count: int = 0,
+    transaction: sqlite3.Connection | None = None,
 ) -> str | None:
     """Persist a Telegram message once and retain any later delivery metadata."""
     chat_id = str(chat_id)
@@ -82,9 +83,13 @@ def record_message(
         created_at = created_at.astimezone(timezone.utc).isoformat()
     created_at = created_at or datetime.now(timezone.utc).isoformat()
 
-    with closing(db.get_conn()) as conn, conn:
+    with closing(db.get_conn()) if transaction is None else nullcontext(transaction) as conn, (
+            conn if transaction is None else nullcontext()):
         # A Telegram update and the sending path can both observe the same id.
-        conn.execute("BEGIN IMMEDIATE")
+        if transaction is None:
+            conn.execute("BEGIN IMMEDIATE")
+        elif not conn.in_transaction:
+            raise ValueError("An active write transaction is required")
         existing = conn.execute(
             "SELECT chunk_id FROM message_archive WHERE chat_id=? AND telegram_message_id=?",
             (chat_id, telegram_id),
@@ -124,7 +129,7 @@ def backfill_archive() -> int:
 
     with closing(db.get_conn()) as conn:
         chats = {}
-        for row in conn.execute("SELECT chat_id FROM chats"):
+        for row in conn.execute("SELECT chat_id FROM chats WHERE chat_kind='private'"):
             chats.setdefault(buffer._table_name(row["chat_id"]), []).append(row["chat_id"])
     count = 0
     with closing(buffer._get_conn()) as source:
@@ -158,11 +163,14 @@ def _backfill_batch(chat_id: str, rows: list[sqlite3.Row]) -> int:
     count = 0
     with closing(db.get_conn()) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
+        if conn.execute("SELECT 1 FROM chats WHERE chat_id=? AND chat_kind!='private'",
+                        (chat_id,)).fetchone():
+            return 0
         for row in rows:
             if row["kind"] == "silence":
                 continue
             if row["source_chunk_id"] and conn.execute(
-                "SELECT 1 FROM chunks WHERE chunk_id=? AND chat_id=? "
+                "SELECT 1 FROM private_chunks WHERE chunk_id=? AND chat_id=? "
                 "AND TRIM(content) != ''",
                 (row["source_chunk_id"], chat_id),
             ).fetchone():
@@ -195,7 +203,7 @@ _SELECT = """
            a.role, a.telegram_message_id, a.context_entry_id, ca.alias AS chat_alias,
            ch.chat_name, COALESCE(NULLIF(u.preferred_name, ''), u.user_name) AS user_name,
            m.media_key AS media_id, m.description AS media_description
-    FROM chunks AS c
+    FROM private_chunks AS c
     LEFT JOIN message_archive AS a ON a.chunk_id = c.chunk_id
     LEFT JOIN media_assets AS m ON m.chunk_id = c.chunk_id
     LEFT JOIN chats AS ch ON ch.chat_id = c.chat_id

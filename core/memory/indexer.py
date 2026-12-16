@@ -173,7 +173,7 @@ class MemoryIndexer:
             # Read inside the lock: a background task may have indexed this
             # row between the caller's snapshot and now.
             row = get_memory(mem_id)
-            if not row:
+            if not row or not row.get("private_origin", 1) or row.get("fact_status", "current") != "current":
                 return False
             content = (row.get("content") or "").strip()
             if not content:
@@ -247,12 +247,14 @@ class MemoryIndexer:
         with self.vector.locked_index():
             with closing(get_conn()) as conn, conn:
                 conn.execute("BEGIN IMMEDIATE")
-                row = conn.execute("SELECT content, faiss_id FROM memories WHERE mem_id=?",
+                row = conn.execute("SELECT content, faiss_id FROM private_memories WHERE mem_id=?",
                                    (mem_id,)).fetchone()
                 if row is None:
                     return False, False
                 changed = "content" in values and (values["content"] or "") != (row["content"] or "")
                 if changed:
+                    from core.groups.corrections import detach_private
+                    detach_private(conn, mem_id)
                     values["faiss_id"] = None
                 assignments = ", ".join(f"{name}=?" for name in values)
                 conn.execute(f"UPDATE memories SET {assignments} WHERE mem_id=?",
@@ -286,6 +288,11 @@ class MemoryIndexer:
                         skipped += len(edits)
                         continue
                     for mem_id, content in edits.items():
+                        # Private semantic review has no authority to reassign group evidence.
+                        if conn.execute("SELECT 1 FROM memory_evidence WHERE item_kind='fact' AND item_id=?",
+                                        (mem_id,)).fetchone():
+                            skipped += 1
+                            continue
                         row = conn.execute("SELECT faiss_id FROM memories WHERE mem_id=?",
                                            (mem_id,)).fetchone()
                         if row["faiss_id"] is not None:

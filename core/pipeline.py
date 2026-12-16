@@ -188,6 +188,30 @@ class ThinkPipeline:
     Alias: MilaPipeline.
     """
 
+    @staticmethod
+    async def group_notification(notice, preview: dict, tools: list) -> tuple[str, dict]:
+        """A single choice with no private context, tool loop, provider state or transcript."""
+        from core.groups import budget, models
+        from core.groups.tokens import encoded
+        from core.llm.persona import load_prompt
+        from core.tools.executor import single_action
+
+        system = "\n\n".join(load_prompt(name) for name in
+                             ("groups/interests", "persona/voice", "groups/notice", "groups/grounding"))
+        messages = [{"role": "system", "content": system},
+                    {"role": "user", "content": encoded(preview)}]
+
+        async def request(usage):
+            return await models.complete(messages, tools, usage)
+
+        try:
+            answer = await budget.call(notice.primary.policy, "main", request,
+                                       queued=time.time() - notice.primary.event.received)
+        except budget.CallDenied as exc:
+            return exc.code, {}
+        choice, args = single_action(answer, tools)
+        return choice, {} if choice == "plain_text" else args
+
     def __init__(
         self,
         text_memory: VectorMemory,

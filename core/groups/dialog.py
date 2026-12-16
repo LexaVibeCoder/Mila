@@ -1,0 +1,319 @@
+"""One direct reader for the active visit, with bounded batching and a success cursor."""
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+import uuid
+from contextlib import closing
+
+from config import settings
+from core import db, delivery
+from core.groups import archive, attention, audience, budget, context, focus, inbox, models, recall, roster
+from core.groups.tokens import count, encoded
+from core.llm.persona import load_prompt
+from core.tools.executor import group_reply_tools, group_search_tools, group_visit_tools, single_action
+from core.needs.tracker import get_tracker
+
+log = logging.getLogger(__name__)
+
+QUIET = 1.5
+MAX_WAIT = 6
+BATCH = 12
+BACKLOG = 36
+
+
+def install(conn):
+    """Keep the per-version display receipt separate from Telegram's read marker."""
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS group_seen (
+            chat_id TEXT NOT NULL, topic_id TEXT NOT NULL, message_id TEXT NOT NULL,
+            version INTEGER NOT NULL, seq INTEGER NOT NULL, generation INTEGER NOT NULL,
+            shown REAL NOT NULL, PRIMARY KEY(chat_id, message_id, version)
+        );
+        CREATE INDEX IF NOT EXISTS idx_seen_key ON group_seen(chat_id,topic_id,seq);
+    """)
+
+
+def pending(conn, visit):
+    """Arrival order drives batching. Telegram order is restored only for display."""
+    rows = inbox.timeline(conn, visit.key, after=visit.seen_seq)
+    return sorted((e for e in rows if audience.permits_original(conn, visit.policy, e)), key=lambda e: e.seq)
+
+
+def schedule(visit, events, me, now) -> tuple[float | None, int]:
+    """Return seconds to wait and an immutable upper bound for the next turn."""
+    if not visit.seen_seq:
+        return 0, visit.entry_seq
+    speakers = [e for e in events if e.candidate]
+    if not speakers:
+        return None, visit.seen_seq
+    if len(events) >= BATCH:
+        return 0, events[-1].seq
+    quiet = .25 if any(context._direct(e, me) for e in speakers) else QUIET
+    due = min(speakers[-1].received + quiet, speakers[0].received + MAX_WAIT)
+    return max(0, due-now), events[-1].seq
+
+
+def commit_read(conn, data: context.GroupContext, now, me) -> bool:
+    """The displayed set and its frontier are committed together, even for silence."""
+    if not data.valid(conn) or not attention.awake():
+        return False
+    won = conn.execute("""
+        UPDATE group_visits SET seen_seq=? WHERE generation=? AND seen_seq=? AND ended IS NULL
+    """, (data.through, data.visit.generation, data.visit.seen_seq)).rowcount
+    if not won:
+        return False
+    conn.executemany("INSERT OR IGNORE INTO group_seen VALUES(?,?,?,?,?,?,?)", (
+        (*e.key.ids, *e.ref, e.seq, data.visit.generation, now) for e in data.seen))
+    for event in data.seen:
+        archive.save(conn, event, me, generation=data.visit.generation, now=now)
+    inbox.release(conn, data.visit.owner)
+    return True
+
+
+class Dialog:
+    """A later arrival never cancels a whole turn just because another person spoke."""
+
+    def __init__(self, controller, clock=time.time):
+        self.controller = controller
+        self.clock = clock
+        self.retry_at = 0
+        self.generation = None
+        self.recall = recall.Recall()
+
+    def receives(self, policy, route, event):
+        """Bypass Liquid entirely, including the race with a delayed parent lookup."""
+        if not policy.active:
+            return False
+        visit = focus.active()
+        if not visit or visit.policy != policy:
+            return False
+        if (event.seq > visit.entry_seq and context._direct(event, self.controller.bot.me)
+                and any(not token.startswith("@") for token in event.text.split())
+                and not attention.blocked(event.author_id) and attention.awake()):
+            with closing(db.get_conn()) as conn, conn:
+                if inbox.current(conn, event):
+                    focus.contact(conn, visit.generation, event.received)
+        signal = attention.Signal(policy, route, event, "focused")
+        self.controller.record(signal, "route", "focused")
+        self.controller.focus_changed.set()
+        return True
+
+    def tools(self, data=None):
+        """Only explicit group tools may be offered in this turn."""
+        review = data is not None and self.clock() >= data.visit.renew_at
+        speech = group_reply_tools(data.labels) if data and not review else []
+        search = group_search_tools() if data and not review else []
+        return [*speech, *group_visit_tools(review=review), *search]
+
+    async def generate(self, data):
+        """Fresh model request per batch. A provider failure never counts as silence."""
+        tools = self.tools(data)
+
+        messages = list(data.messages)
+        if self.clock() >= data.visit.renew_at:
+            messages.append({"role": "user", "content": load_prompt("groups/review")})
+
+        async def request(usage):
+            return await models.complete(messages, tools, usage, limit=1024)
+        queued = self.clock() - min((e.received for e in data.new), default=self.clock())
+        message = await budget.call(data.visit.policy, "main", request, queued=queued)
+        choice, args = single_action(message, tools)
+        if choice == "search_memory":
+            if not group_search_tools() or not data.visit.current():
+                return "forbidden_tool", {}
+            tools = [t for t in tools if t["function"]["name"] != "search_memory"]
+            hits = await self.recall.find(audience.Audience(data.visit.policy), args["source"], args["query"])
+            while hits and count(encoded(messages)) + count(encoded(tools)) + count(encoded(hits)) + 1400 > settings.MAX_CONTEXT_TOKENS:
+                hits.pop()
+            data.lookups.extend((kind, key) for kind, key, _ in hits)
+            with closing(db.get_conn()) as conn:
+                if not data.valid(conn) or not group_search_tools():
+                    return "cancelled", {}
+            messages.append({"role": "user", "content": encoded({"recall": [row for _, _, row in hits]})})
+            answer = await budget.call(data.visit.policy, "main", request)
+            choice, args = single_action(answer, tools)
+        if choice == "unknown_ref":
+            with closing(db.get_conn()) as conn:
+                if not data.valid(conn):
+                    return "cancelled", {}
+            tools = [t for t in self.tools(data) if t["function"]["name"] == "reply_in_group"]
+            if not tools:
+                return "forbidden_tool", {}
+            messages.append({"role": "user", "content": load_prompt("groups/refresh")})
+            retry = await budget.call(data.visit.policy, "main", request)
+            choice, args = single_action(retry, tools)
+            if choice != "reply_in_group":
+                return "unknown_ref", {}
+        return choice, args
+
+    async def apply(self, data, route, choice, args):
+        """Commit a successful display before acting on the resulting choice."""
+        with closing(db.get_conn()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if not commit_read(conn, data, self.clock(), self.controller.bot.me):
+                parent = data.labels.get(args.get("message_ref"))
+                if parent and not inbox.message(conn, parent.key, parent.message_id):
+                    return "cancelled"
+                return "rebuild" if data.visit.current(conn) else "cancelled"
+        get_tracker().group_activity(spoke=False)
+        published = await self.controller.bot.mark_group_read(data)
+        for event in data.new:
+            self.controller.record(attention.Signal(data.visit.policy, route, event, "focused"),
+                                   "read", "published" if published else "internal")
+        if not data.visit.current():
+            return "cancelled"
+        review = self.clock() >= data.visit.renew_at
+        permitted = {t["function"]["name"] for t in group_visit_tools(review=review)}
+        if choice in ("mute_chat", "enter_rest", "stay_in_group") and choice not in permitted:
+            choice = "forbidden_tool"
+        if choice == "mute_chat":
+            from core.groups.policy import configure_group
+            policy = data.visit.policy
+            options = policy.options.model_copy(update={"mute_until": time.time() + 60 * args["duration_minutes"]})
+            configure_group(policy.key.chat_id, options, expected_version=int(policy.version.split(":")[-1]))
+            self.controller.decisions.discard(policy.key.chat_id)
+            return "muted"
+        if choice == "stay_in_group" and review:
+            focus.renew(data.visit, self.clock())
+            return "stay_in_group"
+        if choice == "enter_rest" or review:
+            focus.leave(data.visit.generation, "enter_rest" if choice == "enter_rest" else "review_timeout")
+            return "enter_rest"
+        if choice in ("plain_text", "reply_in_group"):
+            plan = delivery.TurnContext.for_group(data, route).group_plan(choice, args)
+            if not plan:
+                return "grant_denied"
+            result = await delivery.deliver_group(self.controller, plan)
+            for event in data.new:
+                self.controller.record(attention.Signal(data.visit.policy, route, event, "focused"),
+                                       "delivery", result)
+            return choice if result == "confirmed" else result
+        return choice
+
+    async def process(self, visit, through):
+        """Hold every selected source over I/O and release all holds on cancellation."""
+        owner = uuid.uuid4().hex
+        controller = self.controller
+        route = await roster.resolve_route(controller.bot.app, visit.key)
+        if not route or not visit.current() or not attention.awake():
+            focus.leave(visit.generation, "access_denied")
+            return "access_denied"
+        try:
+            data = await context.prepare(controller, visit, through, tools=self.tools)
+            with closing(db.get_conn()) as conn, conn:
+                conn.execute("BEGIN IMMEDIATE")
+                if not data.valid(conn):
+                    return "cancelled"
+                inbox.hold(conn, list(data.seen), owner, time.time()+120, priority=3)
+            try:
+                choice, args = await self.generate(data)
+                # Membership may have been lost during generation without a member update.
+                # Refresh outside the turn lock, before committing even a silent display.
+                refreshed = None
+                if not controller.stopped and visit.current() and attention.awake():
+                    refreshed = await roster.resolve_route(controller.bot.app, visit.key)
+                async with controller.bot.messages.turn_lock:
+                    if controller.stopped or not visit.current() or not attention.awake():
+                        outcome = "cancelled"
+                    elif (not refreshed or refreshed.key != visit.key or refreshed.kind != route.kind
+                          or refreshed.telegram_group_id != route.telegram_group_id):
+                        focus.leave(visit.generation, "access_denied")
+                        outcome = "access_denied"
+                    elif choice in ("invalid_response", "incomplete"):
+                        outcome = choice
+                    else:
+                        for event in data.new:
+                            controller.record(attention.Signal(visit.policy, route, event, "focused"),
+                                              "choice", choice)
+                        outcome = await self.apply(data, refreshed, choice, args)
+            except budget.CallDenied as exc:
+                outcome = exc.code
+            for event in data.new:
+                controller.record(attention.Signal(visit.policy, route, event, "focused"), "turn", outcome)
+            return outcome
+        except context.ContextOverflow:
+            focus.leave(visit.generation, "overload")
+            return "overload"
+        except context.ContextChanged:
+            if not visit.seen_seq:
+                focus.leave(visit.generation, "cancelled")
+            return "cancelled"
+        finally:
+            with closing(db.get_conn()) as conn, conn:
+                inbox.release(conn, owner)
+
+    async def step(self):
+        """Run at most one turn. Return a wakeup interval or wait for fresh input."""
+        visit = focus.active()
+        now = self.clock()
+        if not visit:
+            return None
+        if now >= focus.idle_deadline(visit):
+            focus.leave(visit.generation, "idle" if visit.last_contact else "silent_timeout")
+            return None
+        if self.generation != visit.generation:
+            self.generation, self.retry_at = visit.generation, 0
+        if self.retry_at > now:
+            return self.retry_at - now
+        with closing(db.get_conn()) as conn:
+            events = pending(conn, visit)
+        if visit.seen_seq and len(events) > BACKLOG:
+            focus.leave(visit.generation, "overload")
+            return None
+        wait, through = schedule(visit, events, self.controller.bot.me, now)
+        if now >= visit.renew_at:
+            if wait is None:
+                focus.leave(visit.generation, "review_timeout")
+                return None
+            wait = 0
+        if wait != 0:
+            return wait
+        async with self.controller.model_lock:
+            if not visit.current():
+                return 0
+            outcome = await self.process(visit, through)
+            if outcome == "rebuild" and visit.current():
+                with closing(db.get_conn()) as conn:
+                    latest = inbox.boundary(conn, visit.key)
+                    updated = focus.active(conn)
+                if updated and updated.generation == visit.generation:
+                    outcome = await self.process(updated, latest)
+                    if outcome == "rebuild":
+                        outcome = "silence"
+        current = focus.active()
+        if current and current.generation == visit.generation and current.seen_seq == visit.seen_seq:
+            if self.clock() >= current.renew_at:
+                focus.leave(current.generation, "review_timeout")
+                return None
+            if outcome in ("access_denied", "budget_exhausted", "price_unknown", "missing_key",
+                           "unsupported_provider"):
+                focus.leave(visit.generation, outcome)
+                return None
+            self.retry_at = self.clock() + 5
+            return 5
+        return 0
+
+    async def run(self):
+        """Wake on a new visit or a relevant arrival. Failures never spin or advance."""
+        changed = self.controller.focus_changed
+        while not self.controller.stopped:
+            changed.clear()
+            try:
+                delay = await self.step()
+            except Exception as exc:
+                log.error("Group reader deferred (%s)", type(exc).__name__)
+                self.retry_at = self.clock()+5
+                delay = 5
+            if delay == 0:
+                await asyncio.sleep(0)
+                continue
+            try:
+                current = focus.active()
+                if current:
+                    remaining = max(.01, min(focus.idle_deadline(current), current.renew_at) - self.clock())
+                    delay = min(delay, remaining) if delay else remaining
+                await asyncio.wait_for(changed.wait(), delay)
+            except TimeoutError:
+                pass

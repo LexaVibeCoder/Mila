@@ -28,6 +28,7 @@ from core.llm.summary_guard import (
 )
 from core.memory.fact_review import deduplicate_new_fact
 from core.sleep.relationships import process_relationships
+from core.groups.reflection import process as process_groups
 from core.sleep.portraits import process_portraits
 from core.sleep.state import (
     SleepState, set_process_status, stage_operation, get_current_state,
@@ -1357,6 +1358,7 @@ async def run_all_processes(session_id: str) -> Tuple[bool, str, List[str]]:
         ("dialog_summarization", process_dialog_summarization),
         ("user_fact_extraction", process_user_fact_extraction),
         ("relationships", process_relationships),
+        ("group_reflection", process_groups),
     ]
     results = await asyncio.gather(
         *(_run_process(session_id, process, name) for name, process in workers),

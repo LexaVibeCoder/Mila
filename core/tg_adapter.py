@@ -16,7 +16,7 @@ from typing import Callable, Optional
 
 from pytdbot import types
 
-from core.events import Notification
+from core.events import ConversationKey, GroupRoute, Notification
 
 
 async def set_online(client, online: bool) -> bool:
@@ -85,8 +85,8 @@ def is_text_message(message: types.Message) -> bool:
     )
 
 
-async def get_private_chat(client, chat_id: int) -> types.Chat | None:
-    """Resolve a 1-1 chat, retrying once on transient TDLib failures."""
+async def get_chat(client, chat_id: int) -> types.Chat | None:
+    """Resolve chat metadata, retrying once on transient TDLib failures."""
     for attempt in range(2):
         try:
             chat = await client.getChat(chat_id=chat_id)
@@ -94,7 +94,7 @@ async def get_private_chat(client, chat_id: int) -> types.Chat | None:
             if attempt == 0:
                 await asyncio.sleep(1.0)
                 continue
-            print(f"[TG] getChat failed for {chat_id}: {e}")
+            print(f"[TG] getChat failed: {type(e).__name__}")
             return None
         if isinstance(chat, types.Error):
             # Rate-limited / transient: retry once.
@@ -108,8 +108,75 @@ async def get_private_chat(client, chat_id: int) -> types.Chat | None:
                 await asyncio.sleep(1.0)
                 continue
             return None
-        return chat if isinstance(chat.type, types.ChatTypePrivate) else None
+        return chat if getattr(chat, "id", chat_id) == chat_id else None
     return None
+
+
+async def get_private_chat(client, chat_id: int) -> types.Chat | None:
+    """Resolve a 1-1 chat only."""
+    chat = await get_chat(client, chat_id)
+    return chat if isinstance(getattr(chat, "type", None), types.ChatTypePrivate) else None
+
+
+async def group_route(client, chat, message) -> GroupRoute | None:
+    """Reject channels, missing membership and unverified forum destinations."""
+    if not chat or chat.id != message.chat_id or getattr(message, "is_channel_post", False):
+        return None
+    try:
+        async with asyncio.timeout(5):
+            return await _resolve_group(client, chat, message)
+    except Exception as exc:
+        logging.getLogger(__name__).debug("Group lookup failed (%s)", type(exc).__name__)
+        return None
+
+
+async def _resolve_group(client, chat, message) -> GroupRoute | None:
+    info = chat.type
+    if isinstance(info, types.ChatTypeBasicGroup):
+        group = await client.getBasicGroup(basic_group_id=info.basic_group_id)
+        if (not isinstance(group, types.BasicGroup) or group.id != info.basic_group_id
+                or not group.is_active or group.upgraded_to_supergroup_id):
+            return None
+        kind = "basic_group"
+    elif isinstance(info, types.ChatTypeSupergroup) and not info.is_channel:
+        group = await client.getSupergroup(supergroup_id=info.supergroup_id)
+        if (not isinstance(group, types.Supergroup) or group.id != info.supergroup_id
+                or group.is_channel or group.is_direct_messages_group or group.is_broadcast_group):
+            return None
+        kind = "forum" if group.is_forum else "supergroup"
+    else:
+        return None
+    status = group.status
+    if isinstance(status, (types.ChatMemberStatusCreator, types.ChatMemberStatusRestricted)):
+        if not status.is_member:
+            return None
+    elif not isinstance(status, (types.ChatMemberStatusAdministrator, types.ChatMemberStatusMember)):
+        return None
+    admin = isinstance(status, (types.ChatMemberStatusCreator, types.ChatMemberStatusAdministrator))
+    allowed = admin or bool(getattr(chat.permissions, "can_send_basic_messages", False))
+    if isinstance(status, types.ChatMemberStatusRestricted):
+        allowed = allowed and bool(getattr(status.permissions, "can_send_basic_messages", False))
+    topic_id, name = 0, ""
+    topic = getattr(message, "topic_id", None)
+    if kind == "forum":
+        if not isinstance(topic, types.MessageTopicForum) or not (topic.forum_topic_id or 0) > 0:
+            return None
+        topic_id = topic.forum_topic_id
+        result = await client.getForumTopic(chat_id=chat.id, forum_topic_id=topic_id)
+        details = getattr(result, "info", None)
+        if (not details or details.chat_id != chat.id or details.forum_topic_id != topic_id
+                or details.is_closed or details.is_hidden):
+            return None
+        name = details.name
+    elif topic is not None and not isinstance(topic, types.MessageTopicThread):
+        return None
+    content = getattr(message, "content", None)
+    predecessor = (str(content.basic_group_id) if isinstance(content, types.MessageChatUpgradeFrom)
+                   and content.basic_group_id else None)
+    return GroupRoute(ConversationKey(str(chat.id), str(topic_id)), kind, str(group.id),
+                      chat.title or "", name or "", bool(allowed and not getattr(
+                          group, "paid_message_star_count", 0)), group.member_count or 0, predecessor,
+                      bool(not admin and getattr(group, "is_slow_mode_enabled", False)))
 
 
 async def resolve_sender_name(client, message: types.Message) -> str:
@@ -514,3 +581,156 @@ def parse_chat_action_update(update) -> tuple[int | None, int | None, object]:
         return chat_id, extract_sender_user_id(sender_id), action
     except Exception:
         return None, None, None
+
+
+@dataclass(frozen=True, slots=True)
+class GroupSendResult:
+    """A temporary ID is not a receipt. Unknown outcomes must never be retried blindly."""
+    status: str
+    temporary_id: str = ""
+    confirmed_id: str = ""
+    retry_after: float = 0
+
+
+def group_topic(route: GroupRoute):
+    """Fail closed if a selected topic cannot be represented by this TDLib."""
+    if not route.can_send or not int(route.key.chat_id):
+        raise ValueError("Group not writable")
+    topic = int(route.key.topic_id)
+    if route.kind == "forum" and 0 < topic < 2**31:
+        return types.MessageTopicForum(forum_topic_id=topic)
+    if route.kind in ("basic_group", "supergroup") and topic == 0:
+        return None
+    raise ValueError("Unsupported conversation")
+
+
+def group_send_error(error) -> GroupSendResult:
+    """Honor FLOOD_WAIT/SLOWMODE_WAIT or Retry After without exposing server text."""
+    import re
+    code = getattr(error, "code", 0) or 0
+    wait = re.search(r"(?:flood_wait|slowmode_wait|retry after)[_ :]*(\d+)",
+                     getattr(error, "message", "") or "", re.I)
+    if wait or code == 429:
+        return GroupSendResult("rate_limited", retry_after=max(1, int(wait[1])) if wait else 60)
+    return GroupSendResult("failed" if 400 <= code < 500 else "unknown")
+
+
+def group_send_result(message, key: ConversationKey, parent_id: str = "") -> GroupSendResult:
+    """Validate acknowledgements in the exact destination, including native replies."""
+    from core.groups.normalize import provisional_key
+
+    if isinstance(message, types.Error):
+        return group_send_error(message)
+    if (not isinstance(message, types.Message) or not message.id or
+            provisional_key(message) != key or message.scheduling_state):
+        return GroupSendResult("unknown")
+    if parent_id:
+        reply = message.reply_to
+        if (not isinstance(reply, types.MessageReplyToMessage) or str(reply.message_id) != parent_id
+                or reply.chat_id not in (0, message.chat_id)):
+            return GroupSendResult("unknown")
+    state = message.sending_state
+    if isinstance(state, types.MessageSendingStatePending):
+        return GroupSendResult("pending", temporary_id=str(message.id))
+    if isinstance(state, types.MessageSendingStateFailed):
+        error = group_send_error(state.error)
+        delay = max(state.retry_after or 0, error.retry_after)
+        return GroupSendResult("rate_limited" if delay else "failed", retry_after=delay)
+    if state is None and message.id > 0:
+        return GroupSendResult("confirmed", confirmed_id=str(message.id))
+    return GroupSendResult("unknown")
+
+
+async def send_group_text(client, route: GroupRoute, text: str, *, parent_id: str = "",
+                          sending_id: int = 0) -> GroupSendResult:
+    """One typed send. Never drop a parent or a forum topic to retry a call."""
+    import inspect
+    try:
+        if not text.strip() or len(text) > 4096 or (parent_id and not 0 < int(parent_id) < 2**63):
+            return GroupSendResult("invalid_target")
+        kwargs = dict(
+            chat_id=int(route.key.chat_id), topic_id=group_topic(route),
+            reply_to=types.InputMessageReplyToMessage(message_id=int(parent_id)) if parent_id else None,
+            options=types.MessageSendOptions(sending_id=sending_id),
+            input_message_content=types.InputMessageText(
+                text=types.FormattedText(text=text, entities=[]),
+                link_preview_options=types.LinkPreviewOptions(is_disabled=True)),
+        )
+        send = client.sendMessage
+        inspect.signature(send).bind(**kwargs)
+    except (AttributeError, ValueError, TypeError):
+        return GroupSendResult("invalid_target")
+    try:
+        async with asyncio.timeout(30):
+            message = await send(**kwargs)
+        return group_send_result(message, route.key, parent_id)
+    except Exception:
+        return GroupSendResult("unknown")
+
+
+async def group_typing(client, route: GroupRoute) -> GroupSendResult:
+    """Signal typing only within the selected topic, without a plain-chat retry."""
+    try:
+        async with asyncio.timeout(4):
+            res = await client.sendChatAction(chat_id=int(route.key.chat_id), topic_id=group_topic(route),
+                                              action=types.ChatActionTyping())
+        if isinstance(res, types.Error):
+            return group_send_error(res)
+        return GroupSendResult("ok" if isinstance(res, types.Ok) else "unknown")
+    except Exception:
+        return GroupSendResult("unknown")
+
+
+async def mark_group_read(client, key: ConversationKey, events, *, current) -> bool:
+    """Advance only a complete, verified unread suffix. A gap means internal-only."""
+    from core.groups.normalize import provisional_key
+
+    if not events or any(e.key != key for e in events) or not current():
+        return False
+    chat_id = int(key.chat_id)
+    try:
+        async with asyncio.timeout(5):
+            if key.topic_id != "0":
+                topic = int(key.topic_id)
+                state = await client.getForumTopic(chat_id=chat_id, forum_topic_id=topic)
+                if (not isinstance(state, types.ForumTopic) or not state.info or state.info.is_closed
+                        or state.info.is_hidden or state.info.forum_topic_id != topic or state.info.chat_id != chat_id):
+                    return False
+                source = types.MessageSourceForumTopicHistory()
+            else:
+                state = await client.getChat(chat_id=chat_id)
+                if (not isinstance(state, types.Chat) or state.id != chat_id
+                        or not isinstance(state.type, (types.ChatTypeBasicGroup, types.ChatTypeSupergroup))):
+                    return False
+                source = types.MessageSourceChatHistory()
+            last = state.last_message
+            if (not state.unread_count or not last or last.sending_state or
+                    provisional_key(last) != key or state.last_read_inbox_message_id is None):
+                return False
+            boundary = state.last_read_inbox_message_id
+            selected = {int(e.message_id) for e in events if not e.outgoing and int(e.message_id) > boundary}
+            if (not selected or len(selected) != state.unread_count or len(selected) > 40
+                    or max(selected) > last.id or not current()):
+                return False
+            params = dict(chat_id=chat_id, from_message_id=0, offset=0, limit=50)
+            if key.topic_id != "0":
+                page = await client.getForumTopicHistory(**params, forum_topic_id=topic)
+            else:
+                page = await client.getChatHistory(**params, only_local=True)
+            if not isinstance(page, types.Messages) or not page.messages or page.messages[0].id != last.id:
+                return False
+            actual = set()
+            for item in page.messages:
+                if provisional_key(item) != key or item.sending_state or item.scheduling_state:
+                    return False
+                if item.id <= boundary:
+                    break
+                if not item.is_outgoing:
+                    actual.add(item.id)
+            if actual != selected or not current():
+                return False
+            result = await client.viewMessages(chat_id=chat_id, message_ids=sorted(selected),
+                                               source=source, force_read=True)
+            return isinstance(result, types.Ok)
+    except Exception:
+        return False

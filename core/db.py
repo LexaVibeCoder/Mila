@@ -123,8 +123,38 @@ def init_db():
         detail TEXT NOT NULL
     );
     """)
-    conn.commit()
-    conn.close()
+    from core.groups.schema import init_groups
+    try:
+        init_groups(conn)
+        from core.groups import (archive, audience, audit, bookmarks, budget, community, dialog, episodes, exchanges,
+                                 focus, forgetting, inbox, indexing, morning, notices, outbox, plans, portraits, recall,
+                                 reflection, summaries)
+        archive.install(conn)
+        audience.install(conn)
+        audit.install(conn)
+        budget.install(conn)
+        inbox.install(conn)
+        bookmarks.install(conn)
+        notices.install(conn)
+        outbox.install(conn)
+        focus.install(conn)
+        dialog.install(conn)
+        recall.install(conn)
+        episodes.install(conn)
+        summaries.install(conn)
+        plans.install(conn)
+        exchanges.install(conn)
+        community.install(conn)
+        reflection.install(conn)
+        portraits.install(conn)
+        indexing.install(conn)
+        morning.install(conn)
+        forgetting.install(conn)
+        bookmarks.prune(conn)
+        inbox.prune(conn, startup=True)
+        conn.commit()
+    finally:
+        conn.close()
     # Lightweight migrations for multimodality (safe on existing DBs).
     _migrate_multimedia()
     _init_relationship_tracking()
@@ -186,9 +216,18 @@ def _init_relationship_tracking():
                      "ON relationship_pending(chat_id, id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_chunks_sender ON chunks(user_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_chunks_chat_time ON chunks(chat_id, time_start)")
-        conn.execute(f"""CREATE TRIGGER IF NOT EXISTS enqueue_relationship_message
+        # Reinstall under the same lock so pre-group databases lose the broad trigger.
+        conn.execute("DROP TRIGGER IF EXISTS enqueue_relationship_message")
+        # Older stores without a foreign key may enqueue a direct incoming chunk
+        # before creating its chat. It remains unreadable until the private join.
+        legacy = ""
+        if not any(r["table"] == "chats" for r in conn.execute("PRAGMA foreign_key_list(chunks)")):
+            legacy = """OR (NEW.user_id=NEW.chat_id AND
+                NOT EXISTS (SELECT 1 FROM chats WHERE chat_id=NEW.chat_id))"""
+        conn.execute(f"""CREATE TRIGGER enqueue_relationship_message
             AFTER INSERT ON chunks WHEN NEW.chat_id!=coalesce((
                 SELECT value FROM bot_identity WHERE key='telegram_user_id'), '')
+            AND (EXISTS (SELECT 1 FROM chats WHERE chat_id=NEW.chat_id AND chat_kind='private') {legacy})
             AND EXISTS (SELECT 1 FROM chunks WHERE chunk_id=NEW.chunk_id AND {MEANINGFUL_CHUNK})
             AND (NEW.chat_id=NEW.user_id OR NEW.user_id=(
                 SELECT value FROM bot_identity WHERE key='telegram_user_id'))
@@ -287,7 +326,7 @@ def get_bot_user_id() -> Optional[str]:
             return str(row["value"])
         try:
             row = conn.execute(
-                "SELECT user_id FROM chunks "
+                "SELECT user_id FROM private_chunks "
                 "WHERE user_id IS NOT NULL AND user_id != '' AND user_id != chat_id "
                 "GROUP BY user_id HAVING COUNT(DISTINCT chat_id) >= 2 "
                 "ORDER BY COUNT(DISTINCT chat_id) DESC, COUNT(*) DESC LIMIT 1"
@@ -391,8 +430,22 @@ def get_chat_alias(chat_id: str) -> Optional[str]:
         conn.close()
 
 
+def is_group_chat(chat_id: str) -> bool:
+    """Check persisted chat identity without inferring it from a numeric ID."""
+    conn = get_conn()
+    try:
+        # A standalone executor can run before initialisation. No registered group then exists.
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='chats'").fetchone():
+            return False
+        return bool(conn.execute(
+            "SELECT 1 FROM chats WHERE chat_id=? AND chat_kind!='private'", (chat_id,),
+        ).fetchone())
+    finally:
+        conn.close()
+
+
 def resolve_chat_alias(value: str) -> Optional[str]:
-    """Resolve an alias, or a legacy numeric ID for an existing chat only."""
+    """Resolve private tool targets. Group grants are scoped to a single turn."""
     raw = str(value or "").strip()
     alias = normalize_chat_alias(raw)
     if not alias:
@@ -401,10 +454,10 @@ def resolve_chat_alias(value: str) -> Optional[str]:
     try:
         row = conn.execute(
             "SELECT c.chat_id FROM chat_aliases a JOIN chats c ON c.chat_id=a.chat_id "
-            "WHERE a.alias=?", (alias,),
+            "WHERE a.alias=? AND c.chat_kind='private'", (alias,),
         ).fetchone()
         if not row and raw.lstrip("-").isdigit():
-            row = conn.execute("SELECT chat_id FROM chats WHERE chat_id=?", (raw,)).fetchone()
+            row = conn.execute("SELECT chat_id FROM chats WHERE chat_id=? AND chat_kind='private'", (raw,)).fetchone()
         return str(row["chat_id"]) if row else None
     finally:
         conn.close()
@@ -452,7 +505,7 @@ def get_recent_chunks(chat_id: str, limit: int = 30) -> list[dict]:
     try:
         cur = conn.cursor()
         cur.execute(
-            "SELECT chunk_id, user_id, content, llm_full_response, type, time_start FROM chunks WHERE chat_id=? ORDER BY time_start ASC LIMIT ? OFFSET (SELECT MAX(0, COUNT(*)-?) FROM chunks WHERE chat_id=?)",
+            "SELECT chunk_id, user_id, content, llm_full_response, type, time_start FROM private_chunks WHERE chat_id=? ORDER BY time_start ASC LIMIT ? OFFSET (SELECT MAX(0, COUNT(*)-?) FROM private_chunks WHERE chat_id=?)",
             (chat_id, limit, limit, chat_id)
         )
         rows = cur.fetchall()
@@ -535,7 +588,7 @@ def get_recent_media(chat_id: str, kinds: list[str] | tuple[str, ...] = ("photo"
             cur = conn.cursor()
             cur.execute(
                 f"SELECT chunk_id, user_id, content, kind, media_path, time_start "
-                f"FROM chunks WHERE chat_id=? AND kind IN ({placeholders}) "
+                f"FROM private_chunks WHERE chat_id=? AND kind IN ({placeholders}) "
                 f"AND media_path IS NOT NULL AND media_path != '' "
                 f"ORDER BY time_start DESC LIMIT ?",
                 (chat_id, *kinds, limit * 3),
@@ -735,6 +788,7 @@ def get_or_create_memory(user_id: str, content: str, importance: float = 0.5,
     key = _memory_key(content)
     if not key:
         raise ValueError("memory content must not be empty")
+    staged = mem_id is not None
     mem_id = mem_id or str(uuid.uuid4())
     time_now = datetime.now(timezone.utc).isoformat()
     tags_json = json.dumps(tags) if tags else '[]'
@@ -745,10 +799,16 @@ def get_or_create_memory(user_id: str, content: str, importance: float = 0.5,
         conn.create_function("memory_key", 1, _memory_key, deterministic=True)
         conn.execute("BEGIN IMMEDIATE")
         existing = conn.execute(
-            "SELECT mem_id FROM memories WHERE user_id=? AND memory_key(content)=? "
-            "ORDER BY rowid LIMIT 1", (user_id, key),
+            "SELECT mem_id,private_origin FROM memories WHERE user_id=? AND memory_key(content)=? "
+            "AND fact_status='current' AND (private_origin=1 OR ?=0) "
+            "ORDER BY private_origin DESC,rowid LIMIT 1", (user_id, key, staged),
         ).fetchone()
         if existing:
+            if not existing["private_origin"]:
+                # An exact independent private confirmation does not alter group evidence.
+                conn.execute("UPDATE memories SET private_origin=1,source_chat_id=?,source_message_id=? "
+                             "WHERE mem_id=?", (source_chat_id, source_message_id, existing["mem_id"]))
+                conn.commit()
             return existing["mem_id"], False
         conn.execute(
             "INSERT INTO memories (mem_id, user_id, content, importance, tag, time, "
@@ -766,6 +826,11 @@ def delete_memory(mem_id: str) -> tuple[bool, int | None]:
     """Delete one fact and return whether it existed and its last vector ID."""
     conn = get_conn()
     try:
+        from core.groups.corrections import detach_private
+        conn.execute("BEGIN IMMEDIATE")
+        if not conn.execute("SELECT 1 FROM private_memories WHERE mem_id=?", (mem_id,)).fetchone():
+            return False, None
+        detach_private(conn, mem_id)
         cur = conn.execute("DELETE FROM memories WHERE mem_id=? RETURNING faiss_id", (mem_id,))
         row = cur.fetchone()
         conn.commit()
@@ -787,7 +852,7 @@ def get_memory(mem_id: str) -> dict | None:
 def get_fact_rows(conn, user_id: str | None = None) -> list[dict]:
     """Read facts in a stable order, including legacy rows without a type."""
     sql = (
-        "SELECT mem_id, user_id, content, importance, time FROM memories "
+        "SELECT mem_id, user_id, content, importance, time FROM private_memories "
         "WHERE (type='fact' OR type IS NULL)"
     )
     params = ()
@@ -801,7 +866,7 @@ def get_chunk(chunk_id: str) -> dict | None:
     conn = get_conn()
     try:
         row = conn.execute(
-            "SELECT * FROM chunks WHERE chunk_id=?", (chunk_id,)).fetchone()
+            "SELECT * FROM private_chunks WHERE chunk_id=?", (chunk_id,)).fetchone()
         return dict(row) if row else None
     finally:
         conn.close()
@@ -864,7 +929,7 @@ def get_indexable_memories() -> list[dict]:
     conn = get_conn()
     try:
         rows = conn.execute(
-            "SELECT mem_id, content, faiss_id FROM memories "
+            "SELECT mem_id, content, faiss_id FROM private_memories "
             "WHERE content IS NOT NULL AND TRIM(content) != ''"
         ).fetchall()
         return [dict(r) for r in rows]
@@ -877,7 +942,7 @@ def get_pending_memories(limit: int = 500) -> list[dict]:
     conn = get_conn()
     try:
         rows = conn.execute(
-            "SELECT mem_id, content FROM memories "
+            "SELECT mem_id, content FROM private_memories "
             "WHERE faiss_id IS NULL AND content IS NOT NULL AND TRIM(content) != '' "
             "ORDER BY time ASC LIMIT ?",
             (limit,),
@@ -892,7 +957,7 @@ def get_pending_chunks(limit: int = 500) -> list[dict]:
     conn = get_conn()
     try:
         rows = conn.execute(
-            "SELECT chunk_id, content FROM chunks "
+            "SELECT chunk_id, content FROM private_chunks "
             "WHERE faiss_id IS NULL AND content IS NOT NULL AND TRIM(content) != '' "
             "AND COALESCE(kind, 'text') != 'silence' "
             "ORDER BY time_start ASC LIMIT ?",
@@ -907,7 +972,7 @@ def count_indexable_memories() -> int:
     conn = get_conn()
     try:
         row = conn.execute(
-            "SELECT COUNT(*) AS cnt FROM memories "
+            "SELECT COUNT(*) AS cnt FROM private_memories "
             "WHERE content IS NOT NULL AND TRIM(content) != ''").fetchone()
         return int(row["cnt"] or 0)
     finally:
@@ -918,7 +983,7 @@ def count_pending_memories() -> int:
     conn = get_conn()
     try:
         row = conn.execute(
-            "SELECT COUNT(*) AS cnt FROM memories "
+            "SELECT COUNT(*) AS cnt FROM private_memories "
             "WHERE faiss_id IS NULL AND content IS NOT NULL AND TRIM(content) != ''"
         ).fetchone()
         return int(row["cnt"] or 0)
@@ -940,7 +1005,7 @@ def get_all_chunk_faiss_ids() -> set[int]:
     conn = get_conn()
     try:
         rows = conn.execute(
-            "SELECT faiss_id FROM chunks WHERE faiss_id IS NOT NULL").fetchall()
+            "SELECT faiss_id FROM private_chunks WHERE faiss_id IS NOT NULL").fetchall()
         return {int(r["faiss_id"]) for r in rows}
     finally:
         conn.close()
@@ -950,7 +1015,7 @@ def get_indexable_chunks() -> list[dict]:
     conn = get_conn()
     try:
         rows = conn.execute(
-            "SELECT chunk_id, content, faiss_id FROM chunks "
+            "SELECT chunk_id, content, faiss_id FROM private_chunks "
             "WHERE content IS NOT NULL AND TRIM(content) != '' "
             "AND COALESCE(kind, 'text') != 'silence'"
         ).fetchall()
@@ -977,7 +1042,7 @@ def count_indexable_chunks() -> int:
     conn = get_conn()
     try:
         row = conn.execute(
-            "SELECT COUNT(*) AS cnt FROM chunks "
+            "SELECT COUNT(*) AS cnt FROM private_chunks "
             "WHERE content IS NOT NULL AND TRIM(content) != '' "
             "AND COALESCE(kind, 'text') != 'silence'").fetchone()
         return int(row["cnt"] or 0)
@@ -1020,7 +1085,7 @@ def get_chunks_by_faiss_ids(faiss_ids: list[int]) -> list[dict]:
     try:
         placeholders = ",".join("?" for _ in faiss_ids)
         rows = conn.execute(
-            f"SELECT chunk_id, faiss_id FROM chunks WHERE faiss_id IN ({placeholders})",
+            f"SELECT chunk_id, faiss_id FROM private_chunks WHERE faiss_id IN ({placeholders})",
             faiss_ids,
         ).fetchall()
         return [dict(r) for r in rows]
@@ -1048,7 +1113,7 @@ _MEMORY_SEARCH_ROWS = """
            COALESCE(NULLIF(users.preferred_name, ''), users.user_name) AS user_name,
            chats.chat_name AS source_chat_name,
            chat_aliases.alias AS source_chat_alias
-    FROM memories
+    FROM private_memories memories
     LEFT JOIN users ON users.user_id = memories.user_id
     LEFT JOIN chats ON chats.chat_id = memories.source_chat_id
     LEFT JOIN chat_aliases ON chat_aliases.chat_id = memories.source_chat_id
@@ -1098,7 +1163,7 @@ def search_memories_by_ids(mem_ids: list[str]) -> list[dict]:
     try:
         placeholders = ','.join('?' for _ in mem_ids)
         cur = conn.cursor()
-        cur.execute(f"SELECT * FROM memories WHERE mem_id IN ({placeholders})", mem_ids)
+        cur.execute(f"SELECT * FROM private_memories WHERE mem_id IN ({placeholders})", mem_ids)
         rows = cur.fetchall()
         return [dict(row) for row in rows]
     finally:
@@ -1141,7 +1206,7 @@ def get_all_chat_ids_from_chunks() -> list[str]:
     """Get all distinct chat IDs from chunks table."""
     conn = get_conn()
     try:
-        cur = conn.execute("SELECT DISTINCT chat_id FROM chunks")
+        cur = conn.execute("SELECT DISTINCT chat_id FROM private_chunks")
         return [r["chat_id"] for r in cur.fetchall()]
     finally:
         conn.close()
@@ -1155,7 +1220,7 @@ def get_available_chats() -> list[dict]:
             "SELECT c.chat_id, c.chat_name, a.alias FROM chats c "
             "JOIN chat_aliases a ON a.chat_id=c.chat_id "
             "LEFT JOIN chat_mutes m ON m.chat_id=c.chat_id AND m.muted_until>? "
-            "WHERE m.chat_id IS NULL ORDER BY a.alias",
+            "WHERE m.chat_id IS NULL AND c.chat_kind='private' ORDER BY a.alias",
             (time.time(),),
         ).fetchall()
         return [dict(row) for row in rows]
@@ -1181,7 +1246,7 @@ def get_chat_peer_id(chat_id: str, my_user_id: str | None = None) -> str | None:
     conn = get_conn()
     try:
         row = conn.execute(
-            "SELECT user_id FROM chunks WHERE chat_id=? AND user_id IS NOT NULL "
+            "SELECT user_id FROM private_chunks WHERE chat_id=? AND user_id IS NOT NULL "
             "AND user_id != ? AND content != '' ORDER BY time_start DESC LIMIT 1",
             (str(chat_id), str(my_user_id or "")),
         ).fetchone()
@@ -1201,7 +1266,7 @@ def get_chats_by_last_activity(limit: int = 20) -> list[dict]:
     try:
         cur = conn.execute(
             "SELECT c.chat_id, MAX(c.time_start) AS last_at, COUNT(*) AS cnt "
-            "FROM chunks c LEFT JOIN chat_mutes m ON m.chat_id=c.chat_id AND m.muted_until>? "
+            "FROM private_chunks c LEFT JOIN chat_mutes m ON m.chat_id=c.chat_id AND m.muted_until>? "
             "WHERE m.chat_id IS NULL GROUP BY c.chat_id ORDER BY last_at ASC",
             (time.time(),),
         )
@@ -1250,7 +1315,7 @@ def get_global_last_activity() -> str | None:
     conn = get_conn()
     try:
         cur = conn.execute(
-            "SELECT MAX(c.time_start) AS last_at FROM chunks c "
+            "SELECT MAX(c.time_start) AS last_at FROM private_chunks c "
             "LEFT JOIN chat_mutes m ON m.chat_id=c.chat_id AND m.muted_until>? "
             "WHERE m.chat_id IS NULL", (time.time(),),
         )

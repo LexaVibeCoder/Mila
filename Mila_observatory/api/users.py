@@ -104,14 +104,14 @@ def _all_user_ids(cur) -> set[str]:
                     ids.add(str(r["user_id"]))
         except Exception:
             pass
-    for table, col in (("chunks", "user_id"), ("memories", "user_id"), ("chat_members", "user_id")):
+    for table, col in (("private_chunks", "user_id"), ("memories", "user_id"), ("chat_members", "user_id")):
         try:
             for r in cur.execute(f"SELECT DISTINCT {col} FROM {table}"):
                 if r[col]:
                     ids.add(str(r[col]))
         except Exception:
             pass
-    for row in cur.execute("SELECT chat_id FROM chats WHERE chat_id!='' AND chat_id NOT GLOB '*[^0-9]*'"):
+    for row in cur.execute("SELECT chat_id FROM chats WHERE chat_kind='private' AND chat_id!='' AND chat_id NOT GLOB '*[^0-9]*'"):
         ids.add(row["chat_id"])
     return ids
 
@@ -119,12 +119,12 @@ def _all_user_ids(cur) -> set[str]:
 def _stats_for(cur, user_id: str) -> dict:
     stats = {"memories_count": 0, "messages_count": 0, "chats_count": 0, "last_activity": None}
     try:
-        r = cur.execute("SELECT COUNT(*) c FROM memories WHERE user_id = ?", (user_id,)).fetchone()
+        r = cur.execute("SELECT COUNT(*) c FROM private_memories WHERE user_id = ?", (user_id,)).fetchone()
         stats["memories_count"] = r["c"] if r else 0
     except Exception:
         pass
     try:
-        r = cur.execute("SELECT COUNT(*) c FROM chunks WHERE user_id = ?", (user_id,)).fetchone()
+        r = cur.execute("SELECT COUNT(*) c FROM private_chunks WHERE user_id = ?", (user_id,)).fetchone()
         stats["messages_count"] = r["c"] if r else 0
     except Exception:
         pass
@@ -134,12 +134,12 @@ def _stats_for(cur, user_id: str) -> dict:
     ).fetchone()[0]
     last = None
     try:
-        r = cur.execute("SELECT MAX(time_start) m FROM chunks WHERE user_id = ?", (user_id,)).fetchone()
+        r = cur.execute("SELECT MAX(time_start) m FROM private_chunks WHERE user_id = ?", (user_id,)).fetchone()
         last = r["m"] if r else None
     except Exception:
         pass
     try:
-        r = cur.execute("SELECT MAX(time) m FROM memories WHERE user_id = ?", (user_id,)).fetchone()
+        r = cur.execute("SELECT MAX(time) m FROM private_memories WHERE user_id = ?", (user_id,)).fetchone()
         mem_last = r["m"] if r else None
         if mem_last and (not last or mem_last > last):
             last = mem_last
@@ -155,7 +155,7 @@ def _get_profile(cur, user_id: str) -> Optional[dict]:
         if r:
             return dict(r)
         if user_id.isascii() and user_id.isdecimal():
-            chat = cur.execute("SELECT chat_name FROM chats WHERE chat_id = ?", (user_id,)).fetchone()
+            chat = cur.execute("SELECT chat_name FROM chats WHERE chat_kind='private' AND chat_id = ?", (user_id,)).fetchone()
             if chat:
                 return {"user_id": user_id, "user_name": chat["chat_name"]}
         return None
@@ -179,6 +179,8 @@ async def list_users(
             if own_id and str(uid) == str(own_id):
                 continue
             profile = _get_profile(cur, uid)
+            if profile and profile.get("actor_kind") in ("self", "bot"):
+                continue
             if profile is None:
                 profile = {"user_id": uid, "user_name": None, "preferred_name": None,
                            "relationship_type": "auto", "sentiment": 0.0,
@@ -234,7 +236,7 @@ def _user_detail(user_id: str) -> UserDetailResponse:
             chat_names = {}
         rows = cur.execute(f"""
             SELECT scope.chat_id, COUNT(c.chunk_id) AS messages_count, MAX(c.time_start) AS last_time
-            FROM ({USER_CHATS}) AS scope LEFT JOIN chunks c ON c.chat_id=scope.chat_id
+            FROM ({USER_CHATS}) AS scope LEFT JOIN private_chunks c ON c.chat_id=scope.chat_id
             GROUP BY scope.chat_id ORDER BY last_time DESC, scope.chat_id
         """, {"user_id": user_id})
         for row in rows:
@@ -250,7 +252,7 @@ def _user_detail(user_id: str) -> UserDetailResponse:
         recent_memories: list[MemoryItem] = []
         try:
             for r in cur.execute(
-                "SELECT * FROM memories WHERE user_id = ? ORDER BY time DESC LIMIT 10",
+                "SELECT * FROM private_memories WHERE user_id = ? ORDER BY time DESC LIMIT 10",
                 (user_id,)).fetchall():
                 d = dict(r)
                 recent_memories.append(MemoryItem(
@@ -287,7 +289,7 @@ def _recent_messages(cur, chat_names: dict, user_id: str, limit: int, offset: in
         has_kind = "kind" in cols
         kind_sel = "kind" if has_kind else "'text' AS kind"
         rows = cur.execute(
-            f"SELECT chunk_id, chat_id, content, {kind_sel}, time_start FROM chunks "
+            f"SELECT chunk_id, chat_id, content, {kind_sel}, time_start FROM private_chunks "
             f"WHERE user_id = ? ORDER BY time_start DESC LIMIT ? OFFSET ?",
             (user_id, limit, offset)).fetchall()
         for r in rows:
@@ -439,10 +441,10 @@ async def list_user_memories(
             conds.append("content LIKE ?")
             params.append(f"%{search}%")
         where = "WHERE " + " AND ".join(conds)
-        total = cur.execute(f"SELECT COUNT(*) c FROM memories {where}", params).fetchone()["c"]
+        total = cur.execute(f"SELECT COUNT(*) c FROM private_memories {where}", params).fetchone()["c"]
         offset = (page - 1) * limit
         rows = cur.execute(
-            f"SELECT * FROM memories {where} ORDER BY time DESC LIMIT ? OFFSET ?",
+            f"SELECT * FROM private_memories {where} ORDER BY time DESC LIMIT ? OFFSET ?",
             params + [limit, offset]).fetchall()
         items = []
         for r in rows:
@@ -492,7 +494,7 @@ async def list_user_messages(
         except Exception:
             chat_names = {}
         try:
-            total = cur.execute("SELECT COUNT(*) c FROM chunks WHERE user_id = ?", (user_id,)).fetchone()["c"]
+            total = cur.execute("SELECT COUNT(*) c FROM private_chunks WHERE user_id = ?", (user_id,)).fetchone()["c"]
         except Exception:
             total = 0
         offset = (page - 1) * limit

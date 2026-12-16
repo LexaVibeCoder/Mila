@@ -14,6 +14,39 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 
+@dataclass(frozen=True, slots=True, order=True)
+class ConversationKey:
+    """A plain group has one conversation. A forum has one per explicit topic."""
+
+    chat_id: str
+    topic_id: str = "0"
+
+    def __post_init__(self):
+        if not self.chat_id or not isinstance(self.chat_id, str):
+            raise ValueError("Missing chat ID")
+        if not isinstance(self.topic_id, str) or not self.topic_id.isdecimal():
+            raise ValueError("Missing topic ID")
+
+    @property
+    def ids(self) -> tuple[str, str]:
+        return (self.chat_id, self.topic_id)
+
+
+@dataclass(frozen=True, slots=True)
+class GroupRoute:
+    """Telegram-confirmed identity and permissions, before local policy."""
+
+    key: ConversationKey
+    kind: str
+    telegram_group_id: str
+    title: str = ""
+    topic_name: str = ""
+    can_send: bool = False
+    member_count: int = 0
+    upgraded_from: str | None = None
+    slow_mode: bool = False
+
+
 @dataclass
 class Notification:
     kind: str  # text | photo | voice | video | sticker | ...
@@ -67,3 +100,48 @@ class Notification:
             f"[уведомление] чат {alias} ({who}): "
             f"{self.placeholder_text() or '(без текста)'}"
         )
+
+
+@dataclass(frozen=True, slots=True)
+class GroupEvent:
+    """One version of an original message. seq is arrival order, not Telegram order."""
+
+    key: ConversationKey
+    message_id: str
+    author_id: str
+    sent: int
+    text: str = ""
+    version: int = 0
+    seq: int = 0
+    received: float = 0
+    author_kind: str = "user"  # user, self, bot, chat, unknown
+    author_name: str = ""
+    kind: str = "text"
+    file_id: int | None = None
+    thumbnail_id: int | None = None
+    album_id: str = ""
+    parent_id: str = ""
+    parent_author: str = ""
+    mentions: tuple[str, ...] = ()
+    usernames: tuple[str, ...] = ()
+    quoted: bool = False
+    forwarded: bool = False
+    automatic: bool = False
+    outgoing: bool = False
+    service: str = ""
+    audience_version: int = 0
+
+    @property
+    def candidate(self) -> bool:
+        """Only a participant's own non-service event can start a turn."""
+        return (self.author_kind == "user" and bool(self.author_id) and not self.outgoing
+                and not self.service and not self.automatic and bool(self.body))
+
+    @property
+    def body(self) -> str:
+        """Preserve captions while making unavailable media explicit."""
+        return self.text if self.kind == "text" else f"[{self.kind}] {self.text}".strip()
+
+    @property
+    def ref(self) -> tuple[str, int]:
+        return self.message_id, self.version

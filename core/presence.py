@@ -34,6 +34,12 @@ def set_presence_change_listener(listener: Callable[[], None] | None) -> None:
     _change_listener = listener
 
 
+def changed():
+    """Wake the local watcher only after a committed transition."""
+    if _change_listener is not None:
+        _change_listener()
+
+
 def _ensure_table(conn: sqlite3.Connection) -> None:
     conn.execute("""
         CREATE TABLE IF NOT EXISTS presence_state (
@@ -45,6 +51,9 @@ def _ensure_table(conn: sqlite3.Connection) -> None:
             updated_at TEXT
         )
     """)
+    from core.groups.schema import add_columns
+    add_columns(conn, "presence_state", focus_topic_id="TEXT", generation="INTEGER NOT NULL DEFAULT 0",
+                last_contact="REAL")
     conn.execute("INSERT OR IGNORE INTO presence_state (id, state) VALUES (1, 'rest')")
 
 
@@ -52,6 +61,9 @@ def _row_to_dict(row) -> dict:
     return {
         "state": row["state"] or "rest",
         "focus_chat_id": row["focus_chat_id"],
+        "focus_topic_id": row["focus_topic_id"],
+        "generation": row["generation"],
+        "last_contact": row["last_contact"],
         "focus_user_name": row["focus_user_name"],
         "note": row["note"] or "",
         "updated_at": row["updated_at"],
@@ -75,7 +87,7 @@ def get_presence() -> dict:
 
 def _set(state: str, focus_chat_id: Optional[str] = None,
          focus_user_name: Optional[str] = None, note: str = "",
-         journal: bool = True) -> dict:
+         journal: bool = True, expected_generation: int | None = None) -> dict:
     assert state in VALID_STATES, f"unknown presence state: {state}"
     now = datetime.now(timezone.utc)
     conn = get_conn()
@@ -87,11 +99,22 @@ def _set(state: str, focus_chat_id: Optional[str] = None,
             "state": "rest", "focus_chat_id": None,
             "focus_user_name": None, "note": "", "updated_at": None,
         }
+        if expected_generation is not None and prev.get("generation") != expected_generation:
+            return prev
+        if focus_chat_id and conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='group_profiles'").fetchone() and conn.execute(
+                "SELECT 1 FROM group_profiles WHERE chat_id=?", (focus_chat_id,)).fetchone():
+            raise ValueError("A group requires a topic-specific invitation")
+        if prev.get("focus_topic_id") is not None:
+            from core.groups.focus import close_visit
+            close_visit(conn, prev["generation"], "switched" if state == "dialog" else state)
+            # Do not place an old group identity in the next private journal.
+            journal = False
         # Keep updated_at stable for a same-state/same-chat note update:
         # it is the start of the current span and drives the "до этого была
         # в ... N мин" duration.
         same_target = (
-            prev.get("state") == state
+            prev.get("focus_topic_id") is None and prev.get("state") == state
             and str(prev.get("focus_chat_id") or "") == str(focus_chat_id or "")
         )
         if same_target:
@@ -101,7 +124,8 @@ def _set(state: str, focus_chat_id: Optional[str] = None,
             )
         else:
             conn.execute(
-                "UPDATE presence_state SET state=?, focus_chat_id=?, "
+                "UPDATE presence_state SET state=?, focus_chat_id=?, focus_topic_id=NULL, "
+                "last_contact=NULL, generation=generation+1, "
                 "focus_user_name=?, note=?, updated_at=? WHERE id=1",
                 (state, focus_chat_id, focus_user_name, note or "", now.isoformat()),
             )
@@ -152,7 +176,8 @@ def mute_chat(chat_id: str, duration_minutes: int, note: str = "") -> tuple[date
             if prev["state"] != "dialog" or prev["focus_chat_id"] != chat_id:
                 return deadline, None
             conn.execute(
-                "UPDATE presence_state SET state='rest', focus_chat_id=NULL, "
+                "UPDATE presence_state SET state='rest', focus_chat_id=NULL, focus_topic_id=NULL, "
+                "last_contact=NULL, generation=generation+1, "
                 "focus_user_name=NULL, note=?, updated_at=? WHERE id=1",
                 (note, now.isoformat()),
             )
@@ -173,9 +198,9 @@ def enter_rest(note: str = "", journal: bool = True) -> dict:
 
 
 def enter_dialog(chat_id: str, user_name: Optional[str] = None,
-                 note: str = "", journal: bool = True) -> dict:
+                 note: str = "", journal: bool = True, *, expected_generation=None) -> dict:
     """Enter dialog with one specific person (focus_chat_id required)."""
-    return _set("dialog", str(chat_id), user_name, note, journal=journal)
+    return _set("dialog", str(chat_id), user_name, note, journal=journal, expected_generation=expected_generation)
 
 
 def enter_working(note: str = "", journal: bool = True) -> dict:
@@ -190,7 +215,8 @@ def enter_sleep_note(note: str = "", journal: bool = False) -> dict:
 
 def is_in_dialog_with(chat_id: str) -> bool:
     p = get_presence()
-    return p["state"] == "dialog" and str(p.get("focus_chat_id")) == str(chat_id)
+    return (p["state"] == "dialog" and p.get("focus_topic_id") is None
+            and str(p.get("focus_chat_id")) == str(chat_id))
 
 
 def get_focus_last_activity_seconds() -> float | None:
@@ -199,12 +225,12 @@ def get_focus_last_activity_seconds() -> float | None:
     Returns None when not in dialog, no focus, or no history yet.
     """
     p = get_presence()
-    if p.get("state") != "dialog" or not p.get("focus_chat_id"):
+    if p.get("state") != "dialog" or not p.get("focus_chat_id") or p.get("focus_topic_id") is not None:
         return None
     conn = get_conn()
     try:
         cur = conn.execute(
-            "SELECT time_start FROM chunks WHERE chat_id=? ORDER BY time_start DESC LIMIT 1",
+            "SELECT time_start FROM private_chunks WHERE chat_id=? ORDER BY time_start DESC LIMIT 1",
             (str(p["focus_chat_id"]),),
         )
         row = cur.fetchone()
@@ -235,7 +261,7 @@ def check_dialog_idle(timeout_seconds: float | None = None) -> dict | None:
             timeout_seconds = 300.0
     try:
         p = get_presence()
-        if p.get("state") != "dialog" or not p.get("focus_chat_id"):
+        if p.get("state") != "dialog" or not p.get("focus_chat_id") or p.get("focus_topic_id") is not None:
             return None
         idle = get_focus_last_activity_seconds()
         if idle is None:

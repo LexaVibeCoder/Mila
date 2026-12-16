@@ -53,7 +53,7 @@ def prepare_portrait(conn, peer, own_id: str, today: str, *, force: bool = False
     previous = json.loads(peer["items_json"] or "[]")
     valid = active_items(conn, previous, user_id, today)
     facts = conn.execute(
-        """SELECT mem_id, content, time FROM memories WHERE user_id=? AND (type='fact' OR type IS NULL)
+        """SELECT mem_id, content, time FROM private_memories WHERE user_id=? AND (type='fact' OR type IS NULL)
            AND trim(content)!='' ORDER BY """ +
         ("rowid DESC" if inputs and not force else "importance DESC, rowid DESC"), (user_id,),
     ).fetchall()
@@ -75,7 +75,7 @@ def prepare_portrait(conn, peer, own_id: str, today: str, *, force: bool = False
     ).fetchone()
     last_message = inputs.get("message_row", 0)
     messages = conn.execute(
-        f"""SELECT rowid, user_id, time_start, substr(content,1,500) AS text FROM chunks
+        f"""SELECT rowid, user_id, time_start, substr(content,1,500) AS text FROM private_chunks
             WHERE chat_id=? AND user_id IN (?, ?) AND rowid>? AND {MEANINGFUL_CHUNK}
             ORDER BY rowid DESC LIMIT ?""",
         (user_id, user_id, own_id, 0 if force else last_message, MESSAGE_LIMIT),
@@ -188,7 +188,7 @@ async def process_portraits(session_id: str, create_llm) -> tuple[bool, str]:
         peers = conn.execute(
             _PEER_SELECT + f"""
                 JOIN (SELECT user_id, max(julianday(time_start)) AS last_at
-                      FROM chunks WHERE chat_id=user_id AND {MEANINGFUL_CHUNK}
+                      FROM private_chunks WHERE chat_id=user_id AND {MEANINGFUL_CHUNK}
                       GROUP BY user_id) activity ON activity.user_id=u.user_id
                 WHERE u.user_id!=? AND u.user_id!='test-user' AND u.user_id NOT GLOB 'test-user:*'
                 ORDER BY activity.last_at DESC, u.user_id""", (own_id,),

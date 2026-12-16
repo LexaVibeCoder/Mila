@@ -72,6 +72,7 @@ const PROCESS_LABELS: Record<string, string> = {
   user_fact_extraction: 'Извлечение фактов',
   relationships: 'Оценка отношений',
   user_portraits: 'Обновление портретов',
+  group_reflection: 'Обработка групповых бесед',
 };
 
 const PROCESS_STATUS: Record<string, string> = {

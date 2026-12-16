@@ -18,14 +18,20 @@ from core.pipeline_logs import pipeline_log_files
 logger = logging.getLogger(__name__)
 
 USER_CHATS = """
-    SELECT chat_id FROM chunks WHERE user_id=:user_id AND chat_id!=''
-    UNION SELECT chat_id FROM chat_members WHERE user_id=:user_id AND chat_id!=''
-    UNION SELECT source_chat_id FROM memories WHERE user_id=:user_id AND source_chat_id!=''
-    UNION SELECT chat_id FROM chats WHERE chat_id=:user_id
+    SELECT chat_id FROM chats WHERE chat_kind='private' AND chat_id!='' AND (
+        chat_id=:user_id
+        OR chat_id IN (SELECT chat_id FROM chunks WHERE user_id=:user_id)
+        OR chat_id IN (SELECT chat_id FROM chat_members WHERE user_id=:user_id)
+        OR chat_id IN (SELECT source_chat_id FROM memories WHERE user_id=:user_id)
+    )
 """
 
 _CHAT_TABLES = (
     "chat_aliases", "chat_mutes", "chat_members", "media_logs", "media_assets",
+    "group_index_jobs", "group_episode_retry", "group_episodes", "group_vectors", "group_progress",
+    "group_missed", "group_reviewed", "group_observations", "group_night_topics", "group_forgotten_sources",
+    "group_message_meta", "group_seen", "group_visits", "group_sends", "group_send_pause", "group_log",
+    "group_notices", "group_cooldowns", "group_calls", "group_inbox", "group_receipts", "group_bookmarks",
     "message_archive", "relationship_pending", "sleep_message_queue", "sleep_dialog_summary_log",
 )
 _MEDIA = (("chunks", "media_path"), ("media_logs", "file_path"), ("media_assets", "local_path"))
@@ -56,15 +62,19 @@ def _private_chats(conn: sqlite3.Connection, user_id: str, own_id: str | None) -
             SELECT chat_id FROM chunks WHERE user_id=:user_id
             UNION SELECT chat_id FROM chat_members WHERE user_id=:user_id
         )
-        SELECT linked.chat_id FROM linked
-        WHERE linked.chat_id NOT IN ('system', 'proactive') AND ltrim(linked.chat_id, '-') GLOB '*[^0-9]*'
+        SELECT linked.chat_id FROM linked JOIN chats USING (chat_id)
+        WHERE chat_kind='private' AND linked.chat_id NOT IN ('system', 'proactive')
+          AND ltrim(linked.chat_id, '-') GLOB '*[^0-9]*'
           AND NOT EXISTS (SELECT 1 FROM users u WHERE u.user_id=linked.chat_id AND u.user_id!=:user_id)
           AND NOT EXISTS (SELECT 1 FROM chunks c WHERE c.chat_id=linked.chat_id
                           AND c.user_id NOT IN ('', :user_id, :own_id))
           AND NOT EXISTS (SELECT 1 FROM chat_members m WHERE m.chat_id=linked.chat_id
                           AND m.user_id NOT IN ('', :user_id, :own_id))
     """, {"user_id": user_id, "own_id": own_id or ""})
-    return {user_id} | {row["chat_id"] for row in rows}
+    targets = {row["chat_id"] for row in rows}
+    if not conn.execute("SELECT 1 FROM chats WHERE chat_id=? AND chat_kind!='private'", (user_id,)).fetchone():
+        targets.add(user_id)
+    return targets
 
 
 def _purge_portrait_items(conn, chat_ids: set[str], params: dict) -> None:
@@ -88,11 +98,44 @@ def _purge_portrait_items(conn, chat_ids: set[str], params: dict) -> None:
             )
 
 
-def _delete_rows(user_id: str, chat_id: str | None, own_id: str | None = None) -> sqlite3.Row | None:
+def _purge_group(conn, chat_id, tables):
+    """Revoke one origin. A matching claim in another audience keeps its own proofs."""
+    from core.groups import focus, invalidation
+
+    focus.revoke(conn, chat_id, "cleared")
+    conn.execute("UPDATE group_access SET mode='off',options='{}',version=version+1 WHERE chat_id=?",
+                 (chat_id,))
+    if "sleep_transaction_staging" in tables:
+        conn.execute("""
+            DELETE FROM sleep_transaction_staging WHERE target_table='group_reflection' AND (
+                target_id=? OR target_id IN (SELECT id FROM group_episodes WHERE chat_id=?)
+                OR CASE WHEN json_valid(payload) THEN json_extract(payload,'$.fragment.chat')=?
+                    OR json_extract(payload,'$.group.chat')=? END)
+        """, (chat_id, chat_id, chat_id, chat_id))
+    proofs = [r[0] for r in conn.execute("SELECT DISTINCT proof FROM memory_evidence WHERE chat_id=?", (chat_id,))]
+    invalidation.revoke_proofs(conn, proofs)
+    for (eid,) in conn.execute("SELECT id FROM group_episodes WHERE chat_id=?", (chat_id,)).fetchall():
+        invalidation.retire_episode(conn, eid)
+    conn.execute("UPDATE group_access_epoch SET revision=revision+1")
+
+
+def _detach_private_source(conn, params):
+    """Drop private disclosure and its vector, without destroying an independent group fact."""
+    conn.execute(f"""
+        UPDATE memories SET private_origin=0,source_chat_id=NULL,source_message_id=NULL,faiss_id=NULL,
+            confidence_source='group',confidence_verified=1,tag='[]'
+        WHERE source_chat_id IN ({_CHAT_IDS}) AND private_origin=1 AND manually_edited=0
+        AND EXISTS (SELECT 1 FROM memory_evidence e WHERE e.item_kind='fact' AND e.item_id=memories.mem_id
+            AND e.item_version=memories.revision AND e.revoked=0)
+    """, params)
+
+
+def _delete_rows(user_id: str, chat_id: str | None, own_id: str | None = None, *,
+                 group: bool = False) -> sqlite3.Row | None:
     forgetting = chat_id is None
     job_id = f"/peer/{user_id}" if forgetting else chat_id
     with ExitStack() as locks, closing(db.get_conn()) as conn, conn:
-        has_context = Path(buffer.CONTEXT_DB_PATH).is_file()
+        has_context = not group and Path(buffer.CONTEXT_DB_PATH).is_file()
         if has_context:
             conn.execute("ATTACH DATABASE ? AS chat_context", (buffer.CONTEXT_DB_PATH,))
         conn.execute("BEGIN IMMEDIATE")
@@ -103,10 +146,20 @@ def _delete_rows(user_id: str, chat_id: str | None, own_id: str | None = None) -
             ).fetchone()
             if pending:
                 return pending
-        known = peer_exists(conn, user_id) if forgetting else conn.execute(
-            f"SELECT 1 FROM ({USER_CHATS}) WHERE chat_id=:chat_id",
-            {"user_id": user_id, "chat_id": chat_id},
-        ).fetchone()
+        if group:
+            known = conn.execute("""
+                SELECT 1 FROM group_access a LEFT JOIN chats c USING(chat_id)
+                WHERE a.chat_id=? AND (c.chat_kind IS NULL OR c.chat_kind!='private')
+                AND (c.chat_kind IS NOT NULL OR a.mode!='off' OR a.options!='{}'
+                     OR EXISTS(SELECT 1 FROM group_log WHERE chat_id=a.chat_id))
+            """, (chat_id,)).fetchone()
+        elif forgetting:
+            known = peer_exists(conn, user_id)
+        else:
+            known = conn.execute(
+                f"SELECT 1 FROM ({USER_CHATS}) WHERE chat_id=:chat_id",
+                {"user_id": user_id, "chat_id": chat_id},
+            ).fetchone()
         if not known:
             return None
         if "sleep_state" in tables and conn.execute(
@@ -115,7 +168,9 @@ def _delete_rows(user_id: str, chat_id: str | None, own_id: str | None = None) -
             raise ChatDeletionConflict("Удаление доступно после завершения сна или восстановления.")
 
         chat_ids = _private_chats(conn, user_id, own_id) if chat_id is None else {chat_id}
-        for target in sorted(chat_ids):
+        from core.groups import forgetting as group_forgetting
+        memberships = group_forgetting.affected(conn, user_id) if forgetting else set()
+        for target in sorted(chat_ids | memberships):
             if not locks.enter_context(try_chat_lock(target, deleting=True)):
                 raise ChatDeletionConflict("Мила сейчас обрабатывает этот чат. Повторите удаление позже.")
         params = {"chat_ids": json.dumps(sorted(chat_ids)), "forgotten_user": user_id if forgetting else None}
@@ -138,6 +193,12 @@ def _delete_rows(user_id: str, chat_id: str | None, own_id: str | None = None) -
             f"SELECT {column} FROM {name} WHERE {chat_scope} AND {column}!=''", params,
         )}
         _purge_portrait_items(conn, chat_ids, params)
+        if forgetting:
+            group_forgetting.forget(conn, user_id, memberships)
+        elif group:
+            _purge_group(conn, chat_id, tables)
+        else:
+            _detach_private_source(conn, params)
         for name in _CHAT_TABLES:
             if name in tables:
                 conn.execute(f"DELETE FROM {name} WHERE {chat_scope}", params)
@@ -165,6 +226,7 @@ def _delete_rows(user_id: str, chat_id: str | None, own_id: str | None = None) -
         if "presence_state" in tables:
             conn.execute(
                 "UPDATE presence_state SET state='rest', focus_chat_id=NULL, focus_user_name=NULL, "
+                "generation=generation+1, focus_topic_id=NULL, last_contact=NULL, "
                 f"note='', updated_at=:now WHERE focus_chat_id IN ({_CHAT_IDS})",
                 {**params, "now": datetime.now(timezone.utc).isoformat()},
             )
@@ -284,8 +346,24 @@ def _complete_deletion(job: sqlite3.Row | None) -> bool:
 
 
 def delete_chat(user_id: str, chat_id: str) -> bool:
-    """Remove a chat belonging to this user, or resume its pending cleanup."""
+    """Remove a private chat belonging to this user, or resume its pending cleanup."""
     return _complete_deletion(_delete_rows(user_id, chat_id))
+
+
+def clear_group(chat_id: str) -> bool:
+    """Explicitly clear one group and resume its own pending file cleanup."""
+    return _complete_deletion(_delete_rows("/group", chat_id, group=True))
+
+
+def disable_group(chat_id: str) -> bool:
+    """Revoke future processing without deleting membership or history."""
+    from core.groups import focus
+    with closing(db.get_conn()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        focus.revoke(conn, chat_id, "disabled")
+        return bool(conn.execute(
+            "UPDATE group_access SET mode='off', version=version+1 WHERE chat_id=?", (chat_id,),
+        ).rowcount)
 
 
 def delete_peer(user_id: str) -> bool:

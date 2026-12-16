@@ -414,6 +414,10 @@ class ToolExecutor:
     async def execute_action(self, action: Dict) -> Dict:
         action_type = action.get("action_type", "")
         params = action.get("params", {})
+        if not self.sandbox:
+            from core.db import is_group_chat
+            if is_group_chat(self.chat_id):
+                return {"type": action_type, "status": "error", "error": "Group grant required"}
 
         if action_type == "send_message":
             return await self._handle_send_message(params)
@@ -501,7 +505,7 @@ class ToolExecutor:
 
     def _resolve_target(self, params: Dict, allow_default: bool = False) -> tuple[str | None, str | None]:
         """Resolve an explicit model target, never falling back after an error."""
-        from core.db import get_chat_alias, resolve_chat_alias
+        from core.db import get_chat_alias, is_group_chat, resolve_chat_alias
 
         supplied = "chat_alias" in params or "chat_id" in params
         if supplied:
@@ -511,7 +515,7 @@ class ToolExecutor:
                 return None, "Неизвестный или пустой алиас чата. Выбери алиас из уведомления или списка чатов."
             return chat_id, None
         if allow_default and self.chat_id not in (None, "", "proactive", "system"):
-            if get_chat_alias(self.chat_id):
+            if not is_group_chat(self.chat_id) and get_chat_alias(self.chat_id):
                 return str(self.chat_id), None
         return None, "Укажи chat_alias из уведомления или списка чатов."
 
@@ -1129,3 +1133,129 @@ class ToolExecutor:
         except Exception as e:
             return {"type": "peek_recent_chats", "status": "error",
                     "error": str(e)}
+
+
+def notification_tools(alias: str, *, writable: bool) -> list[dict]:
+    """Restrict the tool surface itself, including the only permissible alias."""
+    from Mila_observatory.runtime import runtime_config
+
+    flags = runtime_config.get("tools", {})
+    result = []
+    for name, description, field, enabled in (
+        ("enter_dialog", "Открыть беседу и увидеть актуальную историю", "note", flags.get("presence", True)),
+        ("send_message", "Одна короткая записка без входа", "text", writable and flags.get("send_message", True)),
+    ):
+        if enabled:
+            result.append({"type": "function", "function": {
+                "name": name, "description": description,
+                "parameters": {
+                    "type": "object", "additionalProperties": False,
+                    "properties": {"chat_alias": {"type": "string", "enum": [alias]},
+                                   field: {"type": "string", "maxLength": 800}},
+                    "required": ["chat_alias", "text"] if field == "text" else ["chat_alias"],
+                },
+            }})
+    return result
+
+
+def single_action(message: dict, tools: list[dict]) -> tuple[str, dict]:
+    """Validate a choice without executing any of the private tool handlers."""
+    if not isinstance(message, dict):
+        return "invalid_response", {}
+    calls, content = message.get("tool_calls"), message.get("content")
+    if (content is not None and not isinstance(content, str) or
+            calls is not None and not isinstance(calls, list) or
+            not calls and "content" not in message or message.get("function_call")):
+        return "invalid_response", {}
+    text = (content or "").strip()
+    if not calls:
+        return ("plain_text", {"text": text}) if text else ("silence", {})
+    if len(calls) != 1 or text:
+        return "conflicting_actions", {}
+    try:
+        call = calls[0]
+        if call.get("type") != "function":
+            return "invalid_response", {}
+        action = call["function"]
+        name = action["name"]
+        definition = next((t["function"] for t in tools if t["function"]["name"] == name), None)
+        if not definition:
+            return "forbidden_tool", {}
+        params = definition["parameters"]
+        args = json.loads(action["arguments"])
+        if not isinstance(args, dict) or set(args) - params["properties"].keys() or set(params["required"]) - args.keys():
+            return "invalid_arguments", {}
+        for field, value in args.items():
+            rule = params["properties"][field]
+            if rule.get("type") == "string" and (not isinstance(value, str) or
+                    len(value) > rule.get("maxLength", 4096) or field != "note" and not value.strip()):
+                return "invalid_arguments", {}
+            if rule.get("type") == "integer" and (type(value) is not int or
+                    not rule["minimum"] <= value <= rule["maximum"]):
+                return "invalid_arguments", {}
+            if "enum" in rule and value not in rule["enum"]:
+                return ("wrong_target" if field == "chat_alias" else "unknown_ref"), {}
+        return name, args
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return "invalid_arguments", {}
+
+
+def group_speech_allowed(*, reply=False) -> bool:
+    """Live switch for speech in a group, including the native reply tool."""
+    from Mila_observatory.runtime import runtime_config
+
+    flags = runtime_config.get("tools", {})
+    return flags.get("send_message", True) is True and (not reply or flags.get("reply_in_group", True) is True)
+
+
+def group_reply_tools(labels: dict) -> list:
+    """Expose turn-local labels for participant messages, never Telegram IDs."""
+    targets = [ref for ref, row in labels.items() if row.candidate]
+    if not targets or not group_speech_allowed(reply=True):
+        return []
+    return [{"type": "function", "function": {
+        "name": "reply_in_group", "description": "Ответить одному участнику на показанную реплику",
+        "parameters": {
+            "type": "object", "additionalProperties": False,
+            "properties": {"message_ref": {"type": "string", "enum": targets},
+                           "text": {"type": "string", "maxLength": 4096}},
+            "required": ["message_ref", "text"],
+        },
+    }}]
+
+
+def group_visit_tools(*, review=False) -> list:
+    """Only the current visit can be closed, extended or muted."""
+    from Mila_observatory.runtime import runtime_config
+
+    flags = runtime_config.get("tools", {})
+    actions = []
+    if flags.get("presence", True):
+        actions.append(("enter_rest", "Выйти из этой беседы", {}))
+        if review:
+            actions.append(("stay_in_group", "Остаться в этой беседе ещё на один период", {}))
+    if flags.get("mute_chat", True):
+        actions.append(("mute_chat", "Выйти и заглушить всю эту группу на указанное время",
+                        {"duration_minutes": {"type": "integer", "minimum": 1, "maximum": 1440}}))
+    return [{"type": "function", "function": {
+        "name": name, "description": description,
+        "parameters": {"type": "object", "properties": fields, "required": list(fields),
+                       "additionalProperties": False},
+    }} for name, description, fields in actions]
+
+
+def group_search_tools():
+    """Recall is bound to the current audience. No chat or user selector is accepted."""
+    from Mila_observatory.runtime import runtime_config
+
+    if not runtime_config.get("tools.search_memory", True):
+        return []
+    return [{"type": "function", "function": {
+        "name": "search_memory", "description": "Уточнить по разрешённым источникам этой беседы",
+        "parameters": {
+            "type": "object", "additionalProperties": False,
+            "properties": {"query": {"type": "string", "maxLength": 250},
+                           "source": {"type": "string", "enum": ["facts", "messages", "portraits"]}},
+            "required": ["query", "source"],
+        },
+    }}]

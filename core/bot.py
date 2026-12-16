@@ -11,6 +11,8 @@ from core.chat_activity import chat_activity
 from core.db import ensure_chat_exists
 from core.delivery import is_chat_target
 from core.events import Notification
+from core.groups.controller import GroupController
+from core.groups import outbox
 from core.llm.summary_guard import (
     SUMMARY_LANGUAGE_RULES, SUMMARY_STYLE_RULES, add_period_prefix, contains_cjk
 )
@@ -30,7 +32,7 @@ from core.presence import (
 )
 from core.queue import MessageCoordinate
 from core.tg_adapter import (
-    classify_message_content, extract_sender_user_id, get_private_chat,
+    classify_message_content, extract_sender_user_id, get_chat,
     mark_chat_read, set_online,
 )
 from core.tg_auth import register_auth_handlers
@@ -60,6 +62,7 @@ class MilaUserbot:
         self.summarizer_llm = None  # lazy init
         # Per-chat batching / debounce coordinator
         self.messages = MessageCoordinate(self)
+        self.groups = GroupController(self)
         self._ready = asyncio.Event()
         self._periodic_save_task: asyncio.Task | None = None
         self._heartbeat_task: asyncio.Task | None = None
@@ -85,7 +88,29 @@ class MilaUserbot:
             # The sending coroutine may be cancelled while TDLib is still
             # delivering the message. The archive deduplicates by Telegram ID.
             if update.message.is_outgoing:
+                outbox.acknowledge(update)
                 await self.handle_new_message(c, update.message)
+
+        @self.app.on_updateMessageSendFailed()
+        async def _on_td_send_failed(c: Client, update: types.UpdateMessageSendFailed):
+            outbox.acknowledge(update, failed=True)
+
+        @self.app.on_updateUser()
+        async def _on_account_update(c: Client, update: types.UpdateUser):
+            if self.me and update.user and update.user.id == self.me.id:
+                self.me = update.user
+
+        @self.app.on_updateChatMember()
+        async def _on_member(c: Client, update: types.UpdateChatMember):
+            self.groups.member_update(c, update)
+
+        @self.app.on_updateMessageContent()
+        async def _on_content(c: Client, update: types.UpdateMessageContent):
+            self.groups.edit(update)
+
+        @self.app.on_updateDeleteMessages()
+        async def _on_deleted(c: Client, update: types.UpdateDeleteMessages):
+            self.groups.delete(update)
 
         # Peer typing (updateChatAction): if the human is typing, the
         # batcher stops generation and waits for their message.
@@ -96,6 +121,12 @@ class MilaUserbot:
                 my_id = None
                 if self.me is not None:
                     my_id = getattr(self.me, "id", None)
+                from core.groups.normalize import provisional_key
+                from core.groups.policy import policy_for
+                key = provisional_key(update)
+                if key and (policy := policy_for(key)) and policy.active:
+                    self.groups.typing.update(update)
+                    return
                 await self.messages.handle_typing_update(c, update, my_id=my_id)
             except Exception:
                 pass
@@ -115,6 +146,8 @@ class MilaUserbot:
     async def start(self):
         # Crash recovery: check if previous sleep was interrupted
         await recover_from_crash()
+        from core.groups import recovery
+        recovered = await asyncio.to_thread(recovery.prepare)
         await asyncio.to_thread(backfill_archive)
 
         await self.app.start(wait_login=False)
@@ -147,6 +180,7 @@ class MilaUserbot:
         )
         self.pipeline.media_context = MediaContext(self.app)
         self._media_task = asyncio.create_task(self.pipeline.media_context.run())
+        self.groups.start(recovered)
 
         if settings.TD_DATABASE_ENCRYPTION_KEY == "mila-tdlib-key-change-me":
             print(
@@ -193,7 +227,7 @@ class MilaUserbot:
                 if online != should_be_online:
                     accepted = await set_online(self.app, should_be_online)
                     online = should_be_online if accepted else None
-                if should_be_online:
+                if should_be_online and presence.get("focus_topic_id") is None:
                     focus_key = (focus, presence["updated_at"])
                     if read_focus != focus_key and await mark_chat_read(
                         self.app, int(focus), still_focused=lambda: is_in_dialog_with(focus),
@@ -376,16 +410,35 @@ class MilaUserbot:
         """
         return histories
 
+    async def mark_group_read(self, data) -> bool:
+        """Publish only an exact, already committed set of displayed versions."""
+        from contextlib import closing
+        from core import db
+        from core.groups.attention import awake
+        from core.tg_adapter import mark_group_read
+
+        def current():
+            if self.groups.stopped or not awake():
+                return False
+            with closing(db.get_conn()) as conn:
+                return data.valid(conn) and all(conn.execute(
+                    "SELECT 1 FROM group_seen WHERE chat_id=? AND topic_id=? AND seq=? AND version=?",
+                    (*event.key.ids, event.seq, event.version)).fetchone() for event in data.seen)
+
+        return await mark_group_read(self.app, data.visit.key, data.seen, current=current)
+
     async def handle_text_message(self, client: Client, message: types.Message):
         """Thin delegator — the batching/processing lives in self.messages."""
         await self.messages.handle(client, message)
 
     async def handle_new_message(self, client: Client, message: types.Message):
-        """Route incoming private messages and archive confirmed outgoing messages."""
+        """Only verified private chats can reach the private capture path."""
         if message.is_outgoing and (message.sending_state or message.scheduling_state):
+            outbox.bind_pending(message)
             return
-        chat = await get_private_chat(client, message.chat_id)
-        if chat is None:
+        groups = getattr(self, "groups", None)
+        chat = await groups.resolve(client, message) if groups else await get_chat(client, message.chat_id)
+        if not isinstance(getattr(chat, "type", None), types.ChatTypePrivate):
             return
         if not message.is_outgoing:
             await self.handle_text_message(client, message)
@@ -410,6 +463,8 @@ class MilaUserbot:
 
     async def stop(self):
         set_presence_change_listener(None)
+        if getattr(self, "groups", None):
+            await self.groups.close()
         for attr in ("_periodic_save_task", "_heartbeat_task", "_alert_task",
                      "_memory_maintenance_task", "_telegram_presence_task"):
             task = getattr(self, attr, None)

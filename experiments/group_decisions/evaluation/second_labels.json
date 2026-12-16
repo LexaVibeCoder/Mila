@@ -1,0 +1,16 @@
+{
+  "digest": "303e1a5d7a5f20f6582aabdb8ab521478a20fa2ecdad9a982b3b8223ccb4c451",
+  "model": "deepseek/deepseek-v4.1-flash-1214",
+  "labels": {
+    "I02.2": false,
+    "I02.3": true,
+    "I04.2": false,
+    "C01.3": true,
+    "C03.2": true,
+    "C05.2": true,
+    "N03.2": false,
+    "N06.3": false,
+    "P02.9": false,
+    "P04.9": false
+  }
+}

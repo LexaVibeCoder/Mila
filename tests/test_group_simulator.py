@@ -218,10 +218,11 @@ def test_three_chat_model_scenario_repeats_and_records_out_of_order_results():
         (second, "alpha"), (private, "beta"), (private, "gamma"),
     ]
     assert [(effect.conversation, effect.message_id) for effect in scenario.tdlib.effects if effect.kind == "read"] == [
-        (private, "quick-private"), (private, "after-wake"),
+        (second, "quick-topic"), (private, "quick-private"), (private, "after-wake"),
     ]
     topic_reply = next(step for step in trace if any(effect.conversation == second for effect in step.effects))
     assert topic_reply.state.focus == private
+    assert [effect.kind for effect in topic_reply.effects] == ["delivery", "read"]
 
 
 @pytest.mark.parametrize(("model", "decision"), [("liquid", "look"), ("main", "silent")])
@@ -315,8 +316,9 @@ def test_enter_dialog_applies_on_completion_then_routes_focus_without_liquid():
         ("liquid", "prompt", "applied"), ("main", "prompt", "applied"), ("main", "follow-up", "applied"),
     ]
     assert [(effect.kind, effect.conversation, effect.text) for effect in scenario.tdlib.effects] == [
-        ("read", first, None), ("delivery", first, "response"),
+        ("read", first, None), ("read", first, None), ("delivery", first, "response"),
     ]
+    assert [e.message_id for e in scenario.tdlib.effects if e.kind == "read"] == ["prompt", "follow-up"]
 
 
 def test_unexpected_callback_failure_records_effects_and_ends_the_run():

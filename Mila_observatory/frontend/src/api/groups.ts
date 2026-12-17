@@ -19,6 +19,7 @@ export interface Options {
   limits: Record<Provider, number> & { usd: number | null };
   archive_days: number;
   diagnostic_days: number;
+  journal_details?: boolean;
 }
 
 export interface Topic {

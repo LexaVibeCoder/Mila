@@ -179,7 +179,8 @@ def revoke(conn, chat_id: str, reason: str) -> None:
     from core.groups import audit
     audit.finish_waiting(conn, chat_id)
     notices.purge(conn, chat_id)
-    for table in ("group_cooldowns", "group_missed", "group_bookmarks", "group_holds", "group_queue_depth"):
+    for table in ("group_cooldowns", "group_missed", "group_bookmarks", "group_holds",
+                  "group_queue_depth", "group_turn_details"):
         conn.execute(f"DELETE FROM {table} WHERE chat_id=?", (chat_id,))
     conn.execute("UPDATE group_visits SET routed=1 WHERE chat_id=?", (chat_id,))
     row = conn.execute("SELECT generation FROM presence_state WHERE id=1 AND focus_chat_id=? "

@@ -682,13 +682,13 @@ async def group_typing(client, route: GroupRoute) -> GroupSendResult:
 
 
 async def mark_group_read(client, key: ConversationKey, events, *, current) -> bool:
-    """Advance only a complete, verified unread suffix. A gap means internal-only."""
+    """Advance one topic only through the incoming IDs in a frozen display."""
     from core.groups.normalize import provisional_key
 
-    if not events or any(e.key != key for e in events) or not current():
-        return False
-    chat_id = int(key.chat_id)
     try:
+        if not events or any(e.key != key for e in events) or not current():
+            return False
+        chat_id = int(key.chat_id)
         async with asyncio.timeout(5):
             if key.topic_id != "0":
                 topic = int(key.topic_id)
@@ -703,34 +703,30 @@ async def mark_group_read(client, key: ConversationKey, events, *, current) -> b
                         or not isinstance(state.type, (types.ChatTypeBasicGroup, types.ChatTypeSupergroup))):
                     return False
                 source = types.MessageSourceChatHistory()
-            last = state.last_message
-            if (not state.unread_count or not last or last.sending_state or
-                    provisional_key(last) != key or state.last_read_inbox_message_id is None):
+            # Telegram advances the inbox through the highest displayed ID. Older
+            # backlog, a pending outgoing or a newer arrival must not veto this batch.
+            boundary = max(0, state.last_read_inbox_message_id or 0)
+            selected = sorted({int(e.message_id) for e in events
+                               if not e.outgoing and boundary < int(e.message_id) < 2**63})[-100:]
+            if not selected or not current():
                 return False
-            boundary = state.last_read_inbox_message_id
-            selected = {int(e.message_id) for e in events if not e.outgoing and int(e.message_id) > boundary}
-            if (not selected or len(selected) != state.unread_count or len(selected) > 40
-                    or max(selected) > last.id or not current()):
+            page = await client.getMessages(chat_id=chat_id, message_ids=selected)
+            if (not isinstance(page, types.Messages) or len(page.messages or ()) != len(selected)
+                    or not current()):
                 return False
-            params = dict(chat_id=chat_id, from_message_id=0, offset=0, limit=50)
-            if key.topic_id != "0":
-                page = await client.getForumTopicHistory(**params, forum_topic_id=topic)
-            else:
-                page = await client.getChatHistory(**params, only_local=True)
-            if not isinstance(page, types.Messages) or not page.messages or page.messages[0].id != last.id:
-                return False
-            actual = set()
-            for item in page.messages:
-                if provisional_key(item) != key or item.sending_state or item.scheduling_state:
+            for mid, item in zip(selected, page.messages):
+                if (not isinstance(item, types.Message) or item.id != mid or provisional_key(item) != key
+                        or item.is_outgoing or item.is_channel_post or item.sending_state or item.scheduling_state):
                     return False
-                if item.id <= boundary:
-                    break
-                if not item.is_outgoing:
-                    actual.add(item.id)
-            if actual != selected or not current():
+            # Recheck membership and group type, including a regular group converted
+            # into a forum. Never retry a forum read using the global chat source.
+            chat = state if key.topic_id == "0" else await client.getChat(chat_id=chat_id)
+            route = await group_route(client, chat, page.messages[-1])
+            if not route or route.key != key or not current():
                 return False
-            result = await client.viewMessages(chat_id=chat_id, message_ids=sorted(selected),
+            result = await client.viewMessages(chat_id=chat_id, message_ids=selected,
                                                source=source, force_read=True)
             return isinstance(result, types.Ok)
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).debug("Group read deferred (%s)", type(exc).__name__)
         return False

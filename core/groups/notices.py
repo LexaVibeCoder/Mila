@@ -6,7 +6,7 @@ import asyncio
 import time
 import uuid
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from core.events import ConversationKey, GroupEvent, GroupRoute
 from core.groups import audience, audit, bookmarks, inbox
@@ -83,6 +83,8 @@ class Notice:
     focus: tuple
     expires: float
     clarifications: tuple[GroupEvent, ...] = ()
+    displayed: tuple[GroupEvent, ...] = ()
+    attempts: list[dict] = field(default_factory=list, compare=False, repr=False)
 
     @property
     def alias(self) -> str:

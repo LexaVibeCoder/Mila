@@ -9,7 +9,7 @@ from contextlib import closing
 
 from config import settings
 from core import db, delivery
-from core.groups import archive, attention, audience, budget, context, focus, inbox, models, recall, roster
+from core.groups import archive, attention, audience, budget, context, focus, inbox, recall, roster, turns
 from core.groups.tokens import count, encoded
 from core.llm.persona import load_prompt
 from core.tools.executor import group_reply_tools, group_search_tools, group_visit_tools, single_action
@@ -116,7 +116,7 @@ class Dialog:
             messages.append({"role": "user", "content": load_prompt("groups/review")})
 
         async def request(usage):
-            return await models.complete(messages, tools, usage, limit=1024)
+            return await turns.complete(data.visit.policy, data.attempts, messages, tools, usage, limit=1024)
         queued = self.clock() - min((e.received for e in data.new), default=self.clock())
         message = await budget.call(data.visit.policy, "main", request, queued=queued)
         choice, args = single_action(message, tools)
@@ -148,7 +148,7 @@ class Dialog:
                 return "unknown_ref", {}
         return choice, args
 
-    async def apply(self, data, route, choice, args):
+    async def apply(self, data, route, choice, args, *, turn_id):
         """Commit a successful display before acting on the resulting choice."""
         with closing(db.get_conn()) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -161,7 +161,7 @@ class Dialog:
         published = await self.controller.bot.mark_group_read(data)
         for event in data.new:
             self.controller.record(attention.Signal(data.visit.policy, route, event, "focused"),
-                                   "read", "published" if published else "internal")
+                                   "read", "published" if published else "internal", turn_id=turn_id)
         if not data.visit.current():
             return "cancelled"
         review = self.clock() >= data.visit.renew_at
@@ -188,7 +188,7 @@ class Dialog:
             result = await delivery.deliver_group(self.controller, plan)
             for event in data.new:
                 self.controller.record(attention.Signal(data.visit.policy, route, event, "focused"),
-                                       "delivery", result)
+                                       "delivery", result, turn_id=turn_id)
             return choice if result == "confirmed" else result
         return choice
 
@@ -226,12 +226,14 @@ class Dialog:
                     else:
                         for event in data.new:
                             controller.record(attention.Signal(visit.policy, route, event, "focused"),
-                                              "choice", choice)
-                        outcome = await self.apply(data, refreshed, choice, args)
+                                              "choice", choice, turn_id=owner)
+                        outcome = await self.apply(data, refreshed, choice, args, turn_id=owner)
             except budget.CallDenied as exc:
                 outcome = exc.code
             for event in data.new:
-                controller.record(attention.Signal(visit.policy, route, event, "focused"), "turn", outcome)
+                controller.record(attention.Signal(visit.policy, route, event, "focused"),
+                                  "turn", outcome, turn_id=owner)
+            turns.save(visit.policy, owner, data.attempts, data.seen, grants=data.permissions, kind="dialog")
             return outcome
         except context.ContextOverflow:
             focus.leave(visit.generation, "overload")

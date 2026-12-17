@@ -1,4 +1,4 @@
-"""Conservative external receipts. No whole-chat read on entry or brush-off."""
+"""Topic-scoped read receipts never follow the moving tail of a busy chat."""
 from dataclasses import replace
 from unittest.mock import AsyncMock
 
@@ -20,40 +20,72 @@ def viewed(invitation, bot, database, telegram):
     topic.unread_count = 2
     topic.last_message = telegram(9)
     topic.last_read_inbox_message_id = 6
-    bot.app.getForumTopicHistory = AsyncMock(return_value=td.Messages(messages=[telegram(9), telegram(7)]))
+    bot.app.getMessages = AsyncMock(return_value=td.Messages(messages=[telegram(7), telegram(9)]))
     bot.app.viewMessages = AsyncMock(return_value=td.Ok())
     return data
 
 
-async def test_exact_displayed_forum_suffix(viewed, bot, database):
+async def test_exact_displayed_forum_ids(viewed, bot, database):
     assert not await bot.mark_group_read(viewed)
     bot.app.viewMessages.assert_not_called()
     with database:
         database.execute("BEGIN IMMEDIATE")
         assert dialog.commit_read(database, viewed, 400, bot.me)
     assert await bot.mark_group_read(viewed)
-    bot.app.getForumTopicHistory.assert_awaited_once()
+    bot.app.getMessages.assert_awaited_once_with(chat_id=-10, message_ids=[7, 9])
     params = bot.app.viewMessages.await_args.kwargs
     assert params["chat_id"] == -10 and params["message_ids"] == [7, 9]
+    assert params["force_read"] is True
     assert isinstance(params["source"], td.MessageSourceForumTopicHistory)
 
 
-@pytest.mark.parametrize("reason", ["missing", "foreign", "switched", "unsupported"])
+async def test_backlog_and_new_arrival_do_not_move_the_display_boundary(viewed, bot, database, telegram):
+    with database:
+        assert dialog.commit_read(database, viewed, 400, bot.me)
+    topic = bot.app.getForumTopic.return_value
+    topic.unread_count, topic.last_message = 90, telegram(120)
+    assert await bot.mark_group_read(viewed)
+    assert bot.app.viewMessages.await_args.kwargs["message_ids"] == [7, 9]
+    topic.last_read_inbox_message_id = 9
+    assert not await bot.mark_group_read(viewed)
+    bot.app.viewMessages.assert_awaited_once()
+
+
+@pytest.mark.parametrize("converted", [False, True])
+async def test_plain_group_and_forum_conversion(viewed, bot, telegram, converted):
+    key = ConversationKey("-10")
+    event = replace(viewed.seen[0], key=key)
+    bot.app.getSupergroup.return_value.is_forum = converted
+    bot.app.getMessages.return_value = td.Messages(messages=[telegram(7, topic_id=None)])
+    result = await tg_adapter.mark_group_read(bot.app, key, [event], current=lambda: True)
+    assert result is not converted
+    if converted:
+        bot.app.viewMessages.assert_not_called()
+    else:
+        args = bot.app.viewMessages.await_args.kwargs
+        assert args["message_ids"] == [7] and isinstance(args["source"], td.MessageSourceChatHistory)
+
+
+@pytest.mark.parametrize("reason", ["missing", "foreign", "switched", "unsupported", "left", "outgoing"])
 async def test_no_guessing_on_gap_or_race(viewed, bot, database, telegram, reason):
     with database:
         database.execute("BEGIN IMMEDIATE")
         assert dialog.commit_read(database, viewed, 400, bot.me)
     if reason == "missing":
-        bot.app.getForumTopicHistory.return_value.messages.insert(1, telegram(8))
+        bot.app.getMessages.return_value.messages[0] = None
     if reason == "foreign":
-        bot.app.getForumTopicHistory.return_value.messages[1].topic_id = td.MessageTopicForum(forum_topic_id=4)
+        bot.app.getMessages.return_value.messages[1].topic_id = td.MessageTopicForum(forum_topic_id=4)
+    if reason == "outgoing":
+        bot.app.getMessages.return_value.messages[1].is_outgoing = True
+    if reason == "left":
+        bot.app.getSupergroup.return_value.status = td.ChatMemberStatusLeft()
     if reason == "switched":
         async def changed(**kwargs):
             focus.leave(viewed.visit.generation, "switched")
-            return td.Messages(messages=[telegram(9), telegram(7)])
-        bot.app.getForumTopicHistory.side_effect = changed
+            return td.Messages(messages=[telegram(7), telegram(9)])
+        bot.app.getMessages.side_effect = changed
     if reason == "unsupported":
-        del bot.app.getForumTopicHistory
+        del bot.app.getMessages
     assert not await bot.mark_group_read(viewed)
     bot.app.viewMessages.assert_not_called()
     assert database.execute("SELECT count(*) FROM group_seen").fetchone()[0] == 2

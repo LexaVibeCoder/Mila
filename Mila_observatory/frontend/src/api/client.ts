@@ -209,7 +209,19 @@ export const resetPersona = () => request<PersonaData>('/persona/reset', { metho
 
 // ─── Pipeline ───────────────────────────────────────────────
 
+export interface PipelineGroupInfo {
+  topic: string;
+  mode: 'active' | 'shadow';
+  kind: 'notification' | 'dialog' | 'legacy';
+  status: 'success' | 'error' | 'unconfirmed';
+  decision: string | null;
+  outcome: string;
+  restricted?: boolean;
+  steps?: { at: string; stage: string; reason: string }[];
+}
+
 export interface PipelineLogItem {
+  group?: PipelineGroupInfo | null;
   filename: string;
   timestamp: string;
   user_message: string;
@@ -231,6 +243,7 @@ export interface PipelineLogList {
 }
 
 export interface PipelineChatItem {
+  group?: PipelineGroupInfo | null;
   chat_id: string;
   display_name: string;
   user_id: string;
@@ -282,6 +295,8 @@ export interface PipelineIteration {
 }
 
 export interface PipelineLogDetail {
+  group?: PipelineGroupInfo | null;
+  display_name?: string;
   timestamp: string;
   turn_id?: string | null;
   user_id: string;

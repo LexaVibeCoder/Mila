@@ -124,10 +124,8 @@ def _context_delta(previous: list[dict], current: list[dict]) -> dict:
     }
 
 
-async def save_pipeline_log(result: dict, user_message: str, user_id: str, chat_id: str) -> None:
-    """Persist one Pipeline entry atomically and rotate old files."""
-    log_dir = settings.LOG_DIR
-    now = now_local()
+def _log_entry(result: dict, user_message: str, user_id: str, chat_id: str, now) -> dict:
+    """Same turn format for local files and access-controlled group details."""
     log_entry = {
         "timestamp": now.isoformat(),
         "turn_id": result.get("turn_id"),
@@ -156,6 +154,14 @@ async def save_pipeline_log(result: dict, user_message: str, user_id: str, chat_
     if not log_entry["llm_iterations"]:
         log_entry["raw_llm_responses"] = result.get("raw_llm_responses", [])
 
+    return log_entry
+
+
+async def save_pipeline_log(result: dict, user_message: str, user_id: str, chat_id: str) -> None:
+    """Persist one Pipeline entry atomically and rotate old files."""
+    log_dir = settings.LOG_DIR
+    now = now_local()
+    log_entry = _log_entry(result, user_message, user_id, chat_id, now)
     filename = f"pipeline_{now.strftime('%Y%m%d_%H%M%S_%f')}_{uuid.uuid4().hex[:8]}.json"
     filepath = os.path.join(log_dir, filename)
     temp_path = filepath + ".tmp"
@@ -191,7 +197,7 @@ class ThinkPipeline:
     @staticmethod
     async def group_notification(notice, preview: dict, tools: list) -> tuple[str, dict]:
         """A single choice with no private context, tool loop, provider state or transcript."""
-        from core.groups import budget, models
+        from core.groups import budget, turns
         from core.groups.tokens import encoded
         from core.llm.persona import load_prompt
         from core.tools.executor import single_action
@@ -202,7 +208,7 @@ class ThinkPipeline:
                     {"role": "user", "content": encoded(preview)}]
 
         async def request(usage):
-            return await models.complete(messages, tools, usage)
+            return await turns.complete(notice.primary.policy, notice.attempts, messages, tools, usage)
 
         try:
             answer = await budget.call(notice.primary.policy, "main", request,

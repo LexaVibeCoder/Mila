@@ -46,6 +46,7 @@ class GroupContext:
     grants: tuple[tuple[str, str], ...] = ()
 
     lookups: list[tuple[str, str]] = field(default_factory=list)
+    attempts: list[dict] = field(default_factory=list, compare=False, repr=False)
 
     @property
     def permissions(self):

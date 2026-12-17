@@ -178,6 +178,7 @@ async def _entry(controller, notice, row):
 
 async def review(controller, *, now=None):
     """Claim at most once. A crash or focus change never replays an already presented summary."""
+    from core.groups import turns
     from core.groups.dispatch import activity
     from core.pipeline import ThinkPipeline
     from core.tools.executor import notification_tools
@@ -212,14 +213,15 @@ async def review(controller, *, now=None):
                        "topic": shorten(route.topic_name, 70), "reason": "morning",
                        "missed": [{"at": datetime.fromtimestamp(r["sent"], local_zone()).isoformat(timespec="minutes"),
                                    "reason": r["reason"]} for r in rows]}
-            controller.record(signal, "notification", "morning")
+            controller.record(signal, "notification", "morning", turn_id=notice.token)
             choice, args = await ThinkPipeline.group_notification(notice, preview, tools)
         if (choice == "enter_dialog" and args.get("chat_alias") == notice.alias
                 and notification_tools(notice.alias, writable=False)):
             async with controller.bot.messages.turn_lock:
                 if focus_snapshot() == notice.focus and attention.awake() and policy.current():
                     choice = await _entry(controller, notice, latest)
-        controller.record(signal, "choice", choice)
+        controller.record(signal, "choice", choice, turn_id=notice.token)
+        turns.save(policy, notice.token, notice.attempts, notice.displayed)
         return True
     finally:
         with closing(db.get_conn()) as conn, conn:

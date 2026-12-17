@@ -394,13 +394,14 @@ class Telegram:
             last_message=self.timeline[-1], last_read_inbox_message_id=self.boundary,
             unread_count=sum(not r.is_outgoing and r.id > self.boundary for r in self.timeline))
 
-    async def getForumTopicHistory(self, **kwargs):
-        return td.Messages(messages=self.timeline[::-1])
+    async def getMessages(self, chat_id, message_ids):
+        known = {r.id: r for r in self.timeline if r.chat_id == chat_id}
+        return td.Messages(messages=[known.get(mid) for mid in message_ids])
 
     async def viewMessages(self, chat_id, message_ids, **kwargs):
         self.wrong += int(chat_id != -10 or not set(message_ids) <= {r.id for r in self.timeline})
         self.seen.append(message_ids)
-        self.boundary = max(message_ids)
+        self.boundary = max(self.boundary, max(message_ids))
         return td.Ok()
 
     async def sendChatAction(self, chat_id, topic_id, **kwargs):

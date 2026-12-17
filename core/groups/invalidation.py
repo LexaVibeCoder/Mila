@@ -29,6 +29,14 @@ def archived(conn, key, mid):
 
 
 def _discard_vector(conn, kind, item_id, *, chat=None, topic=None):
+    # A recalled item can be outside the visible batch. Retract its saved
+    # context too, including when a single audience loses its last proof.
+    conn.execute("""
+        DELETE FROM group_turn_details
+        WHERE (? IS NULL OR (chat_id=? AND topic_id=?)) AND EXISTS (
+            SELECT 1 FROM json_each(grants)
+            WHERE json_extract(value,'$[0]')=? AND json_extract(value,'$[1]')=?)
+    """, (chat, chat, topic, kind, item_id))
     for table in ("group_vectors", "group_index_jobs"):
         sql = f"DELETE FROM {table} WHERE kind=? AND item_id=?"
         args = [kind, item_id]
@@ -83,6 +91,10 @@ def retire_episode(conn, episode_id):
 
 
 def _discard_original(conn, chat, mid, *, keep_original=False):
+    conn.execute("""
+        DELETE FROM group_turn_details WHERE chat_id=? AND EXISTS(
+            SELECT 1 FROM json_each(sources) WHERE json_extract(value,'$[0]')=?)
+    """, (chat, mid))
     row = conn.execute("SELECT chunk_id FROM group_message_meta WHERE chat_id=? AND message_id=?",
                        (chat, mid)).fetchone()
     if row:

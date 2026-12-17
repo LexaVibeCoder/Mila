@@ -20,7 +20,7 @@ export type Controls = {
 function Switch({ label, value, onChange }: { label: string; value: Mode; onChange: (mode: Mode) => void }) {
   return <label>{label}
     <select value={value} aria-label={label} onChange={e => onChange(e.target.value as Mode)}>
-      {Object.entries(modes).map(([key, title]) => <option key={key} value={key}>{title} · {key}</option>)}
+      {Object.entries(modes).map(([key, title]) => <option key={key} value={key}>{title}</option>)}
     </select>
   </label>;
 }
@@ -36,15 +36,25 @@ function Disclosure({ data, model }: { data: Overview; model: string }) {
 
 export function GlobalPolicy({ data, busy, save }: Controls) {
   const [values, set] = useState(data.defaults);
-  return <section className="gp-card">
+  const hasDetails = data.groups.some(group => group.options.journal_details);
+  const disabled = busy || !values.decision_model.trim() || JSON.stringify(values) === JSON.stringify(data.defaults);
+  const [open, toggle] = useState(false);
+  return <section className="gp-global">
     <div className="gp-row">
-      <h2>Общий доступ <span className={'gp-mode ' + data.defaults.mode}>{modes[data.defaults.mode]}</span></h2>
+      <div className="gp-buttons">
+        <button className="btn-subtle" aria-expanded={open} aria-controls="gp-defaults"
+          onClick={() => toggle(!open)}>{open ? 'Скрыть общие настройки' : 'Общие настройки'}</button>
+        <small>Для всех <span className={'gp-mode ' + data.defaults.mode}>{modes[data.defaults.mode]}</span></small>
+      </div>
       {data.defaults.mode !== 'off' && <button className="gp-stop" disabled={busy} onClick={() =>
         save(() => api.setDefaults(data.version, { ...data.defaults, mode: 'off' }), 'Все группы остановлены.')
       }>Остановить все группы</button>}
     </div>
-    <form onSubmit={e => {
+    {hasDetails && <small>Остановка или смена настроек удалит промпты и контекст из журнала затронутых групп.</small>}
+    <form id="gp-defaults" className="gp-card" hidden={!open} onSubmit={e => {
       e.preventDefault();
+      if (disabled || (hasDetails &&
+        !window.confirm('Изменение общего доступа удалит промпты и контекст из журнала всех групп. Продолжить?'))) return;
       save(() => api.setDefaults(data.version, values), 'Общие настройки сохранены.');
     }}>
       <div className="gp-fields">
@@ -59,8 +69,7 @@ export function GlobalPolicy({ data, busy, save }: Controls) {
       <p>В каждой группе действуют дополнительные ограничения. В режиме наблюдения Мила может передать данные
         моделям, но не отвечает и не отмечает сообщения прочитанными.</p>
       {values.external && values.mode !== 'off' && <Disclosure data={data} model={values.decision_model} />}
-      <button className="gp-primary" disabled={busy || !values.decision_model.trim() ||
-        JSON.stringify(values) === JSON.stringify(data.defaults)}>Применить для всех</button>
+      <button className="gp-primary" disabled={disabled}>Применить для всех</button>
     </form>
   </section>;
 }
@@ -84,8 +93,10 @@ export function GroupPolicy({ data, group, busy, save }: Controls & { group?: Gr
 
   return <form className="gp-card" onSubmit={e => {
     e.preventDefault();
-    if (valid && !duplicate && !unchanged)
-      save(() => api.setGroup(id, group?.version || 0, options), 'Настройки группы сохранены.', id);
+    if (!valid || duplicate || unchanged || busy) return;
+    if (group?.options.journal_details &&
+      !window.confirm('Изменение настроек удалит промпты и контекст из журнала этой группы. Продолжить?')) return;
+    save(() => api.setGroup(id, group?.version || 0, options), 'Настройки группы сохранены.', id);
   }}>
     <h2>{group ? 'Настройки группы' : 'Новая группа'}</h2>
     <div className="gp-fields">
@@ -107,41 +118,55 @@ export function GroupPolicy({ data, group, busy, save }: Controls & { group?: Gr
     <p>Для обычной группы укажите 0, для форума перечислите ID тем через запятую. Пустой список закрывает все темы.</p>
     <label className="gp-check"><input type="checkbox" checked={values.initiative}
       onChange={e => set({ ...values, initiative: e.target.checked })} /> Разрешить инициативу в близком кругу</label>
-    <h3>Модели и суточные лимиты</h3>
-    <p>Каждая отметка разрешает обработку указанных данных. Для наблюдения доступны только Liquid и основная модель.
-      Ноль запросов блокирует вызовы.</p>
-    {providers.map(key => {
-      const { models, data: description } = data.providers[key];
-      const checked = values.providers.includes(key);
-      return <div className="gp-provider" key={key}>
-        <div>
-          <label className="gp-check">
-            <input type="checkbox" checked={checked} onChange={() => set({ ...values, providers: checked
-              ? values.providers.filter(provider => provider !== key) : [...values.providers, key] })} />
-            {labels[key]} · {models.join(', ') || 'нет модели'}
-          </label>
-          <p>{description}</p>
+    <details className="gp-fold" onInvalidCapture={e => { e.currentTarget.open = true; }}>
+      <summary>Модели и лимиты <small>· {values.providers.map(key => labels[key]).join(', ') || 'Нет разрешений'}</small></summary>
+      <div className="gp-details">
+        <p>Каждая отметка разрешает обработку указанных данных. Для наблюдения доступны только Liquid и основная модель.
+          Ноль запросов блокирует вызовы.</p>
+        {providers.map(key => {
+          const { models, data: description } = data.providers[key];
+          const checked = values.providers.includes(key);
+          return <div className="gp-provider" key={key}>
+            <div>
+              <label className="gp-check">
+                <input type="checkbox" checked={checked} onChange={() => set({ ...values, providers: checked
+                  ? values.providers.filter(provider => provider !== key) : [...values.providers, key] })} />
+                {labels[key]} · {models.join(', ') || 'нет модели'}
+              </label>
+              <p>{description}</p>
+            </div>
+            <label>Запросов в день<input type="number" min={0} max={limits[key]} required
+              aria-label={labels[key] + ', запросов в день'} value={values.limits[key]}
+              onChange={e => set({ ...values, limits: { ...values.limits, [key]: Number(e.target.value) } })} />
+            </label>
+          </div>;
+        })}
+        <div className="gp-fields">
+          <label>Порог в USD за сутки<input type="number" min={0} max={10000} step="any" placeholder="Без порога"
+            value={values.limits.usd ?? ''} onChange={e => set({ ...values, limits: {
+              ...values.limits, usd: e.target.value === '' ? null : Number(e.target.value),
+            } })} /></label>
+          <label>Отправок в минуту<input type="number" required min={0} max={60} value={values.sends_per_minute}
+            onChange={e => set({ ...values, sends_per_minute: Number(e.target.value) })} /></label>
+          <label>Архив, дней<input type="number" required min={1} max={365} value={values.archive_days}
+            onChange={e => set({ ...values, archive_days: Number(e.target.value) })} /></label>
+          <label>Диагностика, дней<input type="number" required min={1} max={90} value={values.diagnostic_days}
+            onChange={e => set({ ...values, diagnostic_days: Number(e.target.value) })} /></label>
         </div>
-        <label>Запросов в день<input type="number" min={0} max={limits[key]} required
-          aria-label={labels[key] + ', запросов в день'} value={values.limits[key]}
-          onChange={e => set({ ...values, limits: { ...values.limits, [key]: Number(e.target.value) } })} />
-        </label>
-      </div>;
-    })}
-    <div className="gp-fields">
-      <label>Порог в USD за сутки<input type="number" min={0} max={10000} step="any" placeholder="Без порога"
-        value={values.limits.usd ?? ''} onChange={e => set({ ...values, limits: {
-          ...values.limits, usd: e.target.value === '' ? null : Number(e.target.value),
-        } })} /></label>
-      <label>Отправок в минуту<input type="number" required min={0} max={60} value={values.sends_per_minute}
-        onChange={e => set({ ...values, sends_per_minute: Number(e.target.value) })} /></label>
-      <label>Архив, дней<input type="number" required min={1} max={365} value={values.archive_days}
-        onChange={e => set({ ...values, archive_days: Number(e.target.value) })} /></label>
-      <label>Диагностика, дней<input type="number" required min={1} max={90} value={values.diagnostic_days}
-        onChange={e => set({ ...values, diagnostic_days: Number(e.target.value) })} /></label>
-    </div>
-    <p>Стоимость становится известна после ответа и может превысить порог на один запрос.
-      При заданном пороге неизвестная цена приостанавливает следующие вызовы.</p>
+        <p>Стоимость становится известна после ответа и может превысить порог на один запрос.
+          При заданном пороге неизвестная цена приостанавливает следующие вызовы.</p>
+      </div>
+    </details>
+    <details className="gp-fold">
+      <summary>Журнал ходов <small>· {values.journal_details ? 'С текстами' : 'Без текстов'}</small></summary>
+      <label className="gp-check">
+        <input type="checkbox" checked={values.journal_details ?? false} aria-describedby="gp-journal-note"
+          onChange={e => set({ ...values, journal_details: e.target.checked })} />
+        Сохранять промпт и контекст в Журнале ходов
+      </label>
+      <p id="gp-journal-note">Только в режиме участия с доступом к основной модели. Тексты хранятся локально
+        на срок диагностики, но не дольше срока архива. Смена настроек группы или общего доступа удалит эти тексты.</p>
+    </details>
     <div className="gp-row"><button className="gp-primary" disabled={busy || !valid || duplicate || unchanged}>
       {group ? 'Сохранить настройки' : 'Добавить группу'}
     </button></div>

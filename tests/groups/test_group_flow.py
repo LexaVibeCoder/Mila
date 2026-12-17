@@ -36,6 +36,8 @@ def flow(enabled, bot, telegram, monkeypatch):
     bot.app.sendChatAction = AsyncMock(return_value=td.Ok())
     bot.app.sendMessage = AsyncMock(return_value=telegram(
         20, is_outgoing=True, sender_id=td.MessageSenderUser(user_id=42), content=content(NOTE)))
+    bot.app.getMessages = AsyncMock(side_effect=lambda chat_id, message_ids:
+                                    td.Messages(messages=[telegram(mid, chat_id=chat_id) for mid in message_ids]))
     bot.app.viewMessages = AsyncMock(return_value=td.Ok())
     monkeypatch.setattr(delivery.random, "uniform", lambda *_: 0)
     return bot
@@ -78,20 +80,23 @@ async def test_real_choice_from_private(flow, telegram, database, monkeypatch, c
     bot.groups.notices.clock = lambda: time.time() + 17
     assert await dispatch.dispatch(bot.groups)
     assert not await dispatch.dispatch(bot.groups)
-    bot.app.viewMessages.assert_not_called()
+    if choice == "silence":
+        bot.app.viewMessages.assert_not_called()
+    else:
+        bot.app.viewMessages.assert_awaited_once()
+        assert bot.app.viewMessages.await_args.kwargs["message_ids"] == [2]
     if choice == "enter_dialog":
         assert focus_snapshot() == ("-10", "3", before[-1]+1)
         topic = bot.app.getForumTopic.return_value
-        topic.last_message, topic.unread_count, topic.last_read_inbox_message_id = rows[-1], 3, 0
-        bot.app.getForumTopicHistory = AsyncMock(return_value=td.Messages(messages=rows[::-1]))
+        topic.last_message, topic.unread_count, topic.last_read_inbox_message_id = rows[-1], 1, 2
         assert await bot.groups.dialog.step() == 0
         assert await bot.groups.dialog.step() is None
         shown = [json.loads(m["content"]) for m in requests[1][2:]]
         assert [row["text"] for row in shown] == ["neighbour", "invitation", "correction"]
         assert [row.get("invitation", False) for row in shown] == [False, True, False]
         assert database.execute("SELECT count(*) FROM group_seen").fetchone()[0] == 3
-        bot.app.viewMessages.assert_awaited_once()
-        assert bot.app.viewMessages.await_args.kwargs["message_ids"] == [1, 2, 3]
+        assert bot.app.viewMessages.await_count == 2
+        assert bot.app.viewMessages.await_args.kwargs["message_ids"] == [3]
         await receive(bot, telegram(4, content=content("next batch")))
         assert bot.groups.decide.await_count == 3
         assert len(requests) == 2
@@ -206,7 +211,61 @@ async def test_brush_off_depends_on_actual_preview(flow, telegram, database, rem
     assert shown == ["name question", "clarification"]
     assert bot.app.sendMessage.await_count == int(not removed)
     assert bot.app.sendChatAction.await_count == int(not removed)
+    assert bot.app.viewMessages.await_count == int(not removed)
+    if not removed:
+        assert bot.app.viewMessages.await_args.kwargs["message_ids"] == [1, 2]
     assert not database.execute("SELECT 1 FROM group_holds").fetchone()
+
+
+@pytest.mark.parametrize("outcome", ["pending", "failed", "unknown", "wrong_topic"])
+async def test_brush_off_receipt_needs_tdlib_acceptance(flow, telegram, database, monkeypatch, outcome):
+    bot = flow
+    await receive(bot, telegram(1, content=content("name question", mention=True)))
+    bot.groups.notices.clock = lambda: time.time() + 3
+
+    async def model(messages, tools, usage):
+        return act("send_message", chat_alias=json.loads(messages[-1]["content"])["chat_alias"], text=NOTE)
+
+    monkeypatch.setattr(models, "complete", model)
+    if outcome == "unknown":
+        bot.app.sendMessage.side_effect = TimeoutError()
+    elif outcome == "failed":
+        bot.app.sendMessage.return_value = td.Error(code=400)
+    else:
+        bot.app.sendMessage.return_value = telegram(-5, is_outgoing=True,
+            sending_state=td.MessageSendingStatePending(),
+            topic_id=td.MessageTopicForum(forum_topic_id=4 if outcome == "wrong_topic" else 3))
+    assert await dispatch.dispatch(bot.groups)
+    bot.app.sendMessage.assert_awaited_once()
+    assert bot.app.viewMessages.await_count == int(outcome == "pending")
+    if outcome == "pending":
+        assert bot.app.viewMessages.await_args.kwargs["message_ids"] == [1]
+        assert database.execute("SELECT status FROM group_sends").fetchone()[0] == "pending"
+
+
+@pytest.mark.parametrize("choice", ["enter_dialog", "send_message"])
+async def test_stop_during_preview_read_prevents_receipt(flow, telegram, api, monkeypatch, choice):
+    bot = flow
+    await receive(bot, telegram(1, content=content("name question", mention=True)))
+    bot.groups.notices.clock = lambda: time.time() + 3
+
+    async def model(messages, tools, usage):
+        extra = {"text": NOTE} if choice == "send_message" else {}
+        return act(choice, chat_alias=json.loads(messages[-1]["content"])["chat_alias"], **extra)
+
+    stopped = []
+
+    async def lookup(**kwargs):
+        stopped.append((await api.post("-10/stop")).status_code)
+        return td.Messages(messages=[telegram(1)])
+
+    bot.app.getMessages.side_effect = lookup
+    monkeypatch.setattr(models, "complete", model)
+    assert await dispatch.dispatch(bot.groups)
+    assert stopped == [200]
+    assert bot.app.sendMessage.await_count == int(choice == "send_message")
+    bot.app.viewMessages.assert_not_called()
+    assert not focus.active()
 
 
 async def test_membership_revoked_while_reading(flow, telegram, database, monkeypatch):
@@ -216,7 +275,6 @@ async def test_membership_revoked_while_reading(flow, telegram, database, monkey
     bot.groups.notices.clock = lambda: time.time() + 3
     topic = bot.app.getForumTopic.return_value
     topic.unread_count, topic.last_message, topic.last_read_inbox_message_id = 1, msg, 0
-    bot.app.getForumTopicHistory = AsyncMock(return_value=td.Messages(messages=[msg]))
 
     async def model(messages, tools, usage, **kwargs):
         if len(messages) == 2:
@@ -226,6 +284,8 @@ async def test_membership_revoked_while_reading(flow, telegram, database, monkey
 
     monkeypatch.setattr(models, "complete", model)
     assert await dispatch.dispatch(bot.groups) and focus.active()
+    bot.app.viewMessages.assert_awaited_once()  # The entry preview preceded the revocation.
+    bot.app.viewMessages.reset_mock()
     await bot.groups.dialog.step()
     assert not focus.active()
     assert not database.execute("SELECT 1 FROM group_seen").fetchone()

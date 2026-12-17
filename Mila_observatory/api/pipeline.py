@@ -2,6 +2,7 @@
 Pipeline API — browse and view pipeline execution logs.
 """
 
+import asyncio
 import sys
 import os
 import json
@@ -10,11 +11,13 @@ from typing import Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
-from fastapi import APIRouter, Query, HTTPException
+from fastapi import APIRouter, Depends, Query, HTTPException, Request, Response
+from Mila_observatory.auth import is_auth_enabled, require_auth, resolve_host
 from Mila_observatory.models import (
     PipelineLogItem, PipelineLogListResponse, PipelineLogDetailResponse,
     PipelineChatItem, PipelineChatsResponse
 )
+from Mila_observatory.api.group_pipeline import group_turns
 from config import settings
 from core.local_time import local_iso
 from core.media import describe_message_content
@@ -74,7 +77,7 @@ async def list_pipeline_logs(
     """List pipeline execution logs."""
     # Find all pipeline log files
     items_all = []
-    for _, filepath in pipeline_log_files(LOG_DIR):
+    for modified, filepath in pipeline_log_files(LOG_DIR):
         try:
             with open(filepath, "r", encoding="utf-8") as f:
                 data = json.load(f)
@@ -96,7 +99,7 @@ async def list_pipeline_logs(
             error = data.get("error")
             timing = data.get("timing", {})
             actions = data.get("actions", [])
-            iterations = data.get("timing", {}).get("iterations", 0)
+            iterations = (timing or {}).get("iterations", 0)
             if isinstance(iterations, str):
                 try:
                     iterations = int(iterations)
@@ -104,6 +107,7 @@ async def list_pipeline_logs(
                     iterations = 0
 
             items_all.append({
+                "_saved_ns": modified,
                 "filename": filename,
                 "timestamp": timestamp,
                 "user_message": user_message[:200] if user_message else "",
@@ -122,14 +126,18 @@ async def list_pipeline_logs(
     display_names = _resolve_display_names(
         [(it["chat_id"], it["user_id"]) for it in items_all]
     )
-    items_page = []
     for it in items_all:
         it["display_name"] = display_names.get(it["chat_id"], "")
-        items_page.append(PipelineLogItem(**it))
-
-    total = len(items_page)
+    groups = await asyncio.to_thread(group_turns, chat_id or None)
+    for it in groups:
+        if success_only is None or it["group"]["status"] == ("success" if success_only else "error"):
+            items_all.append(it)
+    # Merge before pagination. File mtime remains authoritative for old local
+    # logs, including those from before a change of time zone.
+    items_all.sort(key=lambda it: it["_saved_ns"], reverse=True)
+    total = len(items_all)
     offset = (page - 1) * limit
-    items = items_page[offset:offset + limit]
+    items = [PipelineLogItem(**it) for it in items_all[offset:offset + limit]]
 
     return PipelineLogListResponse(
         items=items,
@@ -143,7 +151,7 @@ async def list_pipeline_logs(
 async def list_pipeline_chats():
     """List chats that have pipeline logs, with message counts."""
     chats: dict[str, dict] = {}
-    for _, filepath in pipeline_log_files(LOG_DIR):
+    for modified, filepath in pipeline_log_files(LOG_DIR):
         try:
             with open(filepath, "r", encoding="utf-8") as f:
                 data = json.load(f)
@@ -156,6 +164,7 @@ async def list_pipeline_chats():
             entry = chats.get(file_chat_id)
             if entry is None:
                 chats[file_chat_id] = {
+                    "_saved_ns": modified,
                     "chat_id": file_chat_id,
                     "user_id": user_id,
                     "count": 1,
@@ -170,22 +179,55 @@ async def list_pipeline_chats():
         except (json.JSONDecodeError, IOError):
             continue
 
-    items = [PipelineChatItem(**v) for v in chats.values()]
-    # Resolve human-readable chat names (as shown in Telegram) in one DB pass
-    display_names = _resolve_display_names(
-        [(c.chat_id, c.user_id) for c in items]
-    )
-    for c in items:
-        c.display_name = display_names.get(c.chat_id, "")
+    names = _resolve_display_names([(c["chat_id"], c["user_id"]) for c in chats.values()])
+    for chat in chats.values():
+        chat["display_name"] = names.get(chat["chat_id"], "")
+    for turn in await asyncio.to_thread(group_turns):
+        cid = turn["chat_id"]
+        if cid not in chats:
+            chats[cid] = {
+                "_saved_ns": turn["_saved_ns"], "chat_id": cid, "display_name": turn["display_name"],
+                "group": turn["group"], "last_timestamp": turn["timestamp"], "count": 0,
+            }
+        chats[cid]["count"] += 1
+    ordered = sorted(chats.values(), key=lambda c: c["_saved_ns"], reverse=True)
+    items = [PipelineChatItem(**chat) for chat in ordered]
     return PipelineChatsResponse(items=items, total=len(items))
 
 
-@router.get("/api/pipeline/logs/{filename}", response_model=PipelineLogDetailResponse)
-async def get_pipeline_log(filename: str):
+def _allow_group_details(request):
+    # With a password the route dependency has verified the credentials.
+    # Otherwise require a direct local connection, not a proxied/public bind.
+    if not request:
+        return False
+    if is_auth_enabled():
+        return True
+    local = {"127.0.0.1", "::1", "localhost"}
+    return (resolve_host() in local and request.client is not None
+            and request.client.host in local and request.url.hostname in local
+            and not any(h.startswith(("forwarded", "x-forwarded-", "x-real-ip")) for h in request.headers))
+
+
+@router.get("/api/pipeline/logs/{filename}", response_model=PipelineLogDetailResponse,
+            dependencies=[Depends(require_auth)])
+async def get_pipeline_log(filename: str, request: Request = None, response: Response = None):
     """Get full details of a specific pipeline log."""
     # Sanitize filename to prevent path traversal
     if ".." in filename or "/" in filename or "\\" in filename:
         raise HTTPException(status_code=400, detail="Invalid filename")
+
+    if filename.startswith("group_"):
+        match = re.fullmatch(r"group_([0-9a-f]{32})", filename)
+        if response is not None:
+            response.headers["Cache-Control"] = "private, no-store"
+        rows = await asyncio.to_thread(
+            group_turns, selected=match[1], include_details=_allow_group_details(request)
+        ) if match else []
+        if len(rows) != 1:
+            raise HTTPException(status_code=404, detail="Log not found")
+        data = rows[0]
+        data.pop("_saved_ns")
+        return _pipeline_detail(filename, data)
 
     filepath = os.path.join(LOG_DIR, filename)
     if not os.path.exists(filepath):
@@ -194,24 +236,30 @@ async def get_pipeline_log(filename: str):
     try:
         with open(filepath, "r", encoding="utf-8") as f:
             data = json.load(f)
-        _sanitize_multimodal_messages(data)
-        if data.get("timestamp"):
-            data["timestamp"] = local_iso(data["timestamp"], naive_utc=False)
-        prompt = data.get("system_prompt")
-        for request in data.get("llm_iterations") or []:
-            if prompt is None:
-                break
-            if request.get("system_prompt_diff"):
-                prompt = _apply_prompt_diff(prompt, request["system_prompt_diff"])
-            request["system_prompt"] = prompt
-        if "raw_llm_responses" not in data:
-            data["raw_llm_responses"] = [
-                iteration["response"] for iteration in data.get("llm_iterations", [])
-                if "response" in iteration
-            ]
-        return PipelineLogDetailResponse(filename=filename, data=data)
+        return _pipeline_detail(filename, data)
     except (json.JSONDecodeError, IOError) as e:
         raise HTTPException(status_code=500, detail=f"Failed to read log: {str(e)}")
+
+
+def _pipeline_detail(filename, data):
+    _sanitize_multimodal_messages(data)
+    if data.get("timestamp"):
+        data["timestamp"] = local_iso(data["timestamp"], naive_utc=False)
+    prompt = data.get("system_prompt")
+    for request in data.get("llm_iterations") or []:
+        if prompt is None:
+            break
+        if request.get("system_prompt") is not None:
+            prompt = request["system_prompt"]
+        elif request.get("system_prompt_diff"):
+            prompt = _apply_prompt_diff(prompt, request["system_prompt_diff"])
+        request["system_prompt"] = prompt
+    if "raw_llm_responses" not in data:
+        data["raw_llm_responses"] = [
+            iteration["response"] for iteration in data.get("llm_iterations", [])
+            if "response" in iteration
+        ]
+    return PipelineLogDetailResponse(filename=filename, data=data)
 
 
 def _apply_prompt_diff(prompt: str, diff: str) -> str | None:

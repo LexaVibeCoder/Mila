@@ -2,34 +2,8 @@ import React, { useEffect, useState } from 'react';
 import * as api from '../../api/groups';
 import { labels, modes, providers } from './Policy';
 import { formatBytes, formatTime, money } from './shared';
+import { stages, reasons } from './decisionLabels';
 
-const stages: Record<string, string> = {
-  event: 'Событие', route: 'Маршрут', liquid: 'Liquid', community: 'Группа', notification: 'Уведомление',
-  choice: 'Решение Милы', focus: 'Фокус', turn: 'Ход', delivery: 'Доставка', read: 'Прочтение',
-  night: 'Ночь', memory: 'Память', recovery: 'Восстановление',
-};
-const reasons: Record<string, string> = {
-  incoming: 'входящее сообщение', own: 'исходящее', service: 'служебное', excluded: 'исключено',
-  boundary: 'просьба не вмешиваться', close_circle: 'близкий круг', morning: 'утренний обзор',
-  mention: 'упоминание', reply_to_self: 'ответ Миле', background: 'фон', focused: 'активная беседа',
-  queued: 'в очереди', shown: 'показано', merged: 'объединено', coalesced: 'объединено по ветке',
-  expired: 'истёк срок', superseded: 'заменено', cancelled: 'отмена', duplicate: 'повтор', album: 'альбом',
-  capacity: 'очередь заполнена', focus_changed: 'сменился фокус', covered: 'уже в беседе',
-  silence: 'молчание', silence_pause: 'пауза после молчания', muted: 'пауза', blocked: 'блокировка',
-  sleep: 'сон', ignore: 'пропустить', look: 'закладка', reply: 'пригласить Милу', requeue: 'снова в очереди',
-  enter_dialog: 'войти в диалог', send_message: 'разовая отправка', reply_in_group: 'адресный ответ',
-  plain_text: 'обычный текст', enter_rest: 'выйти', stay_in_group: 'остаться', rebuild: 'пересборка',
-  grant_denied: 'право отозвано', access_denied: 'доступ закрыт', forbidden_tool: 'действие недоступно',
-  wrong_target: 'чужой адресат', conflicting_actions: 'несовместимые действия',
-  invalid_arguments: 'ошибка аргументов', invalid_response: 'неверный формат', incomplete: 'неполный ответ',
-  unsafe_format: 'служебные данные в ответе',
-  unknown_ref: 'адресат не найден', missing_key: 'нет ключа', unsupported_provider: 'провайдер не поддерживается',
-  rate_limited: 'лимит частоты', http_error: 'ошибка HTTP', timeout: 'таймаут', provider_error: 'ошибка провайдера',
-  budget_exhausted: 'лимит исчерпан', budget_pending: 'ожидание цены', price_unknown: 'цена неизвестна',
-  provider_pause: 'пауза провайдера', internal_error: 'внутренняя ошибка', error: 'ошибка',
-  published: 'статус передан', internal: 'только локально', confirmed: 'подтверждено', failed: 'сбой',
-  partial: 'частично', pending: 'ожидается', unknown: 'исход неизвестен', restart: 'перезапуск', restored: 'восстановлено',
-};
 const liquid = {
   none: 'Нет решения Liquid', bypassed: 'Активная беседа · без Liquid',
   direct: 'Прямой повод · без Liquid', decided: 'Есть решение Liquid', error: 'Ошибка Liquid',

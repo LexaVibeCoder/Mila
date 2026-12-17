@@ -54,6 +54,7 @@ class GroupOptions(BaseModel):
     limits: Limits = Field(default_factory=Limits)
     archive_days: int = Field(default=30, ge=1, le=365)
     diagnostic_days: int = Field(default=7, ge=1, le=90)
+    journal_details: bool = False
 
     @field_validator("topics")
     @classmethod

@@ -185,7 +185,8 @@ async def test_catalog_and_namespace_tools(monkeypatch):
         assert body["tool_choice"] == "required" and body["reasoning"] == {"effort": "low"}
         return stream({"type": "response.completed", "response": {
             "id": "result-1", "output": [
-                {"type": "message", "content": [{"type": "output_text", "text": "beta"}]},
+                {"type": "message", "phase": "commentary", "content": [{"type": "output_text", "text": "working"}]},
+                {"type": "message", "phase": "final_answer", "content": [{"type": "output_text", "text": "beta"}]},
                 {"type": "function_call", "name": "action", "namespace": "mila",
                  "call_id": "call-1", "arguments": "{}"}],
             "usage": {"input_tokens": 2, "output_tokens": 1, "total_tokens": 3},

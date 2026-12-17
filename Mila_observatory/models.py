@@ -235,7 +235,17 @@ class PersonaUpdateRequest(BaseModel):
 
 # ─── Pipeline ────────────────────────────────────────────────
 
+class PipelineGroupInfo(BaseModel):
+    topic: str
+    mode: Literal["active", "shadow"]
+    kind: Literal["notification", "dialog", "legacy"]
+    status: Literal["success", "error", "unconfirmed"]
+    decision: str | None = None
+    outcome: str
+
+
 class PipelineLogItem(BaseModel):
+    group: PipelineGroupInfo | None = None
     filename: str
     timestamp: str
     user_message: str = ""
@@ -257,6 +267,7 @@ class PipelineLogListResponse(BaseModel):
 
 
 class PipelineChatItem(BaseModel):
+    group: PipelineGroupInfo | None = None
     chat_id: str
     display_name: str = ""
     user_id: str = ""

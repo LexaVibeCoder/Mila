@@ -53,6 +53,21 @@ def install(conn: sqlite3.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_holds_expiry ON group_holds(until);
     """)
 
+    # A notification may be visible only in this short-lived inbox. Never
+    # keep its text in an optional debug capture after the original is gone.
+    # The in-memory shadow store deliberately has no journal.
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE name='group_turn_details'").fetchone():
+        conn.execute("""
+            CREATE TRIGGER IF NOT EXISTS expire_group_preview AFTER DELETE ON group_inbox
+            WHEN NOT EXISTS (SELECT 1 FROM group_message_meta m WHERE m.chat_id=OLD.chat_id
+                AND m.topic_id=OLD.topic_id AND m.message_id=OLD.message_id AND m.version=OLD.version)
+            BEGIN
+                DELETE FROM group_turn_details WHERE chat_id=OLD.chat_id AND topic_id=OLD.topic_id
+                    AND EXISTS (SELECT 1 FROM json_each(sources)
+                        WHERE json_extract(value,'$[2]')=OLD.seq);
+            END
+        """)
+
 
 def _decode(conn, row) -> GroupEvent:
     meta = json.loads(row["payload"])

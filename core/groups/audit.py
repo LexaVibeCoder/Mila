@@ -4,14 +4,16 @@ import sqlite3
 import time
 import uuid
 from contextlib import closing
+from contextvars import ContextVar
 
 from core import db
+from core.groups.schema import add_columns
 
 STAGES = {"event", "route", "liquid", "community", "notification", "choice", "focus", "turn", "delivery",
           "read", "night", "memory", "recovery"}
 CODES = set("""
     boundary close_circle morning
-    stay_in_group enter_rest review_timeout silent_timeout idle rebuild published internal incoming overload service own excluded muted sleep blocked mention reply_to_self background focused
+    mute_chat stay_in_group enter_rest review_timeout silent_timeout idle rebuild published internal incoming overload service own excluded muted sleep blocked mention reply_to_self background focused
     ignore look reply error cancelled capacity expired superseded focus_changed album coalesced
     duplicate merged queued shown silence_pause silence plain_text conflicting_actions
     forbidden_tool wrong_target invalid_arguments invalid_response unknown_ref incomplete unsafe_format
@@ -33,6 +35,12 @@ def install(conn):
         CREATE INDEX IF NOT EXISTS idx_group_trace ON group_log(trace,id);
         CREATE INDEX IF NOT EXISTS idx_group_log_time ON group_log(chat_id,created);
         CREATE INDEX IF NOT EXISTS idx_group_log_recent ON group_log(chat_id,id);
+        CREATE TABLE IF NOT EXISTS group_turn_details (
+            log_id INTEGER PRIMARY KEY REFERENCES group_log(id) ON DELETE CASCADE,
+            chat_id TEXT NOT NULL, topic_id TEXT NOT NULL, expires REAL NOT NULL,
+            sources TEXT NOT NULL, grants TEXT NOT NULL, body TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_turn_details_chat ON group_turn_details(chat_id,log_id);
         CREATE TABLE IF NOT EXISTS group_queue_depth (
             chat_id TEXT NOT NULL REFERENCES group_access(chat_id) ON DELETE CASCADE,
             topic_id TEXT NOT NULL, policy_version TEXT NOT NULL, sampled REAL NOT NULL,
@@ -41,6 +49,13 @@ def install(conn):
         );
     """)
 
+    # executescript ends the previous transaction. Bot and Observatory can
+    # start together against an old DB, so lock before inspecting the columns.
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        add_columns(conn, "group_log", turn_id="TEXT")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_group_turn ON group_log(turn_id,id) WHERE turn_id IS NOT NULL")
+
 
 def trace(signal):
     """Link stages including a restored signal. Volatile shadow sequences may restart."""
@@ -48,21 +63,47 @@ def trace(signal):
                        signal.event.key.ids, signal.event.received, signal.event.seq))).hex
 
 
-def record(signal, stage, reason):
+# Bound only while one opted-in group's main model is invoked. Never accept
+# a transport payload, headers, provider-specific metadata or private history.
+_current_request: ContextVar[dict | None] = ContextVar("group_journal_request", default=None)
+
+
+def request(messages, tools, *, model, max_tokens=None, temperature=None, reasoning_effort=None):
+    """Note the logical request after model-specific prompt adjustments."""
+    current = _current_request.get()
+    if current is None:
+        return
+    try:
+        current.update(
+            messages=[{"role": m["role"], "content": m["content"]} for m in messages],
+            tools=[tool["function"]["name"] for tool in (tools or [])],
+            model=model, max_tokens=max_tokens, temperature=temperature, reasoning_effort=reasoning_effort,
+        )
+    except (KeyError, TypeError, AttributeError):
+        current.clear()  # Unknown transport shape: skip this snapshot, not the turn.
+
+
+def journal_id(turn_id):
+    """Never expose live grant/hold tokens in a journal link."""
+    return uuid.uuid5(uuid.NAMESPACE_OID, "group-turn:" + turn_id).hex
+
+
+def record(signal, stage, reason, *, turn_id=None):
     """Allow only known reason codes, even for an unexpected provider response."""
     policy = signal.policy
     if stage not in STAGES:
         return
     reason = reason if reason in CODES else "error"
+    key = journal_id(turn_id) if turn_id else None
     try:
         with closing(db.get_conn()) as conn, conn:
             conn.execute("""
-                INSERT INTO group_log(trace,created,chat_id,topic_id,mode,policy_version,stage,reason)
-                SELECT ?,?,?,?,?,?,?,? WHERE EXISTS (
+                INSERT INTO group_log(trace,created,chat_id,topic_id,mode,policy_version,stage,reason,turn_id)
+                SELECT ?,?,?,?,?,?,?,?,? WHERE EXISTS (
                     SELECT 1 FROM group_access WHERE chat_id=?
                 )
             """, (trace(signal), time.time(), *policy.key.ids, policy.mode, policy.version,
-                  stage, reason, policy.key.chat_id))
+                  stage, reason, key, policy.key.chat_id))
     except sqlite3.Error:
         # Diagnostics must not cause another attempt at an external action.
         return
@@ -83,6 +124,7 @@ def prune(conn, now):
     from core.groups.policy import read_options
     from core.local_time import now_local
 
+    conn.execute("DELETE FROM group_turn_details WHERE expires<=?", (now,))
     day = now_local().date().isoformat()
     for row in conn.execute("SELECT * FROM group_access").fetchall():
         chat = row["chat_id"]

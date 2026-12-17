@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import Modal from '../components/Modal';
+import { stages, reasons } from './groups/decisionLabels';
 import { useSearchParams } from 'react-router-dom';
 import {
   getPipelineLogs,
   getPipelineLog,
   getPipelineChats,
   PipelineLogItem,
+  PipelineGroupInfo,
   PipelineChatItem,
   PipelineLogDetail,
   PipelineMessage,
@@ -65,6 +67,26 @@ function shortChat(chatId: string): string {
 function chatLabel(displayName: string | undefined, chatId: string): string {
   if (displayName) return displayName;
   return shortChat(chatId);
+}
+
+function groupLabel(group: PipelineGroupInfo) {
+  const title = { dialog: 'Беседа', notification: 'Уведомление', legacy: 'Событие' }[group.kind];
+  const topic = group.topic === '0' ? '' : ' · Тема ' + group.topic;
+  return title + topic + (group.mode === 'shadow' ? ' · Наблюдение' : '');
+}
+
+function groupSummary(group: PipelineGroupInfo) {
+  const codes = [...new Set([group.decision, group.outcome])].filter((v): v is string => !!v);
+  return groupLabel(group) + ' · ' + codes.map(code => reasons[code] || code).join(' → ');
+}
+
+function resultBadge(log: PipelineLogItem | PipelineLogDetail) {
+  if (log.group?.status === 'unconfirmed') {
+    return <span style={{ ...styles.badge, background: 'var(--bg-hover)' }}>Без подтверждения</span>;
+  }
+  return <span style={{ ...styles.badge, ...(log.success ? styles.badgeSuccess : styles.badgeError) }}>
+    {log.success ? 'Успешно' : 'Ошибка'}
+  </span>;
 }
 
 // Reasoning is normally a string; some gateways return structured details.
@@ -224,32 +246,52 @@ export default function PipelineViewer() {
     const requests = d.llm_iterations || [];
     const initialRequest = requests[0];
     const legacyLog = !d.turn_id && !initialRequest && rawResponses.length > 0;
-    const hasModelTurn = !d.proactive || !!initialRequest || rawResponses.length > 0;
+    const hasModelTurn = (!d.group && !d.proactive) || !!initialRequest || rawResponses.length > 0;
     const recentStart = Math.max(0, messages.length - 5);
     const triggerLabels = { message: 'Сообщение', notification: 'Уведомление', proactive: 'Проактивность' };
     let actionOffset = 0;
     let contextSize = messages.length;
-    const detailName =
+    const detailName = d.display_name ||
       logs.find(l => l.filename === selected.filename)?.display_name ||
       chats.find(c => c.chat_id === d.chat_id)?.display_name ||
       '';
     return (
       <>
           <div style={{ ...styles.meta, marginTop: '4px' }}>
-            {d.timestamp || ''} · {chatLabel(detailName, d.chat_id)} · user <code>{d.user_id || '—'}</code>
-            {' · '}<span style={{ ...styles.badge, ...(d.success ? styles.badgeSuccess : styles.badgeError) }}>{d.success ? 'OK' : 'ERR'}</span>
+            {d.timestamp || ''} · {d.group && 'Группа · '}{chatLabel(detailName, d.chat_id)}
+            {!d.group && <> · user <code>{d.user_id || '—'}</code></>}
+            {' · '}{resultBadge(d)}
           </div>
-          <p style={styles.meta}>
+          {d.group && <>
+            <h3>{groupSummary(d.group)}</h3>
+            {d.group.mode === 'shadow' && <p>Наблюдение: решение не исполнялось в Telegram.</p>}
+            {d.group.kind === 'legacy' && <p>Старое событие: границы групповых ходов не сохранялись.</p>}
+            {d.group.steps && <details style={styles.details} open={!hasModelTurn}>
+              <summary>Этапы хода</summary>
+              <ol>{d.group.steps.map((step, i) => <li key={i}>
+                <span style={styles.meta}>{formatTime(step.at)} · </span>
+                {stages[step.stage] || step.stage}: {reasons[step.reason] || step.reason}
+              </li>)}</ol>
+            </details>}
+            {d.group.restricted && <p style={styles.meta}>Для просмотра промпта и контекста откройте
+              Обсерваторию локально или настройте пароль панели.</p>}
+            {!hasModelTurn && !d.group.restricted && <p style={styles.meta}>Промпт и контекст этого хода не сохранены или уже недоступны.
+              Для новых ходов включите запись в настройках группы в режиме участия.</p>}
+            {hasModelTurn && !rawResponses.length && <p style={styles.meta}>Показан подготовленный запрос.
+              Ответ модели не получен.</p>}
+          </>}
+          {hasModelTurn && <p style={styles.meta}>
             {d.turn_id && <>Ход <code>{d.turn_id}</code> · </>}
-            {String(d.timing?.total ?? '—')} · Итерации {String(d.timing?.iterations ?? rawResponses.length)}
-            {d.timing?.max_iterations != null && ` / ${d.timing.max_iterations}`}
-          </p>
+            {d.timing?.total != null && <>{String(d.timing.total)} · </>}
+            Итерации {String(d.timing?.iterations ?? rawResponses.length)}
+            {d.timing?.max_iterations != null && ' / ' + String(d.timing.max_iterations)}
+          </p>}
           {initialRequest && (
             <p style={styles.meta}>
               {initialRequest.model || '—'} · {initialRequest.state} · контекст чата <code>{initialRequest.active_chat_id}</code>
             </p>
           )}
-          {d.error && (
+          {d.error && !d.group && (
             <pre style={{ ...styles.pre, color: 'var(--error)' }}>
               {d.error_code && `${d.error_code} · `}{d.error}
             </pre>
@@ -408,8 +450,8 @@ export default function PipelineViewer() {
               style={{ ...styles.chatItem, ...(activeChat === c.chat_id ? styles.chatItemActive : {}) }}
               aria-pressed={activeChat === c.chat_id} onClick={() => handleSelectChat(c.chat_id)}
             >
-              {chatLabel(c.display_name, c.chat_id)}
-              <div style={styles.chatMeta}>Ходов: {c.count} · {c.last_message?.slice(0, 40) || ''}</div>
+              {c.group && "Группа · "}{chatLabel(c.display_name, c.chat_id)}
+              <div style={styles.chatMeta}>Ходов: {c.count} · {c.group ? groupSummary(c.group) : c.last_message?.slice(0, 40) || ''}</div>
             </button>
           ))}
         </aside>
@@ -418,7 +460,7 @@ export default function PipelineViewer() {
           <div className="filters">
             <select className="chat-filter-mobile" aria-label="Чат" value={activeChat} onChange={e => handleSelectChat(e.target.value)}>
               <option value="">Все чаты</option>
-              {chats.map(c => <option key={c.chat_id} value={c.chat_id}>{chatLabel(c.display_name, c.chat_id)} ({c.count})</option>)}
+              {chats.map(c => <option key={c.chat_id} value={c.chat_id}>{c.group && "Группа · "}{chatLabel(c.display_name, c.chat_id)} ({c.count})</option>)}
             </select>
             <select aria-label="Результат хода" value={result} onChange={e => { setResult(e.target.value); setPage(1); }}>
               <option value="">Все результаты</option>
@@ -461,15 +503,13 @@ export default function PipelineViewer() {
                 <tr key={log.filename}>
                   <td className="log-time" style={{ ...styles.td, whiteSpace: 'nowrap' }}>{formatTime(log.timestamp)}</td>
                   <td className="log-chat" style={styles.td} title={log.display_name ? `${log.display_name} · ${log.chat_id}` : log.chat_id}>
-                    {chatLabel(log.display_name, log.chat_id)}
+                    {log.group && "Группа · "}{chatLabel(log.display_name, log.chat_id)}
                   </td>
-                  <td className="log-preview" style={styles.td} title={log.user_message}>
-                    <span>{log.user_message || '—'}</span>
+                  <td className="log-preview" style={styles.td} title={log.group ? groupSummary(log.group) : log.user_message}>
+                    <span>{log.group ? groupSummary(log.group) : log.user_message || '—'}</span>
                   </td>
                   <td className="log-result" style={styles.td}>
-                    <span style={{ ...styles.badge, ...(log.success ? styles.badgeSuccess : styles.badgeError) }}>
-                      {log.success ? 'Успешно' : 'Ошибка'}
-                    </span>
+                    {resultBadge(log)}
                   </td>
                   <td className="log-actions" style={styles.td}><span className="mobile-label">Действий · </span>{log.actions_count}</td>
                   <td className="log-open" style={styles.td}>
@@ -494,7 +534,7 @@ export default function PipelineViewer() {
         </div>
       </div>
 
-      {filename && <Modal title={filename} onClose={() => showLog(null)}>
+      {filename && <Modal title={filename.startsWith('group_') ? 'Ход в группе' : filename} onClose={() => showLog(null)}>
         {detailError ? <p className="notice" role="alert">Не удалось открыть лог. {detailError}</p>
           : selected?.filename === filename ? renderDetail() : <p role="status">Загружаем ход…</p>}
       </Modal>}

@@ -1,4 +1,13 @@
 .groups { max-width: 1080px; display: grid; gap: 20px; }
+.groups [hidden] { display: none !important; }
+.gp-global, .gp-details { display: grid; gap: 14px; min-width: 0; }
+.gp-buttons { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.gp-status { border-top: 1px solid var(--border); padding-top: 16px; }
+.gp-status > div:first-child { flex: 1 1 260px; }
+.gp-status p { margin-top: 6px; }
+.groups .gp-fold { display: block; }
+.groups .gp-fold > summary { color: var(--accent); }
+.groups .gp-fold > h3 { margin-top: 16px; }
 .groups h1 { font-size: 26px; }
 .groups h2 { font-size: 18px; }
 .groups h3 { font-size: 15px; margin-top: 6px; }
@@ -43,7 +52,7 @@
 .groups td small { display: block; font-size: 11px; }
 .groups summary { font-size: 14px; font-weight: 600; }
 .groups details[open] summary { margin-bottom: 12px; }
-.groups details dl div { display: flex; justify-content: space-between; align-items: baseline; }
+.groups details dl:not(.gp-fields) div { display: flex; justify-content: space-between; align-items: baseline; }
 .gp-usage { display: grid; font-size: 13px; }
 .gp-usage span { display: flex; justify-content: space-between; }
 .gp-usage progress { width: 100%; height: 8px; margin: 5px 0; accent-color: var(--accent); }

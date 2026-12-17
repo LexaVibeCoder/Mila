@@ -16,6 +16,7 @@ from core import db
 from core.groups.attention import awake
 from core.groups.policy import Policy, Provider
 from core.groups.schema import add_columns
+from core.llm.chatgpt_auth import ChatGPTError
 from core.local_time import now_local
 
 
@@ -156,6 +157,16 @@ async def call(policy: Policy, provider: Provider, request, *, queued: float = 0
         raise
     except (TimeoutError, httpx.TimeoutException):
         status = "timeout"
+    except ChatGPTError as exc:
+        # The plan transport already enforces its account-wide cooldown. Keep
+        # the same group-level budget and content-free outcomes as the API.
+        if exc.status == 429:
+            status = "rate_limited"
+            pause = _retry_after(exc.retry_after or 60)
+        elif exc.status in (401, 403):
+            status = "access_denied"
+        else:
+            status = "provider_error"
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code == 429:
             status = "rate_limited"

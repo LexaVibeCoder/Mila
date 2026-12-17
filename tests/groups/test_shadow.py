@@ -62,8 +62,8 @@ async def test_shadow_errors_have_no_payload(shadow, database, telegram):
     for mid in (1, 2, 3):
         await shadow.resolve(shadow.bot.app, telegram(mid))
         await drain(shadow.decisions)
-    rows = [tuple(r) for r in database.execute("SELECT * FROM group_log WHERE stage='liquid' ORDER BY id")]
-    assert [r[-1] for r in rows] == ["missing_key", "error", "error"]
+    rows = [dict(r) for r in database.execute("SELECT * FROM group_log WHERE stage='liquid' ORDER BY id")]
+    assert [r["reason"] for r in rows] == ["missing_key", "error", "error"]
     assert "canary" not in str(rows)
     await shadow.close()
 

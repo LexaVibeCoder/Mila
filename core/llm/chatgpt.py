@@ -85,10 +85,12 @@ def _content(content):
     return result
 
 
-def _payload(model, messages, tools, choice, effort):
+def _payload(model, messages, tools, choice, effort, *, structured=False):
     items = [{"role": "developer" if msg["role"] == "system" else msg["role"],
               "content": _content(msg.get("content"))} for msg in messages]
     payload = {"model": model, "input": items, "store": False, "stream": True}
+    if structured:
+        payload["text"] = {"format": {"type": "json_object"}}
     # The legacy role default is "none", rejected by Sol and Astra.
     if effort and effort != "none":
         payload["reasoning"] = {"effort": effort}
@@ -104,6 +106,7 @@ def _payload(model, messages, tools, choice, effort):
 
 def _result(response, attempts):
     text, calls = [], []
+    refused = False
     for item in response["output"]:
         if item["type"] == "function_call":
             if item.get("namespace") not in (None, "mila") or item.get("status") == "incomplete":
@@ -114,12 +117,16 @@ def _result(response, attempts):
             ))
         elif item["type"] == "message":
             for part in item["content"]:
-                if part["type"] == "output_text":
+                # Intermediate commentary is neither a public reply nor text
+                # that should invalidate an otherwise standalone tool call.
+                if part["type"] == "output_text" and item.get("phase") != "commentary":
                     text.append(part["text"])
                 elif part["type"] == "refusal":
+                    refused = True
                     text.append(part["refusal"])
     usage = response.get("usage") or {}
     return {
+        **({"refusal": True} if refused else {}),
         "role": "assistant", "thoughts": "".join(text), "tool_calls": calls or None,
         "finish_reason": "tool_calls" if calls else "stop", "reasoning": "",
         "provider": {
@@ -159,13 +166,13 @@ async def _stream(response: httpx.Response) -> dict:
     raise ChatGPTError("Поток ChatGPT прервался.", 502, reason="unavailable")
 
 
-async def generate(model, messages, tools, choice, effort, timeout):
+async def generate(model, messages, tools, choice, effort, timeout, *, structured=False):
     """Run one complete Responses request, honoring the shared cooldown."""
     started = time.monotonic()
     key = None
     try:
         key, token = await asyncio.to_thread(auth.access, inference=True)
-        payload = _payload(model, messages, tools, choice, effort)
+        payload = _payload(model, messages, tools, choice, effort, structured=structured)
         async with httpx.AsyncClient(timeout=timeout) as client:
             async with client.stream("POST", auth.RESOURCE + "/responses", json=payload,
                                      headers={"Authorization": f"Bearer {token}",

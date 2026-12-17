@@ -103,9 +103,11 @@ class GroupController:
         if (not route or route.telegram_group_id != notice.primary.route.telegram_group_id
                 or route.kind != notice.primary.route.kind):
             return "access_denied"
-        if not focus.enter(self, notice):
+        visit = focus.enter(self, notice)
+        if not visit:
             return "cancelled"
         self.focus_changed.set()
+        await self._read_preview(notice, visit)
         return "enter_dialog"
 
     async def brush_off(self, notice, args):
@@ -114,7 +116,34 @@ class GroupController:
         plan = plan_brush_off(self, notice, args)
         if not plan:
             return "grant_denied"
-        return await deliver_group(self, plan)
+        outcome = await deliver_group(self, plan)
+        # A pending TDLib message has a real temporary ID; unknown is not acceptance.
+        if outcome in ("pending", "confirmed"):
+            await self._read_preview(notice)
+        return outcome
+
+    async def _read_preview(self, notice, visit=None):
+        """Acknowledge only lines shown on entry or an accepted one-off answer."""
+        from core.groups import audience
+        from core.groups.queue import focus_snapshot
+        from core.tg_adapter import mark_group_read
+
+        policy = notice.primary.policy
+        if not notice.displayed or not policy.active:
+            return
+
+        def current():
+            if self.stopped or not attention.awake():
+                return False
+            if visit is None:
+                return focus_snapshot() == notice.focus and notice.valid(self)
+            # Entry consumes the notification, so its original token is no longer valid.
+            with closing(db.get_conn()) as conn:
+                return visit.current(conn) and all(
+                    audience.permits_original(conn, policy, event) for event in notice.displayed)
+
+        published = await mark_group_read(self.bot.app, notice.key, notice.displayed, current=current)
+        self.record(notice.primary, "read", "published" if published else "internal", turn_id=notice.token)
 
     def member_update(self, client, update):
         """Ignore private, unconfigured and shadow membership updates."""
@@ -282,9 +311,9 @@ class GroupController:
         """Send a single, metered decision without a fallback model."""
         return await budget.evaluate(signal, state)
 
-    def record(self, signal: attention.Signal, stage: str, reason: str):
+    def record(self, signal: attention.Signal, stage: str, reason: str, *, turn_id: str | None = None):
         """Receive a structured outcome without producing a transcript."""
-        audit.record(signal, stage, reason)
+        audit.record(signal, stage, reason, turn_id=turn_id)
 
     def _existing(self, chat: str, mid: str, *, include_parent: bool = False):
         for shadow in (False, True):

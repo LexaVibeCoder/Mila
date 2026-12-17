@@ -290,13 +290,18 @@ class Scenario(Simulator):
                 self._submit("main", event, work.main)
         elif decision == "enter_dialog":
             self._set_focus(event.conversation)
+            if event.conversation not in self._private:
+                self.tdlib.read(event.conversation, event.message_id)
         elif decision == "send_message":
             chat = event.conversation
-            if chat == self._focus or chat in self._private:
+            brush_off = chat != self._focus and chat not in self._private
+            if not brush_off:
                 self.tdlib.read(chat, event.message_id)
             text = work.outcome.text
             assert text is not None
             self.tdlib.deliver(chat, f"out-{work.request.request_id}", text)
+            if brush_off:
+                self.tdlib.read(chat, event.message_id)
 
 
 def three_chat_scenario() -> Scenario:

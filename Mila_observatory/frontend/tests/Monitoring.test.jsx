@@ -130,3 +130,42 @@ it('edits individual live needs and restores their automatic values', async () =
   expect(api.updateManualNeeds).toHaveBeenLastCalledWith({ fatigue: null });
   expect(tree()).not.toContain('Вручную');
 });
+
+it('opens a group turn in the common journal with its prompt and context', async () => {
+  const turn = {
+    filename: 'group_abc', display_name: 'Alpha', chat_id: '-10', success: true, actions_count: 0,
+    group: { kind: 'dialog', topic: '3', status: 'success', mode: 'active', decision: 'silence', outcome: 'silence' },
+  };
+  api.getPipelineChats.mockResolvedValue({ items: [{ ...turn, count: 1 }] });
+  api.getPipelineLogs.mockResolvedValue({ items: [turn], total: 1 });
+  api.getPipelineLog.mockResolvedValue({ filename: turn.filename, data: {
+    ...turn, system_prompt: 'group example prompt', llm_messages: [{ role: 'user', content: 'group example context' }],
+    llm_iterations: [{ iteration: 1, model: 'test-model', action_count: 0, tools: ['reply_in_group'] }],
+    raw_llm_responses: [{ thoughts: '', tool_calls: [] }],
+  } });
+  await act(async () => { view = create(<MemoryRouter><PipelineViewer /></MemoryRouter>); });
+  expect(tree()).toContain('Беседа · Тема 3 · молчание');
+  await act(async () => {
+    view.root.findByProps({ 'aria-label': 'Чат' }).props.onChange({ target: { value: '-10' } });
+  });
+  expect(api.getPipelineLogs).toHaveBeenLastCalledWith(1, 20, undefined, '-10');
+  await act(async () => view.root.findAllByType('button').find(b => b.props.children === 'Открыть').props.onClick());
+  expect(api.getPipelineLog).toHaveBeenCalledWith(turn.filename);
+  for (const text of ['Ход в группе', 'group example prompt', 'group example context', 'test-model', 'reply_in_group']) {
+    expect(tree()).toContain(text);
+  }
+});
+
+it('does not imply execution or invent model data in an observation', async () => {
+  const group = { kind: 'legacy', topic: '0', mode: 'shadow', status: 'success', outcome: 'send_message',
+    steps: [{ at: '2026-01-01T10:00:00Z', stage: 'choice', reason: 'send_message' }] };
+  api.getPipelineChats.mockResolvedValue({ items: [] });
+  api.getPipelineLogs.mockResolvedValue({ items: [], total: 0 });
+  api.getPipelineLog.mockResolvedValue({ filename: 'group_xyz', data: { group, chat_id: '-10', success: true } });
+  await act(async () => {
+    view = create(<MemoryRouter initialEntries={['/pipeline?log=group_xyz']}><PipelineViewer /></MemoryRouter>);
+  });
+  expect(tree()).toContain('решение не исполнялось');
+  expect(tree()).toContain('Промпт и контекст этого хода не сохранены');
+  expect(tree()).not.toContain('Итерации LLM');
+});

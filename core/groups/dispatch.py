@@ -8,7 +8,7 @@ from dataclasses import replace
 from datetime import datetime
 
 from core import db
-from core.groups import audience, bookmarks, inbox, liquid
+from core.groups import audience, bookmarks, inbox, liquid, turns
 from core.groups.queue import focus_snapshot
 from core.groups.tokens import shorten
 from core.local_time import local_zone, now_local
@@ -72,7 +72,8 @@ def preview(controller, notice, occupation: dict):
     tail = sorted((line for line in lines if line != event), key=lambda x: x.seq)[-2:]
     # Bind the grant to the exact extra revisions shown, without consuming new notices.
     extras = tuple(line for line in tail if not any(s.event == line for s in notice.signals))
-    return replace(notice, clarifications=extras), {
+    displayed = tuple(sorted((event, *tail), key=lambda e: e.seq))
+    return replace(notice, clarifications=extras, displayed=displayed), {
         "occupation": occupation, "chat_alias": notice.alias,
         "group": shorten(route.title or "", 100), "topic": shorten(route.topic_name or "", 80),
         "reason": signal.reason, "new_count": len(new_ids),
@@ -81,7 +82,7 @@ def preview(controller, notice, occupation: dict):
         "lines": [{"author": "Мила" if line.author_kind == "self" else shorten(line.author_name or "участник", 60),
                    "time": datetime.fromtimestamp(line.sent, local_zone()).isoformat(timespec="minutes"),
                    "text": shorten(line.body, 300), "trigger": line == event}
-                  for line in sorted((event, *tail), key=lambda e: e.seq)],
+                  for line in displayed],
     }
 
 
@@ -113,7 +114,7 @@ async def dispatch(controller) -> bool:
     if notice is None:
         return False
     for signal in notice.signals:
-        controller.record(signal, "notification", "shown")
+        controller.record(signal, "notification", "shown", turn_id=notice.token)
     outcome = "internal_error"
     stage = "choice"
     try:
@@ -132,12 +133,12 @@ async def dispatch(controller) -> bool:
                 outcome = "covered" if focus_snapshot()[:2] == notice.key.ids else "requeue"
             elif choice == "enter_dialog":
                 for signal in notice.signals:
-                    controller.record(signal, "choice", choice)
+                    controller.record(signal, "choice", choice, turn_id=notice.token)
                 stage = "focus"
                 outcome = await controller.enter(notice)
             elif choice == "send_message":
                 for signal in notice.signals:
-                    controller.record(signal, "choice", choice)
+                    controller.record(signal, "choice", choice, turn_id=notice.token)
                 stage = "delivery"
                 outcome = await controller.brush_off(notice, args)
             else:
@@ -148,7 +149,8 @@ async def dispatch(controller) -> bool:
     finally:
         notices.finish(notice, outcome)
         for signal in notice.signals:
-            controller.record(signal, stage, outcome)
+            controller.record(signal, stage, outcome, turn_id=notice.token)
+        turns.save(notice.primary.policy, notice.token, notice.attempts, notice.displayed)
     return True
 
 

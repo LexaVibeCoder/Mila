@@ -1,4 +1,4 @@
-"""One isolated OpenAI-compatible request, without a conversation or a fallback."""
+"""One isolated model request, without shared conversation state or a fallback."""
 from __future__ import annotations
 
 from urllib.parse import urlsplit
@@ -6,9 +6,29 @@ from urllib.parse import urlsplit
 import httpx
 
 from config import normalize_api_base, settings
+from core.groups import audit
 from core.groups.budget import CallDenied
 
 QUIET_STOP = "<|no_reply|>"
+
+
+async def _plan(config, messages, tools, usage, *, structured):
+    """Use only the authorized account, without the private pipeline's API fallback."""
+    from core.llm import chatgpt
+
+    model = config.get("model") or settings.MAIN_LLM_MODEL
+    effort = config.get("reasoning_effort")
+    if not structured:
+        audit.request(messages, tools, model=model, reasoning_effort=None if effort == "none" else effort)
+    result = await chatgpt.generate(model, messages, tools, "auto", effort, timeout=30, structured=structured)
+    usage(result["provider"].get("usage") or {})
+    if result.get("refusal"):
+        raise CallDenied("invalid_response")
+    if result["finish_reason"] not in ("stop", "tool_calls"):
+        raise CallDenied("incomplete")
+    # single_action validates plain dictionaries, not the SDK's tool objects.
+    return {"content": result["thoughts"],
+            "tool_calls": [call.model_dump() for call in result.get("tool_calls") or []]}
 
 
 async def complete(messages: list, tools: list, usage, *, limit=512, client=None, analyzer=None, night=False, structured=False) -> dict:
@@ -25,6 +45,8 @@ async def complete(messages: list, tools: list, usage, *, limit=512, client=None
         from core.media_models import analyzer_api_key
         key = analyzer_api_key(analyzer)
         config = analyzer.model_dump()
+    if not night and analyzer is None and config.get("provider") == "chatgpt":
+        return await _plan(config, messages, tools, usage, structured=structured)
     if config.get("provider", "api") != "api":
         raise CallDenied("unsupported_provider")
     if not key.strip():
@@ -55,6 +77,10 @@ async def complete(messages: list, tools: list, usage, *, limit=512, client=None
             payload["reasoning"] = {"effort": effort}
         else:
             payload["reasoning_effort"] = effort
+
+    if not night and analyzer is None and not structured:
+        audit.request(payload["messages"], tools, model=payload["model"], max_tokens=payload["max_tokens"],
+                      temperature=payload["temperature"], reasoning_effort=effort)
 
     async def send(session):
         response = await session.post(base.rstrip("/") + "/chat/completions",

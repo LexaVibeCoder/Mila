@@ -8,7 +8,7 @@ from dataclasses import replace
 from datetime import datetime
 
 from core import db
-from core.groups import audience, bookmarks, inbox, liquid, turns
+from core.groups import audience, bookmarks, inbox, initiative, liquid, turns
 from core.groups.queue import focus_snapshot
 from core.groups.tokens import shorten
 from core.local_time import local_zone, now_local
@@ -41,12 +41,20 @@ def preview(controller, notice, occupation: dict):
         # visible incoming lines since the first signal, including unrelated ones.
         new_ids = thread.copy()
         rows = inbox.timeline(conn, notice.key, after=min(line.seq for line in lines))
-        relationships, initiative = liquid._relationships(
+        relationships, can_initiate = liquid._relationships(
             signal.policy, {event.author_id: "caller"}, str(controller.bot.me.id))
-        if initiative:
+        quiet = signal.reason == "quiet_initiative"
+        if quiet:
+            # Never hydrate older or private messages. The quiet grant is bound
+            # to the same recent, audience-verified group originals.
+            for row in initiative.recent(conn, signal.policy, event):
+                if row.message_id not in thread:
+                    lines.append(row)
+                    thread.add(row.message_id)
+        elif can_initiate:
             history = inbox.timeline(conn, notice.key, through=event.seq-1,
                                      before_id=event.message_id, limit=5)
-            initiative = liquid.ongoing(event, (r for r in history
+            can_initiate = liquid.ongoing(event, (r for r in history
                                         if audience.permits_original(conn, signal.policy, r)))
         for row in rows:
             if not row.candidate or not audience.permits_original(conn, signal.policy, row):
@@ -58,7 +66,7 @@ def preview(controller, notice, occupation: dict):
                 thread.add(row.message_id)
         # A question such as "which one?" needs its subject. Never guess a missing parent
         # from a different branch. The caller and subsequent corrections retain priority.
-        if len(lines) < 3:
+        if not quiet and len(lines) < 3:
             earlier = ((inbox.message(conn, notice.key, event.parent_id),) if event.parent_id
                        else bookmarks.anchors(conn, event))
             for row in earlier:
@@ -77,7 +85,7 @@ def preview(controller, notice, occupation: dict):
         "occupation": occupation, "chat_alias": notice.alias,
         "group": shorten(route.title or "", 100), "topic": shorten(route.topic_name or "", 80),
         "reason": signal.reason, "new_count": len(new_ids),
-        "closeness": relationships.get("caller", "unknown"), "initiative": initiative,
+        "closeness": relationships.get("caller", "unknown"), "initiative": can_initiate,
         "group_type": relationships["group"],
         "lines": [{"author": "Мила" if line.author_kind == "self" else shorten(line.author_name or "участник", 60),
                    "time": datetime.fromtimestamp(line.sent, local_zone()).isoformat(timespec="minutes"),
@@ -86,19 +94,27 @@ def preview(controller, notice, occupation: dict):
     }
 
 
+def _tools(notice):
+    tools = notification_tools(notice.alias, writable=notice.primary.route.can_send)
+    if notice.primary.reason == "quiet_initiative":
+        # A thought after silence is either one short new topic or no action.
+        # It is not a request from a participant and must not seize focus.
+        tools = [tool for tool in tools if tool["function"]["name"] == "send_message"]
+    return tools
+
+
 async def choose(controller, notice, packet):
     """Freeze tools at selection and validate again before handing over the action."""
-    route = notice.primary.route
     if not notice.valid(controller):
         return "cancelled", {}
-    tools = notification_tools(notice.alias, writable=route.can_send)
+    tools = _tools(notice)
     if not tools:
         return "forbidden_tool", {}
     from core.pipeline import ThinkPipeline
     choice, args = await ThinkPipeline.group_notification(notice, packet, tools)
     if not notice.valid(controller):
         return "cancelled", {}
-    current = notification_tools(notice.alias, writable=route.can_send)
+    current = _tools(notice)
     if choice in ("enter_dialog", "send_message") and not any(
             t["function"]["name"] == choice for t in current):
         return "forbidden_tool", {}
@@ -157,8 +173,18 @@ async def dispatch(controller) -> bool:
 async def run(controller):
     """One selector per account. Yield between actions to waiting private workers."""
     notices = controller.notices
+    loop = asyncio.get_running_loop()
+    next_quiet = 0.0
     while not controller.stopped:
         notices.changed.clear()
+        if not notices.routes and loop.time() >= next_quiet:
+            # Pace the quiet scan across the account. Ordinary invitations retain
+            # priority, rather than issuing a wave of proactive requests at once.
+            next_quiet = loop.time() + initiative.CHECK_INTERVAL
+            try:
+                await initiative.review(controller)
+            except Exception as exc:
+                log.error("Group initiative deferred (%s)", type(exc).__name__)
         if notices.routes:
             try:
                 if await dispatch(controller):
@@ -167,6 +193,6 @@ async def run(controller):
             except Exception as exc:
                 log.error("Group invitation failed (%s)", type(exc).__name__)
         try:
-            await asyncio.wait_for(notices.changed.wait(), 1 if notices.routes else None)
+            await asyncio.wait_for(notices.changed.wait(), 1 if notices.routes else initiative.CHECK_INTERVAL)
         except TimeoutError:
             pass

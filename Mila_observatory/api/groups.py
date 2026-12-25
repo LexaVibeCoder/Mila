@@ -13,7 +13,7 @@ from core.chat_deletion import disable_group
 from core.events import ConversationKey
 from core.groups import audit, community, focus
 from core.groups.policy import (GroupDefaults, GroupOptions, configure_group, group_defaults,
-                                policy_for, read_options, resume_topic)
+                                participation_options, policy_for, read_options, resume_topic)
 from Mila_observatory import runtime
 from Mila_observatory.api.group_memory import router as memory_router
 
@@ -114,7 +114,7 @@ def list_groups():
             ORDER BY a.chat_id
         """).fetchall()
         groups = [_group(conn, row, visit, now) for row in rows]
-    return {"defaults": defaults, "version": version, "template": GroupOptions(),
+    return {"defaults": defaults, "version": version, "template": participation_options(),
             "providers": _providers(defaults), "groups": groups}
 
 
@@ -124,10 +124,14 @@ def change_defaults(edit: DefaultsEdit):
     try:
         with closing(db.get_conn()) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
+            old, before = group_defaults()
             version = runtime.runtime_config.set_group_defaults(
                 edit.options.model_dump(), expected_version=edit.expected_version)
-            for chat, in conn.execute("SELECT chat_id FROM group_access").fetchall():
-                focus.revoke(conn, chat, "disabled" if edit.options.mode == "off" else "policy_changed")
+            scope = () if old.external and not edit.options.external else None
+            for chat, local in conn.execute("SELECT chat_id,version FROM group_access").fetchall():
+                keep = (f"{before}:{local}", f"{version}:{local}")
+                focus.revoke(conn, chat, "disabled" if edit.options.mode == "off" else "policy_changed",
+                             journal_versions=keep, readable_topics=scope)
         return {"version": version}
     except ValueError:
         raise HTTPException(409, "Настройки уже изменились. Обновите список.") from None

@@ -174,14 +174,29 @@ def renew(visit: Visit, now: float):
         """, (now+900, visit.generation, now)).rowcount)
 
 
-def revoke(conn, chat_id: str, reason: str) -> None:
+def revoke(conn, chat_id: str, reason: str, *, journal_versions: tuple[str, str] | None = None,
+           readable_topics: tuple[str, ...] | None = None) -> None:
     """Cancel live capabilities in the same transaction as the policy change."""
     from core.groups import audit
     audit.finish_waiting(conn, chat_id)
     notices.purge(conn, chat_id)
     for table in ("group_cooldowns", "group_missed", "group_bookmarks", "group_holds",
-                  "group_queue_depth", "group_turn_details"):
+                  "group_queue_depth"):
         conn.execute(f"DELETE FROM {table} WHERE chat_id=?", (chat_id,))
+    if journal_versions is None:
+        conn.execute("DELETE FROM group_turn_details WHERE chat_id=?", (chat_id,))
+    else:
+        # A purely operational edit rotates live grants, not the audience of old
+        # details. Carry forward only a still-current read grant, never a stale one.
+        import json
+        old, new = journal_versions
+        scope = json.dumps(readable_topics) if readable_topics is not None else None
+        conn.execute("""
+            UPDATE group_turn_details AS detail SET read_version=?
+            WHERE chat_id=? AND coalesce(read_version,(SELECT policy_version FROM group_log
+                  WHERE id=detail.log_id))=?
+              AND (? IS NULL OR topic_id IN (SELECT value FROM json_each(?)))
+        """, (new, chat_id, old, scope, scope))
     conn.execute("UPDATE group_visits SET routed=1 WHERE chat_id=?", (chat_id,))
     row = conn.execute("SELECT generation FROM presence_state WHERE id=1 AND focus_chat_id=? "
                        "AND focus_topic_id IS NOT NULL", (chat_id,)).fetchone()

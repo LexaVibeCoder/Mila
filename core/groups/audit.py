@@ -12,7 +12,7 @@ from core.groups.schema import add_columns
 STAGES = {"event", "route", "liquid", "community", "notification", "choice", "focus", "turn", "delivery",
           "read", "night", "memory", "recovery"}
 CODES = set("""
-    boundary close_circle morning
+    boundary close_circle morning quiet_initiative
     mute_chat stay_in_group enter_rest review_timeout silent_timeout idle rebuild published internal incoming overload service own excluded muted sleep blocked mention reply_to_self background focused
     ignore look reply error cancelled capacity expired superseded focus_changed album coalesced
     duplicate merged queued shown silence_pause silence plain_text conflicting_actions
@@ -54,16 +54,21 @@ def install(conn):
     with conn:
         conn.execute("BEGIN IMMEDIATE")
         add_columns(conn, "group_log", turn_id="TEXT")
+        add_columns(conn, "group_turn_details", read_version="TEXT")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_group_turn ON group_log(turn_id,id) WHERE turn_id IS NOT NULL")
 
 
 def trace(signal):
     """Link stages including a restored signal. Volatile shadow sequences may restart."""
-    return uuid.uuid5(uuid.NAMESPACE_OID, repr((signal.policy.mode, signal.policy.version,
-                       signal.event.key.ids, signal.event.received, signal.event.seq))).hex
+    parts = (signal.policy.mode, signal.policy.version, signal.event.key.ids,
+             signal.event.received, signal.event.seq)
+    # A quiet follow-up on an earlier message is not that message's original event.
+    if signal.reason == "quiet_initiative":
+        parts += ("quiet_initiative",)
+    return uuid.uuid5(uuid.NAMESPACE_OID, repr(parts)).hex
 
 
-# Bound only while one opted-in group's main model is invoked. Never accept
+# Bound only while one active group's main model is invoked. Never accept
 # a transport payload, headers, provider-specific metadata or private history.
 _current_request: ContextVar[dict | None] = ContextVar("group_journal_request", default=None)
 

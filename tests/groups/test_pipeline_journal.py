@@ -31,14 +31,8 @@ async def journal(database, tmp_path, monkeypatch):
 
 @pytest.fixture
 def capture(invitation, bot, database):
-    """Changing access revokes the first queued notification. Request a fresh one."""
-    options = invitation.policy.options.model_copy(update={"journal_details": True})
-    configure_group("-10", options)
-    signal = replace(invitation, policy=policy_for(invitation.policy.key))
-    assert bot.groups.notices.enqueue(signal) == "queued"
-    with database:
-        database.execute("UPDATE group_notices SET ready=0")
-    return signal
+    """No setup flag: every authorized active turn captures its visible context."""
+    return invitation
 
 
 async def test_mixed_journal_filters_and_history(journal, invitation, tmp_path, database):
@@ -75,14 +69,14 @@ async def test_mixed_journal_filters_and_history(journal, invitation, tmp_path, 
     assert (await journal.get("logs")).json()["items"] == [file]
 
 
-async def test_without_consent_no_transcript(journal, invitation, database, bot, monkeypatch):
+async def test_default_captures_visible_context(journal, invitation, database, bot, monkeypatch):
     monkeypatch.setattr(models, "complete", AsyncMock(return_value={"content": ""}))
     assert await dispatch.dispatch(bot.groups)
     turn, = (await journal.get("logs")).json()["items"]
     assert turn["group"]["decision"] == "silence" and turn["success"]
     detail = await journal.get("logs/" + turn["filename"])
-    assert "line-7" not in detail.text and "llm_messages" not in detail.text
-    assert not database.execute("SELECT 1 FROM group_turn_details").fetchone()
+    assert "line-7" in detail.text and "llm_messages" in detail.text
+    assert database.execute("SELECT 1 FROM group_turn_details").fetchone()
 
 
 async def test_two_turns_on_one_invitation_and_one_turn_per_batch(journal, capture, database, bot, monkeypatch):
@@ -175,7 +169,7 @@ async def test_revoke_or_expire(journal, capture, bot, database, monkeypatch, re
     assert "line-7" in detail["user_message"] and "canary" not in str(detail)
     assert not detail["raw_llm_responses"]
     if reason == "disable":
-        configure_group("-10", capture.policy.options.model_copy(update={"journal_details": False}))
+        configure_group("-10", capture.policy.options.model_copy(update={"mode": "off"}))
     elif reason == "evict":
         with database:
             inbox.prune(database, now=time.time()+7*3600)
@@ -185,7 +179,8 @@ async def test_revoke_or_expire(journal, capture, bot, database, monkeypatch, re
         assert "line-7" not in (await journal.get(path)).text
         with database:
             audit.prune(database, time.time())
-    assert not database.execute("SELECT 1 FROM group_turn_details").fetchone()
+    retained = database.execute("SELECT 1 FROM group_turn_details").fetchone()
+    assert bool(retained) == (reason == "disable")  # Pause hides; expiry/forgetting remove.
     assert "line-7" not in (await journal.get(path)).text
 
 
@@ -204,3 +199,51 @@ async def test_shadow_never_persists_context(journal, capture, database, runtime
     assert "llm_messages" not in (await journal.get("logs/" + row["filename"])).text
     assert not database.execute("SELECT 1 FROM group_turn_details").fetchone()
     await bot.groups.close()
+
+async def test_budget_and_discovery_edits_preserve_current_journal(journal, api, capture, bot, monkeypatch):
+    monkeypatch.setattr(models, "complete", AsyncMock(return_value={"content": ""}))
+    assert await dispatch.dispatch(bot.groups)
+    turn, = (await journal.get("logs")).json()["items"]
+    path = "logs/" + turn["filename"]
+    assert "line-7" in (await journal.get(path)).text
+    before = (await api.get(str(api.base_url).rstrip("/"))).json()
+    group, = before["groups"]
+    options = dict(group["options"], sends_per_minute=1, journal_details=False)
+    assert (await api.put("-10", json={"options": options, "expected_version": group["version"]})).is_success
+    assert "line-7" in (await journal.get(path)).text
+    defaults = dict(before["defaults"], auto_add=True)
+    assert (await api.put("defaults", json={"options": defaults, "expected_version": before["version"]})).is_success
+    assert "line-7" in (await journal.get(path)).text
+    assert (await api.post("-10/stop")).is_success
+    detail = await journal.get(path)
+    assert detail.is_success and "line-7" not in detail.text
+    page = (await api.get(str(api.base_url).rstrip("/"))).json()
+    group, = page["groups"]
+    resume = dict(group["options"], mode="active")
+    assert (await api.put("-10", json={"options": resume, "expected_version": group["version"]})).is_success
+    assert "line-7" in (await journal.get(path)).text
+    # Unlike a pause, revoking and later re-granting main access cannot resurrect
+    # the stale read grant. The turn itself is still listed in the journal.
+    for providers in ([], resume["providers"]):
+        current = (await api.get(str(api.base_url).rstrip("/"))).json()["groups"][0]
+        edit = {"options": dict(resume, providers=providers), "expected_version": current["version"]}
+        assert (await api.put("-10", json=edit)).is_success
+        safe = await journal.get(path)
+        assert safe.is_success and "line-7" not in safe.text
+
+
+async def test_cancelled_dialog_is_recorded(journal, capture, bot, monkeypatch):
+    assert focus.enter(bot.groups, bot.groups.notices.take())
+    started, hold = asyncio.Event(), asyncio.Event()
+
+    async def blocked(*args, **kwargs):
+        started.set()
+        await hold.wait()
+
+    monkeypatch.setattr(models, "complete", blocked)
+    task = asyncio.create_task(bot.groups.dialog.step())
+    await asyncio.wait_for(started.wait(), 2)
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    turn, = (await journal.get("logs")).json()["items"]
+    assert turn["group"]["kind"] == "dialog" and turn["group"]["outcome"] == "cancelled"

@@ -141,8 +141,9 @@ class RuntimeConfig:
             **{section: dict.fromkeys(fields) for section, fields in MODEL_ENV_FIELDS.items()},
             "media_analyzers": {},
             "saved_models": [],
-            "groups": {"mode": "off", "external": False, "decision_model": "liquid/d1.3-ultra"},
+            "groups": {"mode": "off", "external": False, "auto_add": False, "decision_model": "liquid/d1.3-ultra"},
             "group_version": "initial",
+            "group_auto_since": None,
             # Tools (enabled/disabled)
             # silence is legacy (empty content = silence now), kept for compat.
             "tools": {
@@ -279,7 +280,7 @@ class RuntimeConfig:
             candidate = deepcopy(self._config)
             for key, value in self._strip_secret_updates(updates, prefix).items():
                 full_key = f"{prefix}.{key}" if prefix else key
-                if full_key.split(".", 1)[0] in {"media_analyzers", "saved_models", "groups", "group_version"}:
+                if full_key.split(".", 1)[0] in {"media_analyzers", "saved_models", "groups", "group_version", "group_auto_since"}:
                     continue  # Managed by dedicated model endpoints.
                 self._deep_set(candidate, full_key, deepcopy(value))
             self._publish(candidate, updated_by)
@@ -309,6 +310,12 @@ class RuntimeConfig:
             if expected_version is not None and self.group_defaults()[1] != expected_version:
                 raise ValueError("Access changed")
             candidate = deepcopy(self._config)
+            previous = candidate["groups"]
+            if validated.mode == "active" and validated.auto_add:
+                if not (previous.get("mode") == "active" and previous.get("auto_add") and candidate.get("group_auto_since")):
+                    candidate["group_auto_since"] = int(now_local().timestamp())
+            else:
+                candidate["group_auto_since"] = None
             candidate["groups"] = validated.model_dump()
             candidate["group_version"] = uuid.uuid4().hex
             self._publish(candidate, "observatory")
@@ -388,6 +395,7 @@ class RuntimeConfig:
                     return False
                 self._config["groups"] = {}
                 self._config["group_version"] = "initial"
+                self._config["group_auto_since"] = None
                 # Deep merge saved into defaults
                 self._deep_merge(self._config, saved)
                 self._drop_secret_keys()

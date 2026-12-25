@@ -45,7 +45,31 @@ def init_groups(conn: sqlite3.Connection) -> None:
                 member_status="TEXT NOT NULL DEFAULT 'member'", public_name="TEXT",
                 observed_via="TEXT", roster_seen="REAL", first_seen="REAL", last_seen="REAL")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_members_user ON chat_members(user_id, chat_id)")
-    add_columns(conn, "group_access", options="TEXT NOT NULL DEFAULT '{}'")
+    add_columns(conn, "group_access", options="TEXT NOT NULL DEFAULT '{}'", auto_first_message="TEXT")
+    # Old clients serialized the previous finite presets indistinguishably from manual
+    # caps. Reset both exactly once on upgrade; never reset new explicit limits on boot.
+    conn.execute("CREATE TABLE IF NOT EXISTS group_policy_migrations (name TEXT PRIMARY KEY)")
+    if conn.execute("INSERT OR IGNORE INTO group_policy_migrations VALUES('optional_caps_v1')").rowcount:
+        import json
+        from core.groups.policy import GroupOptions
+
+        for chat, mode, raw in conn.execute("SELECT chat_id,mode,options FROM group_access").fetchall():
+            try:
+                options = json.loads(raw)
+                GroupOptions(mode=mode, **options)
+                # Nullable operational caps are new. A previously malformed
+                # null must not be interpreted as permission to operate.
+                if (("sends_per_minute" in options and options["sends_per_minute"] is None)
+                        or any(name != "usd" and value is None
+                               for name, value in options.get("limits", {}).items())):
+                    raise ValueError("Invalid legacy caps")
+            except (TypeError, ValueError):
+                # Preserve the malformed blob and all history for operator
+                # review, but keep the failed policy disabled after migration.
+                conn.execute("UPDATE group_access SET mode='off' WHERE chat_id=?", (chat,))
+                continue
+            conn.execute("UPDATE group_access SET options=json_remove(options,'$.limits','$.sends_per_minute')"
+                         " WHERE chat_id=?", (chat,))
     add_columns(conn, "chats", chat_kind="TEXT NOT NULL DEFAULT 'private'")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_chat_kind ON chats(chat_kind, chat_id)")
     # Name rowid explicitly: portrait cursors must retain their original ordering.

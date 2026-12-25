@@ -247,7 +247,8 @@ async def _fetch_parents(controller, visit, through):
         rows, selected, _, _ = _sources(conn, visit, through, controller.bot.me)
         known = {e.message_id for e in [*rows, *selected]}
         missing = list(dict.fromkeys(e.parent_id for e in reversed(selected) if e.parent_id and
-                       e.parent_id not in known and not inbox.deleted(conn, visit.key, e.parent_id)))[:8]
+                       int(e.parent_id) >= visit.policy.first_message and e.parent_id not in known and
+                       not inbox.deleted(conn, visit.key, e.parent_id)))[:8]
         if not missing or not conn.execute("UPDATE group_visits SET fetched=1 WHERE generation=? AND fetched=0",
                                            (visit.generation,)).rowcount:
             return

@@ -1,4 +1,5 @@
 """One bounded, consent-checked overview, without reading or responding during sleep."""
+import asyncio
 import json
 import time
 from unittest.mock import AsyncMock, Mock
@@ -104,3 +105,42 @@ async def test_metadata_only_fetch_after_explicit_entry(enabled, bot, database, 
     assert not await morning.review(bot.groups)
     bot.app.sendMessage.assert_not_called()
     bot.app.viewMessages.assert_not_called()
+
+async def test_cancelled_morning_is_present_in_turn_journal(enabled, bot, database, telegram, monkeypatch):
+    from Mila_observatory.api.group_pipeline import group_turns
+
+    await sleep_and_receive(bot, telegram)
+    state.set_state(state.SleepState.AWAKE)
+    started, hold = asyncio.Event(), asyncio.Event()
+
+    async def blocked(*args, **kwargs):
+        started.set()
+        await hold.wait()
+
+    monkeypatch.setattr(models, "complete", blocked)
+    task = asyncio.create_task(morning.review(bot.groups))
+    await asyncio.wait_for(started.wait(), 2)
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    turn, = group_turns()
+    assert turn["group"]["kind"] == "notification" and turn["group"]["outcome"] == "cancelled"
+    assert not turn["success"] and "synthetic-marker" not in str(turn)
+    assert not database.execute("SELECT 1 FROM group_missed").fetchone()
+    assert not await morning.review(bot.groups)
+    bot.app.sendMessage.assert_not_called()
+
+
+async def test_failed_morning_is_present_in_turn_journal(enabled, bot, database, telegram, monkeypatch):
+    from core.pipeline import ThinkPipeline
+    from Mila_observatory.api.group_pipeline import group_turns
+
+    await sleep_and_receive(bot, telegram)
+    state.set_state(state.SleepState.AWAKE)
+    monkeypatch.setattr(ThinkPipeline, "group_notification", AsyncMock(side_effect=RuntimeError("secret-canary")))
+    with pytest.raises(RuntimeError):
+        await morning.review(bot.groups)
+    turn, = group_turns()
+    assert turn["group"]["outcome"] == "internal_error"
+    assert not turn["success"] and "secret-canary" not in str(turn)
+    assert not database.execute("SELECT 1 FROM group_missed").fetchone()
+    assert not await morning.review(bot.groups)

@@ -19,7 +19,7 @@ from core.groups import (archive, attention, audit, bookmarks, budget, community
                          morning, roster, summaries)
 from core.groups.normalize import identify, normalize, provisional_key, with_content
 from core.groups.notices import Notices
-from core.groups.policy import Policy, policy_for
+from core.groups.policy import Policy, admit_discovered, discovery_version, policy_for
 from core.groups.queue import DecisionQueue
 from core.groups.schema import bind_route
 from core.groups.store import Stores
@@ -185,7 +185,11 @@ class GroupController:
         """Return a private chat to the legacy path, or consume an approved group update."""
         key = provisional_key(message)
         policy = policy_for(key) if key else None
-        if not policy or not getattr(self.bot.me, "id", None):
+        discovery = None
+        if (key and not policy and message.chat_id < 0 and not message.is_outgoing
+                and not getattr(message, "is_channel_post", False) and getattr(self.bot.me, "id", None)):
+            discovery = discovery_version(key, message.date)
+        if (not policy and not discovery) or not getattr(self.bot.me, "id", None):
             return await get_chat(client, message.chat_id)
         identity = key.chat_id, str(message.id)
         event = normalize(key, message, str(self.bot.me.id))
@@ -198,18 +202,22 @@ class GroupController:
         claim = self._pending[identity] = _Pending(event)
         try:
             async with self._locks.setdefault(key.chat_id, asyncio.Lock()):
-                if self._pending.get(identity) is not claim or not policy.current():
+                if self._pending.get(identity) is not claim or (policy and not policy.current()):
                     return None
                 chat = await get_chat(client, message.chat_id)
                 if isinstance(getattr(chat, "type", None), td.ChatTypePrivate):
                     return chat
-                if self._pending.get(identity) is not claim or not policy.current():
+                if self._pending.get(identity) is not claim or (policy and not policy.current()):
                     return None
                 route = await group_route(client, chat, message)
                 if not route or route.key != key or self._pending.get(identity) is not claim:
                     return None
                 async with chat_activity(key.chat_id):
-                    if self._pending.get(identity) is not claim or self.stopped or not policy.current():
+                    if self._pending.get(identity) is not claim or self.stopped:
+                        return None
+                    if not policy and discovery:
+                        policy = admit_discovered(route, claim.event.message_id, discovery)
+                    if not policy or message.id < policy.first_message or not policy.current():
                         return None
                     registered = self._register(policy, route, claim.event)
                     self._pending.pop(identity)
@@ -371,6 +379,10 @@ class GroupController:
         if not policy or policy.mode == "shadow":
             self._retire_known(chat, mid)
         if not policy:
+            # Until membership is verified there is no persisted group to edit. Drop the
+            # pending admission rather than recording its superseded text after getChat.
+            if pending:
+                self._pending.pop((chat, mid), None)
             return
         with self.stores.open(policy, write=True) as conn:
             if not policy.current():

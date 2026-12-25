@@ -70,3 +70,7 @@ async def test_separate_expiry_and_safe_gateway_error(api, invitation, database,
     await bot.groups.resolve(bot.app, telegram(101))
     captured = capsys.readouterr()
     assert "canary" not in captured.out + captured.err + caplog.text
+
+def test_quiet_initiative_has_independent_trace(invitation):
+    assert audit.trace(replace(invitation, reason="quiet_initiative")) != audit.trace(invitation)
+    assert audit.trace(replace(invitation, reason="reply_to_self")) == audit.trace(invitation)

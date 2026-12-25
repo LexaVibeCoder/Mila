@@ -49,7 +49,7 @@ def test_one_evening_and_replay_are_not_promotion(allowed, originals, database):
     assert group["data"]["metrics"]["read_person_days"] == 3
     assert database.execute("SELECT streak FROM group_assessment").fetchone()[0] == 0
     assert not community.window(database, "-10", fragments, now=NOW)
-    assert community.effective(database, allowed, now=NOW) == ("ordinary", False)
+    assert community.effective(database, allowed, now=NOW) == ("ordinary", True)
 
 
 def promote(originals, database, allowed):
@@ -57,7 +57,7 @@ def promote(originals, database, allowed):
     assess(database, fragments, "n1")
     fragments.append(fragment(originals, database, allowed, 4, 2))
     assess(database, fragments, "n1")
-    assert community.effective(database, allowed, now=NOW) == ("ordinary", False)
+    assert community.effective(database, allowed, now=NOW) == ("ordinary", True)
     fragments.append(fragment(originals, database, allowed, 5, 1))
     assess(database, fragments, "n2")
     assert community.effective(database, allowed, now=NOW) == ("close_circle", True)
@@ -66,11 +66,11 @@ def promote(originals, database, allowed):
 
 def test_boundaries_and_roster_override_class(originals, database, allowed):
     promote(originals, database, allowed)
-    assert community.effective(database, allowed, now=NOW+community.STALE) == ("ordinary", False)
+    assert community.effective(database, allowed, now=NOW+community.STALE) == ("ordinary", True)
     with database:
         for i in range(3):
             members.observe(database, "-10", members.Member(f"guest-{i}", "other"), source="update")
-    assert community.effective(database, allowed, now=NOW) == ("ordinary", False)
+    assert community.effective(database, allowed, now=NOW) == ("ordinary", True)
 
 
 def test_hysteresis_and_restricted_topic(originals, database, allowed):
@@ -110,3 +110,9 @@ async def test_unquoted_addressed_stop_revokes_current_topic(invitation, enabled
     assert not enabled.current()
     assert policy_for(enabled.key).muted
     assert database.execute("SELECT exit_reason FROM group_visits").fetchone()[0] == "boundary"
+
+
+def test_ordinary_initiative_without_nightly_assessment(database, allowed, enabled):
+    assert community.effective(database, allowed) == ("ordinary", True)
+    configure_group("-10", enabled.options.model_copy(update={"initiative": False}))
+    assert community.effective(database, policy_for(allowed.key)) == ("ordinary", False)

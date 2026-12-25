@@ -310,3 +310,191 @@ async def test_notification_includes_only_its_verified_parent(flow, telegram, mo
         ("specific parent", False), ("name which one?", True)]
     assert packet["new_count"] == 1
     bot.app.viewMessages.assert_not_called()
+
+
+@pytest.fixture
+async def quiet_flow(flow, enabled, database, telegram):
+    """Enroll synthetic active, fresh observations; age only the test clock data."""
+    from core.groups import community, inbox, members
+    from core.groups.policy import configure_group, policy_for
+    from core.events import GroupEvent
+
+    configure_group(enabled.key.chat_id, enabled.options.model_copy(update={"initiative": True}))
+    policy = policy_for(enabled.key)
+    presence.enter_rest(journal=False)
+    # Genuine current observations from the same authorized topic. The receive
+    # times are set to simulate 30 minutes passing, not delayed updates.
+    now = time.time()
+
+    def observe(mid, when, **overrides):
+        event = GroupEvent(enabled.key, str(mid), "101", int(when), "alpha-"+str(mid), **overrides)
+        with database:
+            event = inbox.accept(database, event, now=when)
+            if event:
+                members.observe_sender(database, event)
+                community.observe(database, event, flow.me)
+        return event
+
+    observe(1, now-1900)
+    return flow, policy, observe, now
+
+
+@pytest.mark.parametrize("choice", ["silence", "send_message"])
+async def test_quiet_opportunity_one_choice_after_silence(quiet_flow, database, monkeypatch, choice):
+    from core.groups import initiative
+
+    bot, policy, observe, now = quiet_flow
+    # First observation in a newly added group isn't enough to start a topic.
+    assert not await initiative.review(bot.groups)
+    observe(2, now-1850)
+    assert await initiative.review(bot.groups)
+    observed = []
+
+    async def model(messages, tools, usage, **kwargs):
+        packet = json.loads(messages[-1]["content"])
+        observed.append(packet)
+        assert packet["reason"] == "quiet_initiative"
+        assert packet["initiative"] is True
+        assert [line["text"] for line in packet["lines"]] == ["alpha-1", "alpha-2"]
+        assert [tool["function"]["name"] for tool in tools] == ["send_message"]
+        assert "private-canary" not in str(messages)
+        if choice == "silence":
+            return {"content": ""}
+        return act("send_message", chat_alias=packet["chat_alias"], text="new idea")
+
+    monkeypatch.setattr(models, "complete", model)
+    bot.groups.notices.clock = lambda: time.time() + 3
+    assert await dispatch.dispatch(bot.groups)
+    assert len(observed) == 1
+    assert bot.app.sendMessage.await_count == int(choice == "send_message")
+    assert not await initiative.review(bot.groups)
+    # Durable claim is still used by a newly constructed controller.
+    bot.groups = GroupController(bot)
+    assert not await initiative.review(bot.groups)
+    assert database.execute("SELECT claimed FROM group_quiet_opportunities").fetchone()[0]
+
+
+@pytest.mark.parametrize("fence", ["muted", "shadow", "no_provider", "global_off", "private_busy", "new_event"])
+async def test_quiet_fences(quiet_flow, runtime, database, fence):
+    from core.groups import initiative
+    from core.groups.policy import configure_group
+
+    bot, policy, observe, now = quiet_flow
+    observe(2, now-1850)
+    if fence == "muted":
+        configure_group(policy.key.chat_id, policy.options.model_copy(update={"mute_until": now+3600}))
+    elif fence == "shadow":
+        configure_group(policy.key.chat_id, policy.options.model_copy(update={"mode": "shadow"}))
+    elif fence == "no_provider":
+        configure_group(policy.key.chat_id, policy.options.model_copy(update={"providers": []}))
+    elif fence == "global_off":
+        runtime.set_group_defaults({"mode": "off", "external": False})
+    elif fence == "private_busy":
+        presence.enter_dialog("201", "private-canary", journal=False)
+    else:
+        observe(3, now-1)
+    assert not await initiative.review(bot.groups)
+    assert not bot.groups.notices.routes
+    bot.app.sendMessage.assert_not_called()
+
+
+async def test_quiet_draft_is_cancelled_by_new_incoming(quiet_flow, monkeypatch):
+    from core.groups import initiative
+
+    bot, _, observe, now = quiet_flow
+    observe(2, now-1850)
+    assert await initiative.review(bot.groups)
+
+    async def model(messages, tools, usage, **kwargs):
+        observe(3, now-1)
+        return act("send_message", chat_alias=json.loads(messages[-1]["content"])["chat_alias"],
+                   text="stale idea")
+
+    monkeypatch.setattr(models, "complete", model)
+    bot.groups.notices.clock = lambda: time.time() + 3
+    assert await dispatch.dispatch(bot.groups)
+    bot.app.sendMessage.assert_not_called()
+    assert not await initiative.review(bot.groups)
+
+
+async def test_quiet_queued_idea_does_not_restore_after_restart(quiet_flow, database):
+    from core.groups import initiative
+
+    bot, _, observe, now = quiet_flow
+    observe(2, now-1850)
+    assert await initiative.review(bot.groups)
+    assert database.execute("SELECT reason FROM group_notices").fetchone()[0] == "quiet_initiative"
+    assert recovery.prepare() == []
+    assert not database.execute("SELECT 1 FROM group_notices").fetchone()
+    bot.groups = GroupController(bot)
+    assert not await initiative.review(bot.groups)
+    bot.app.sendMessage.assert_not_called()
+
+
+async def test_ordinary_group_initiative_without_direct_invitation(flow, enabled, telegram, monkeypatch):
+    from core.groups.policy import configure_group
+
+    bot = flow
+    configure_group(enabled.key.chat_id, enabled.options.model_copy(update={"initiative": True}))
+    presence.enter_rest(journal=False)
+    observed = []
+
+    async def decide(signal, state):
+        assert signal.reason == "background"
+        assert state["relationships"]["group"] == "ordinary"
+        observed.append(state)
+        return "reply" if state["initiative"] else "ignore"
+
+    bot.groups.decide = AsyncMock(side_effect=decide)
+    at = int(time.time())
+    await receive(bot, telegram(1, date=at, content=content("first topic")))
+    await receive(bot, telegram(2, date=at+1, content=content("specific idea")))
+    assert len(observed) == 2
+    assert not observed[0]["initiative"] and observed[1]["initiative"]
+
+    async def model(messages, tools, usage, **kwargs):
+        packet = json.loads(messages[-1]["content"])
+        assert packet["group_type"] == "ordinary" and packet["initiative"]
+        assert "private-canary" not in str(messages)
+        return act("send_message", chat_alias=packet["chat_alias"], text="another idea")
+
+    monkeypatch.setattr(models, "complete", model)
+    bot.groups.notices.clock = lambda: time.time() + 3
+    assert await dispatch.dispatch(bot.groups)
+    bot.app.sendMessage.assert_awaited_once()
+
+
+async def test_quiet_route_timeout_does_not_block_dispatch(quiet_flow, telegram, monkeypatch):
+    from core.groups import initiative, roster
+
+    bot, _, observe, now = quiet_flow
+    observe(2, now-1850)
+    started, cancelled, invitation = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def stalled_route(*args):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    async def model(messages, tools, usage, **kwargs):
+        assert json.loads(messages[-1]["content"])["reason"] == "mention"
+        invitation.set()
+        return {"content": ""}
+
+    monkeypatch.setattr(initiative, "ROUTE_TIMEOUT", .03)
+    monkeypatch.setattr(roster, "resolve_route", stalled_route)
+    monkeypatch.setattr(models, "complete", model)
+    task = asyncio.create_task(dispatch.run(bot.groups))
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        await asyncio.wait_for(cancelled.wait(), 2)
+        await receive(bot, telegram(3, date=int(time.time()), content=content("question", mention=True)))
+        bot.groups.notices.clock = lambda: time.time() + 3
+        bot.groups.notices.changed.set()
+        await asyncio.wait_for(invitation.wait(), 2)
+        bot.app.sendMessage.assert_not_called()
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)

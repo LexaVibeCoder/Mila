@@ -67,6 +67,9 @@ class Signal:
         with controller.stores.open(self.policy) as conn:
             if not audience.permits_original(conn, self.policy, self.event):
                 return False
+            if self.reason == "quiet_initiative":
+                from core.groups import initiative
+                return initiative.current(conn, self.policy, self.event)
             if self.reason == "reply_to_self":
                 return (self.event.parent_author == str(controller.bot.me.id) and
                         not inbox.deleted(conn, self.event.key, self.event.parent_id))
@@ -84,6 +87,11 @@ async def classify(controller, policy: Policy, route: GroupRoute, event: GroupEv
     if mentions_account(event, me):
         return replace(signal, reason="mention")
     if not event.parent_id or event.forwarded:
+        return signal
+    # The incoming event that enrolled a group is the lower bound. Its reply
+    # reference does not authorize fetching a pre-enrollment message or author.
+    if policy.first_message and (not event.parent_id.isdecimal() or
+                                 int(event.parent_id) < policy.first_message):
         return signal
     with controller.stores.open(policy) as conn:
         if inbox.deleted(conn, event.key, event.parent_id):

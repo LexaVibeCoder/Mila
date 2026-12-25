@@ -6,6 +6,7 @@ export type Provider = 'liquid' | 'main' | 'night' | 'embeddings' | 'reranker' |
 export interface Defaults {
   mode: Mode;
   external: boolean;
+  auto_add: boolean;
   decision_model: string;
 }
 
@@ -14,12 +15,11 @@ export interface Options {
   topics: string[];
   providers: Provider[];
   initiative: boolean;
-  sends_per_minute: number;
+  sends_per_minute: number | null;
   mute_until: number;
-  limits: Record<Provider, number> & { usd: number | null };
+  limits: Record<Provider | 'usd', number | null>;
   archive_days: number;
   diagnostic_days: number;
-  journal_details?: boolean;
 }
 
 export interface Topic {
@@ -108,7 +108,7 @@ export interface Metrics {
   queue: { waiting: number; running: number; notifications: number };
   today: {
     day: string; known_usd: number | null; unknown: number; limit_usd: number | null;
-    budgets: Record<Provider, { limit: number; used: number; reason: string | null }>;
+    budgets: Record<Provider, { limit: number | null; used: number; reason: string | null }>;
   };
   storage: Record<string, { count: number; bytes: number }>;
   backlog: Record<string, number>;

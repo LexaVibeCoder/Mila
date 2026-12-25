@@ -11,7 +11,7 @@ export const reasons: Record<string, string> = {
   expired: 'истёк срок', superseded: 'заменено', cancelled: 'отмена', duplicate: 'повтор', album: 'альбом',
   capacity: 'очередь заполнена', focus_changed: 'сменился фокус', covered: 'уже в беседе',
   silence: 'молчание', silence_pause: 'пауза после молчания', muted: 'пауза', blocked: 'блокировка',
-  sleep: 'сон', ignore: 'пропустить', look: 'закладка', reply: 'пригласить Милу', requeue: 'снова в очереди',
+  sleep: 'сон', quiet_initiative: 'возвращение к теме после паузы', ignore: 'пропустить', look: 'закладка', reply: 'пригласить Милу', requeue: 'снова в очереди',
   enter_dialog: 'войти в диалог', send_message: 'разовая отправка', reply_in_group: 'адресный ответ',
   plain_text: 'обычный текст', enter_rest: 'выйти', stay_in_group: 'остаться', rebuild: 'пересборка',
   grant_denied: 'право отозвано', access_denied: 'доступ закрыт', forbidden_tool: 'действие недоступно',

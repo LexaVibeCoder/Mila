@@ -1,4 +1,5 @@
 """Structured mentions and exact reply targets bypass background inference."""
+import time
 from unittest.mock import AsyncMock, Mock
 
 from pytdbot import types as td
@@ -81,3 +82,24 @@ async def test_local_parent_and_sleep_mute_block_new_attention(enabled, bot, tel
     await bot.handle_new_message(bot.app, telegram(4, content=mention()))
     assert bot.groups.notify.call_count == 1
     bot.groups.background.assert_not_called()
+
+
+async def test_auto_enrollment_does_not_fetch_pre_opt_in_parent(runtime, database, bot, telegram):
+    from core.groups import inbox
+    from core.events import ConversationKey
+    from core.groups.policy import policy_for
+
+    runtime.set_group_defaults({"mode": "active", "external": True, "auto_add": True})
+    bot.groups.notify, bot.groups.background = Mock(), Mock()
+    bot.app.getMessage = AsyncMock(return_value=telegram(
+        1, is_outgoing=True, sender_id=td.MessageSenderUser(user_id=42)))
+    await bot.handle_new_message(bot.app, telegram(
+        11, date=int(time.time())+1, reply_to=td.MessageReplyToMessage(chat_id=-10, message_id=1)))
+    key = ConversationKey("-10", "3")
+    assert policy_for(key).first_message == 11
+    bot.app.getMessage.assert_not_awaited()
+    bot.groups.notify.assert_not_called()
+    signal = bot.groups.background.call_args.args[0]
+    assert signal.reason == "background" and not signal.event.parent_author
+    assert not inbox.message(database, key, "11").parent_author
+    assert inbox.message(database, key, "1") is None

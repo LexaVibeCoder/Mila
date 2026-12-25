@@ -180,7 +180,7 @@ class DecisionQueue:
                         bookmarks.mark(conn, event, now=self.clock())
             self._record(job, choice)
             if choice == "reply":
-                if state.get("initiative"):
+                if state.get("initiative") and state.get("relationships", {}).get("group") == "close_circle":
                     self.controller.record(signal, "community", "close_circle")
                 self.controller.notify(replace(signal, reason="liquid"))
         except asyncio.CancelledError:

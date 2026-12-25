@@ -17,8 +17,12 @@ async def snapshot(api):
 async def test_defaults_and_permissions(api, database, runtime):
     data = await snapshot(api)
     assert not data["groups"] and not data["defaults"]["external"]
-    assert data["defaults"]["mode"] == data["template"]["mode"] == "off"
-    assert not data["template"]["providers"]
+    assert not data["defaults"]["auto_add"] and data["defaults"]["mode"] == "off"
+    assert data["template"]["mode"] == "active" and data["template"]["initiative"]
+    assert data["template"]["providers"] == ["liquid", "main"]
+    assert data["template"]["sends_per_minute"] is None
+    assert set(data["template"]["limits"].values()) == {None}
+    assert "journal_details" not in data["template"]
     assert "api_base" not in str(data) and "api_key" not in str(data)
     local = dict(data["template"], mode="active", topics=["3"], initiative=True,
                  providers=["main", "night"], archive_days=14, diagnostic_days=2)

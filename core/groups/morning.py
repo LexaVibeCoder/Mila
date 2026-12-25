@@ -193,6 +193,8 @@ async def review(controller, *, now=None):
         return False
     token, policy, rows = claim
     key, latest = policy.key, rows[0]
+    presented = False
+    stage, outcome = "choice", "internal_error"
     try:
         route = await roster.resolve_route(controller.bot.app, key)
         if not route or not attention.awake() or not policy.current():
@@ -214,16 +216,30 @@ async def review(controller, *, now=None):
                        "missed": [{"at": datetime.fromtimestamp(r["sent"], local_zone()).isoformat(timespec="minutes"),
                                    "reason": r["reason"]} for r in rows]}
             controller.record(signal, "notification", "morning", turn_id=notice.token)
+            presented = True
             choice, args = await ThinkPipeline.group_notification(notice, preview, tools)
-        if (choice == "enter_dialog" and args.get("chat_alias") == notice.alias
-                and notification_tools(notice.alias, writable=False)):
-            async with controller.bot.messages.turn_lock:
-                if focus_snapshot() == notice.focus and attention.awake() and policy.current():
-                    choice = await _entry(controller, notice, latest)
-        controller.record(signal, "choice", choice, turn_id=notice.token)
-        turns.save(policy, notice.token, notice.attempts, notice.displayed)
+        outcome = choice
+        if choice == "enter_dialog":
+            if args.get("chat_alias") != notice.alias or not notification_tools(notice.alias, writable=False):
+                outcome = "forbidden_tool"
+            else:
+                controller.record(signal, "choice", choice, turn_id=notice.token)
+                stage, outcome = "focus", "cancelled"
+                async with controller.bot.messages.turn_lock:
+                    if focus_snapshot() == notice.focus and attention.awake() and policy.current():
+                        outcome = await _entry(controller, notice, latest)
         return True
+    except asyncio.CancelledError:
+        outcome = "cancelled"
+        raise
+    except Exception:
+        outcome = "internal_error"
+        raise
     finally:
+        # Cleanup must not discard the only trace of a presented model request.
+        if presented:
+            controller.record(signal, stage, outcome, turn_id=notice.token)
+            turns.save(policy, notice.token, notice.attempts, notice.displayed)
         with closing(db.get_conn()) as conn, conn:
             conn.execute("DELETE FROM group_missed WHERE shown=?", (token,))
 

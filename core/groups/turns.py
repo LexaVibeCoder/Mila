@@ -1,4 +1,4 @@
-"""Opt-in group details in the existing Pipeline format, scoped to a single turn."""
+"""Group details in the existing Pipeline format, scoped to a single turn."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ _SECRET = re.compile(
 
 async def complete(policy, attempts, messages, tools, usage, **options):
     """Observe only a permitted main call, never a private or auxiliary request."""
-    if not (policy.active and policy.options.journal_details and policy.permits("main")):
+    if not (policy.active and policy.permits("main")):
         return await models.complete(messages, tools, usage, **options)
     item = {}
     token = audit._current_request.set(item)
@@ -111,7 +111,7 @@ def _redact(value):
 
 
 def _allowed(conn, policy, sources, grants):
-    if not (policy and policy.active and policy.options.journal_details and policy.permits("main")):
+    if not (policy and policy.active and policy.permits("main")):
         return False
     target = audience.Audience(policy)
     for mid, version, seq in sources:
@@ -177,7 +177,10 @@ def detail(conn, row):
     if not saved:
         return {}
     policy = policy_for(ConversationKey(row["chat_id"], row["topic_id"]), conn=conn)
-    if not policy or policy.version != row["policy_version"] or not _allowed(
+    if (not policy or row["created"] + 86400 * min(policy.options.archive_days, policy.options.diagnostic_days) <= time.time()
+            or policy.version != (saved["read_version"] or row["policy_version"])):
+        return {}
+    if not _allowed(
             conn, policy, json.loads(saved["sources"]), json.loads(saved["grants"])):
         return {}
     return json.loads(saved["body"])

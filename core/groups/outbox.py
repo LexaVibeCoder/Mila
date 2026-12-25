@@ -51,10 +51,13 @@ def paused(conn, chat):
 
 def limited(conn, plan) -> bool:
     """Bound logical sends per group, with all topics sharing the window."""
+    cap = plan.policy.options.sends_per_minute
+    if cap is None:
+        return False
     used = conn.execute("""
         SELECT count(*) FROM group_sends WHERE chat_id=? AND part=0 AND created>? AND turn_id!=?
     """, (plan.key.chat_id, time.time()-60, plan.turn_id)).fetchone()[0]
-    return used >= plan.policy.options.sends_per_minute
+    return used >= cap
 
 
 def previous(turn_id: str) -> str | None:

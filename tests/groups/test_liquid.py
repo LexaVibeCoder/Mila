@@ -14,10 +14,11 @@ from core.groups.attention import Signal
 from core.groups.tokens import count, encoded
 
 
-def test_close_circle_still_needs_an_ongoing_conversation(enabled, database, bot, monkeypatch):
+@pytest.mark.parametrize("group_type", ["ordinary", "close_circle"])
+def test_initiative_still_needs_an_ongoing_conversation(enabled, database, bot, monkeypatch, group_type):
     key = enabled.key
     route = GroupRoute(key, "forum", "77")
-    monkeypatch.setattr(liquid.community, "effective", lambda *_: ("close_circle", True))
+    monkeypatch.setattr(liquid.community, "effective", lambda *_: (group_type, True))
 
     def observe(mid, when, **kwargs):
         with database:
@@ -25,7 +26,7 @@ def test_close_circle_still_needs_an_ongoing_conversation(enabled, database, bot
             return liquid.build_state(database, Signal(enabled, route, row, "background"), bot.me)
 
     first = observe(1, 100)
-    assert first["relationships"]["group"] == "close_circle"
+    assert first["relationships"]["group"] == group_type
     assert not first["initiative"]
     assert observe(2, 108)["initiative"]
     assert not observe(3, 900)["initiative"]

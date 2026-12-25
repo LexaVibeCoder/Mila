@@ -56,7 +56,7 @@ def availability(conn, chat, limits, provider, day, now):
     if conn.execute("SELECT 1 FROM group_provider_pause WHERE provider=? AND until>?",
                     (provider, now)).fetchone():
         state["reason"] = "provider_pause"
-    elif used >= limit:
+    elif limit is not None and used >= limit:
         state["reason"] = "budget_exhausted"
     elif limits.usd is not None:
         spent, unknown, pending = conn.execute("""

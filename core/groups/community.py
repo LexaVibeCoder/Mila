@@ -58,6 +58,8 @@ def install(conn):
             FOREIGN KEY(chat_id,topic_id) REFERENCES group_topics(chat_id,topic_id) ON DELETE CASCADE
         );
     """)
+    from core.groups import initiative
+    initiative.install(conn)
 
 
 def _day(at):
@@ -66,7 +68,7 @@ def _day(at):
 
 def observe(conn, event, me):
     """Observe one person/day. A direct, unquoted stop takes effect before another decision."""
-    from core.groups import attention, audit, focus, notices
+    from core.groups import attention, audit, focus, initiative, notices
     if not event.candidate or event.author_kind != "user":
         return False
     conn.execute("INSERT OR REPLACE INTO group_observations VALUES(?,?,?,?)",
@@ -75,6 +77,7 @@ def observe(conn, event, me):
                  or re.match(r"(?i)^\s*мила\b", event.text or ""))
     if (not addressed or event.quoted or event.forwarded or event.automatic or
             not STOP.search(event.text or "") or not audience.member(conn, event.key.chat_id, event.author_id)):
+        initiative.remember(conn, event)
         return False
     conn.execute("INSERT OR REPLACE INTO group_boundaries VALUES(?,?,?)", (*event.key.ids, time.time()))
     audit.finish_waiting(conn, event.key.chat_id, reason="boundary", topic_id=event.key.topic_id)
@@ -111,19 +114,22 @@ def changed(conn, row):
 
 
 def effective(conn, policy, *, now=None):
-    """Topic norms and operator settings can only narrow permission to initiate."""
+    """Closeness influences tone, not permission to join an enabled ordinary group."""
     now = time.time() if now is None else now
     row = conn.execute("""
         SELECT a.*,p.group_class FROM group_assessment a JOIN group_profiles p USING(chat_id)
         WHERE a.chat_id=?
     """, (policy.key.chat_id,)).fetchone()
-    if (not row or not row["last_support"] or now-row["last_support"] >= STALE
-            or changed(conn, row) or not policy.active):
+    if not policy.active or not policy.options.initiative:
         return "ordinary", False
-    norm = json.loads(row["norms"]).get(policy.key.topic_id, {})
-    if not policy.options.initiative or norm.get("restrict"):
+    # A recorded restriction remains conservative even if the group assessment
+    # becomes stale. Direct participant stop requests are enforced separately.
+    norm = json.loads(row["norms"]).get(policy.key.topic_id, {}) if row else {}
+    if norm.get("restrict"):
         return "ordinary", False
-    return ("close_circle", True) if row["group_class"] == "close_circle" else ("ordinary", False)
+    close = (row and row["last_support"] and now-row["last_support"] < STALE
+             and not changed(conn, row) and row["group_class"] == "close_circle")
+    return ("close_circle" if close else "ordinary"), True
 
 
 def window(conn, chat, fragments, *, now=None):

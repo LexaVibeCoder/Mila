@@ -207,6 +207,7 @@ class Dialog:
                 if not data.valid(conn):
                     return "cancelled"
                 inbox.hold(conn, list(data.seen), owner, time.time()+120, priority=3)
+            outcome = "internal_error"
             try:
                 choice, args = await self.generate(data)
                 # Membership may have been lost during generation without a member update.
@@ -230,10 +231,16 @@ class Dialog:
                         outcome = await self.apply(data, refreshed, choice, args, turn_id=owner)
             except budget.CallDenied as exc:
                 outcome = exc.code
-            for event in data.new:
-                controller.record(attention.Signal(visit.policy, route, event, "focused"),
-                                  "turn", outcome, turn_id=owner)
-            turns.save(visit.policy, owner, data.attempts, data.seen, grants=data.permissions, kind="dialog")
+            except asyncio.CancelledError:
+                outcome = "cancelled"
+                raise
+            finally:
+                # A cancelled/failed model request is still a turn, not an
+                # invitation to repeat an external action during recovery.
+                for event in data.new:
+                    controller.record(attention.Signal(visit.policy, route, event, "focused"),
+                                      "turn", outcome, turn_id=owner)
+                turns.save(visit.policy, owner, data.attempts, data.seen, grants=data.permissions, kind="dialog")
             return outcome
         except context.ContextOverflow:
             focus.leave(visit.generation, "overload")

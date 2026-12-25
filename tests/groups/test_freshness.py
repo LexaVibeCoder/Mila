@@ -1,5 +1,6 @@
 """One rebuild for a relevant correction, no interruption from unrelated activity."""
 import json
+from dataclasses import replace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -8,11 +9,17 @@ from pytdbot import types as td
 from core import delivery, presence
 from core.events import GroupEvent
 from core.groups import focus, inbox, models
-from core.groups.policy import GroupOptions, configure_group
+from core.groups.policy import GroupOptions, configure_group, policy_for
 
 
 @pytest.fixture
-def live(bot, invitation, telegram, monkeypatch):
+def live(bot, invitation, telegram, monkeypatch, database, request):
+    if cap := getattr(request, "param", None):
+        configure_group("-10", invitation.policy.options.model_copy(update={"sends_per_minute": cap}))
+        signal = replace(invitation, policy=policy_for(invitation.policy.key))
+        assert bot.groups.notices.enqueue(signal) == "queued"
+        with database:
+            database.execute("UPDATE group_notices SET ready=0")
     visit = focus.enter(bot.groups, bot.groups.notices.take())
     monkeypatch.setattr(delivery.random, "uniform", lambda *_: 0)
     bot.app.sendChatAction = AsyncMock(return_value=td.Ok())
@@ -81,6 +88,7 @@ async def test_revocation_after_typing(live, bot, database, monkeypatch, change,
     bot.app.sendMessage.assert_not_called()
 
 
+@pytest.mark.parametrize("live", [10], indirect=True)
 async def test_per_group_rate_limit(live, bot, database, monkeypatch):
     import time
     with database:

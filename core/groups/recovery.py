@@ -27,6 +27,8 @@ def _fresh(conn, row, policy, now):
     if (not event or not event.candidate or event.version != row["version"] or event.seq != row["seq"]
             or event.received > now or row["reason"] not in ("liquid", "reply_to_self", "mention")):
         return None
+    # Quiet initiative is claimed once in the group marker and deliberately
+    # excluded above: never replay an unsolicited message across restart.
     ttl = notices.NORMAL_TTL if row["reason"] == "liquid" else notices.DIRECT_TTL
     return event if now - event.received < ttl else None
 

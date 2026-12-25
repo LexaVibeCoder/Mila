@@ -71,3 +71,21 @@ async def test_budget_is_reserved_across_topics_and_used_only_once(enabled, data
     assert await task == "reply"
     assert tuple(database.execute("SELECT status, input_tokens, output_tokens, cost FROM group_calls").fetchone()) == (
         "ok", 43, 2, 0.002)
+
+async def test_uncapped_and_zero_are_distinct(enabled, database):
+    from core.groups import outbox
+    from core.local_time import now_local
+
+    day = now_local().date().isoformat()
+    many = [(str(i), "-10", "3", day, "active", "main", time.time(), 1, "ok") for i in range(50)]
+    database.executemany("INSERT INTO group_calls(id,chat_id,topic_id,day,mode,provider,created,queue_ms,status)"
+                         " VALUES(?,?,?,?,?,?,?,?,?)", many)
+    database.commit()
+    assert budget.availability(database, "-10", enabled.options.limits, "main", day, time.time()) == {
+        "used": 50, "limit": None, "reason": None}
+    assert budget.availability(database, "-10", Limits(main=0), "main", day, time.time())["reason"] == "budget_exhausted"
+    plan = SimpleNamespace(policy=enabled, key=enabled.key, turn_id="test")
+    assert not outbox.limited(database, plan)
+    configure_group("-10", enabled.options.model_copy(update={"sends_per_minute": 0}))
+    plan.policy = policy_for(enabled.key)
+    assert outbox.limited(database, plan)

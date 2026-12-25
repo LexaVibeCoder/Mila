@@ -124,7 +124,11 @@ class Notices:
         policy, event = signal.policy, signal.event
         key = event.key
         now = self.clock()
-        expires = event.received + (DIRECT_TTL if signal.direct else NORMAL_TTL)
+        if signal.reason == "quiet_initiative":
+            from core.groups import initiative
+            expires = min(now + NORMAL_TTL, event.received + initiative.MAX_AGE)
+        else:
+            expires = event.received + (DIRECT_TTL if signal.direct else NORMAL_TTL)
         if expires <= now or not signal.valid(self.controller):
             return "expired" if expires <= now else "cancelled"
         if key not in self.routes and len(self.routes) >= CAPACITY:

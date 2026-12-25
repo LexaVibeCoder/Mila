@@ -360,7 +360,12 @@ def disable_group(chat_id: str) -> bool:
     from core.groups import focus
     with closing(db.get_conn()) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
-        focus.revoke(conn, chat_id, "disabled")
+        from core.groups.policy import group_defaults
+        row = conn.execute("SELECT version FROM group_access WHERE chat_id=?", (chat_id,)).fetchone()
+        if not row:
+            return False
+        _, epoch = group_defaults()
+        focus.revoke(conn, chat_id, "disabled", journal_versions=(f"{epoch}:{row[0]}", f"{epoch}:{row[0]+1}"))
         return bool(conn.execute(
             "UPDATE group_access SET mode='off', version=version+1 WHERE chat_id=?", (chat_id,),
         ).rowcount)

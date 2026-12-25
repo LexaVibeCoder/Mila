@@ -54,8 +54,8 @@ function Activity({ stats }: { stats: api.Metrics }) {
     <div className="gp-fields">{providers.map(key => {
       const budget = today.budgets[key];
       return <div key={key} className="gp-usage">
-        <span>{labels[key]} <b>{budget.used} / {budget.limit}</b></span>
-        <progress max={budget.limit || 1} value={Math.min(budget.limit, budget.used)} aria-label={labels[key]} />
+        <span>{labels[key]} <b>{budget.limit == null ? budget.used + ' · Без лимита' : budget.used + ' / ' + budget.limit}</b></span>
+        {budget.limit != null && <progress max={budget.limit || 1} value={Math.min(budget.limit, budget.used)} aria-label={labels[key]} />}
         {budget.reason && <strong>{reasons[budget.reason] || budget.reason}</strong>}
       </div>;
     })}</div>

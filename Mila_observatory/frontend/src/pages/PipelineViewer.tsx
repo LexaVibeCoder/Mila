@@ -180,7 +180,7 @@ export default function PipelineViewer() {
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [chats, setChats] = useState<PipelineChatItem[]>([]);
-  const [activeChat, setActiveChat] = useState<string>('');
+  const activeChat = searchParams.get('chat') || '';
   const [selected, setSelected] = useState<{ filename: string; data: PipelineLogDetail } | null>(null);
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState('');
@@ -223,7 +223,10 @@ export default function PipelineViewer() {
   }, [filename]);
 
   function handleSelectChat(id: string) {
-    setActiveChat(id);
+    const params = new URLSearchParams(searchParams);
+    if (id) params.set('chat', id);
+    else params.delete('chat');
+    setSearchParams(params, { replace: true });
     setPage(1);
   }
 
@@ -275,8 +278,7 @@ export default function PipelineViewer() {
             </details>}
             {d.group.restricted && <p style={styles.meta}>Для просмотра промпта и контекста откройте
               Обсерваторию локально или настройте пароль панели.</p>}
-            {!hasModelTurn && !d.group.restricted && <p style={styles.meta}>Промпт и контекст этого хода не сохранены или уже недоступны.
-              Для новых ходов включите запись в настройках группы в режиме участия.</p>}
+            {!hasModelTurn && !d.group.restricted && <p style={styles.meta}>Промпт и контекст для этого события отсутствуют или уже недоступны.</p>}
             {hasModelTurn && !rawResponses.length && <p style={styles.meta}>Показан подготовленный запрос.
               Ответ модели не получен.</p>}
           </>}

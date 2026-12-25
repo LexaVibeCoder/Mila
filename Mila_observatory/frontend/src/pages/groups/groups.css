@@ -79,3 +79,7 @@
 .gp-actions .gp-row { align-items: flex-start; }
 .gp-actions .gp-row > div { flex: 1 1 240px; }
 .gp-actions .gp-row p { margin-top: 5px; }
+.gp-add-mode { flex: 0 1 190px; width: min(100%, 190px); }
+.gp-global > .gp-row:first-child > div { flex: 1 1 300px; }
+.gp-global h2 { margin-bottom: 5px; }
+.gp-journal-link { text-decoration: none; }

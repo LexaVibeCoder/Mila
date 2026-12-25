@@ -166,6 +166,21 @@ it('does not imply execution or invent model data in an observation', async () =
     view = create(<MemoryRouter initialEntries={['/pipeline?log=group_xyz']}><PipelineViewer /></MemoryRouter>);
   });
   expect(tree()).toContain('решение не исполнялось');
-  expect(tree()).toContain('Промпт и контекст этого хода не сохранены');
+  expect(tree()).toContain('Промпт и контекст для этого события отсутствуют');
+  expect(tree()).not.toContain('включите запись в настройках группы');
   expect(tree()).not.toContain('Итерации LLM');
+});
+
+it('opens the common journal directly filtered to the selected group', async () => {
+  api.getPipelineChats.mockResolvedValue({ items: [{ chat_id: '-10', display_name: 'Alpha', count: 3 }] });
+  api.getPipelineLogs.mockResolvedValue({ items: [], total: 0 });
+  await act(async () => {
+    view = create(<MemoryRouter initialEntries={['/pipeline?chat=-10']}><PipelineViewer /></MemoryRouter>);
+  });
+  expect(api.getPipelineLogs).toHaveBeenCalledWith(1, 20, undefined, '-10');
+  expect(view.root.findByProps({ 'aria-label': 'Чат' }).props.value).toBe('-10');
+  await act(async () => {
+    view.root.findByProps({ 'aria-label': 'Чат' }).props.onChange({ target: { value: '' } });
+  });
+  expect(api.getPipelineLogs).toHaveBeenLastCalledWith(1, 20, undefined, undefined);
 });

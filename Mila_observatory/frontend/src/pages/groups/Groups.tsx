@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import * as api from '../../api/groups';
 import { GlobalPolicy, GroupPolicy, labels, modes, type Controls } from './Policy';
 import Diagnostics from './Diagnostics';
@@ -28,9 +29,9 @@ function groupStatus(group: api.Group, defaults: api.Defaults): { mode: api.Mode
   if (!responding.length)
     return { mode: 'active', hint: 'Для ответов нужен доступ к основной модели.' };
   const { limits, sends_per_minute } = group.options;
-  if (!limits.main || limits.usd === 0 || !sends_per_minute)
+  if (limits.main === 0 || limits.usd === 0 || sends_per_minute === 0)
     return { mode: 'active', hint: 'Ответы заблокированы нулевым лимитом.' };
-  return { mode: 'active', hint: 'По настройкам Мила может отвечать. Доступных тем: ' + responding.length + '.' };
+  return { mode: 'active', hint: 'Мила сама решает, когда включиться в беседу.' };
 }
 
 type Selected = Controls & { group: api.Group };
@@ -38,19 +39,20 @@ type Selected = Controls & { group: api.Group };
 function Status({ data, group, busy, save, expanded, toggle }: Selected & { expanded: boolean; toggle: () => void }) {
   const { mode, hint } = groupStatus(group, data.defaults);
   const current = group.topics.find(topic => topic.id === group.focus);
-  return <div className="gp-row gp-status">
+  return <div id="gp-group-status" className="gp-row gp-status">
     <div>
       <h2>Сейчас <span className={'gp-mode ' + mode}>{mode === 'muted' ? 'Пауза' : modes[mode]}</span></h2>
       <p>{hint}</p>
-      {current && <small>Читает: {current.name || 'Тема ' + current.id}</small>}
+      {current ? <small>В беседе: {current.name || (current.id === '0' ? 'Общий чат' : 'Тема ' + current.id)}</small>
+        : group.last_contact != null && <small>Последний разговор: {formatTime(group.last_contact)}</small>}
     </div>
     <div className="gp-buttons">
       <button className="gp-primary" aria-expanded={expanded} aria-controls="gp-details"
-        onClick={toggle}>{expanded ? 'Свернуть' : 'Подробнее'}</button>
+        onClick={toggle}>{expanded ? 'Свернуть' : 'Настройки и детали'}</button>
+      <Link className="btn-subtle gp-journal-link" to={'/pipeline?chat=' + encodeURIComponent(group.id)}>Журнал ходов</Link>
       <button className="gp-stop" disabled={busy || group.options.mode === 'off'}
         title="Отменить очередь и будущие действия, сохранив историю беседы"
-        onClick={() => save(() => api.stop(group.id), group.options.journal_details
-          ? 'Группа остановлена. Тексты из журнала удалены.' : 'Группа остановлена. История сохранена.')}>
+        onClick={() => save(() => api.stop(group.id), 'Группа остановлена. История сохранена.')}>
         Остановить группу
       </button>
     </div>
@@ -79,8 +81,7 @@ function Topics({ group, busy, save }: Selected) {
         {topic.initiative && ' · Инициатива разрешена'}</p>
       <p>Уведомлений {topic.notifications} · В очереди Liquid {topic.waiting} · Выполняется {topic.running}</p>
       {topic.boundary !== null && <button disabled={busy} className="btn-subtle" onClick={() => {
-        const impact = group.options.journal_details ? ' Тексты из журнала группы будут удалены.' : '';
-        if (window.confirm('Участники попросили не вмешиваться. Снять ограничение этой темы?' + impact))
+        if (window.confirm('Участники попросили не вмешиваться. Снять ограничение этой темы?'))
           save(() => api.resume(group.id, topic.id, group.version), 'Ограничение снято.');
       }}>Снять ограничение темы</button>}
     </div>)}
@@ -147,36 +148,36 @@ export default function Groups() {
     {notice && <p className="gp-feedback" role="status">{notice}</p>}
     {!data && !offline && <p>Загрузка…</p>}
     {data && controls && <>
-      <GlobalPolicy key={data.version} {...controls} />
       <section className="gp-card">
         <div className="gp-row gp-chooser">
           <label>Выбранная группа
             <select aria-label="Выбранная группа" value={group?.id ?? ''} disabled={busy}
               onChange={e => choose(e.target.value)}>
-              <option value="">Новая группа</option>
+              <option value="">Добавить вручную</option>
               {data.groups.map(row => <option key={row.id} value={row.id}>
-                {row.name || 'Группа'} · {row.id}
+                {row.name || 'Группа · ' + row.id}
               </option>)}
             </select>
           </label>
-          {group && <button className="btn-subtle" disabled={busy} onClick={() => choose('')}>+ Новая группа</button>}
+          {group && <button className="btn-subtle" disabled={busy} onClick={() => choose('')}>+ Добавить группу</button>}
         </div>
         {group ? <Status {...controls} group={group} expanded={expanded} toggle={() => expand(!expanded)} />
-          : <p>Здесь только добавленные вручную группы, а не все чаты Telegram.</p>}
+          : <p>{data.groups.length ? 'Добавьте группу по её ID или выберите существующую.' : 'Пока нет добавленных групп.'}</p>}
       </section>
       <div className="gp-details" id="gp-details" hidden={!!group && !expanded}>
         {group && <nav className="gp-tabs" aria-label="Вкладки группы">
-          <button aria-pressed={panel === "settings"} onClick={() => show("settings")}>Доступ</button>
+          <button aria-pressed={panel === "settings"} onClick={() => show("settings")}>Настройки</button>
           <button aria-pressed={panel === "diagnostics"} onClick={() => show("diagnostics")}>Решения и нагрузка</button>
           <button aria-pressed={panel === "memory"} onClick={() => show("memory")}>Память</button>
         </nav>}
         {group && expanded && panel === "diagnostics" && <Diagnostics key={group.id} chat={group.id} />}
         {group && expanded && panel === "memory" && <Memory key={group.id} group={group} busy={busy} save={save} />}
         <div className="gp-details" hidden={!!group && panel !== "settings"}>
-          {group && <Topics key={group.id} {...controls} group={group} />}
           <GroupPolicy key={(group?.id || "new") + "-" + group?.version} {...controls} group={group} />
+          {group && <Topics key={group.id} {...controls} group={group} />}
         </div>
       </div>
+      <GlobalPolicy key={data.version} {...controls} />
     </>}
   </div>;
 }

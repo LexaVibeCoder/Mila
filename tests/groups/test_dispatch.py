@@ -22,7 +22,9 @@ def action(name, **args):
     ({"tool_calls": [action("enter_dialog", chat_alias="test", topic_id=7)]}, "invalid_arguments"),
     ({"tool_calls": [action("search_memory")]}, "forbidden_tool"),
     ({"tool_calls": [action("enter_dialog"), action("send_message")]}, "conflicting_actions"),
-    ({"tool_calls": [action("send_message")], "content": "line"}, "conflicting_actions"),
+    # content next to a single tool is tolerated and ignored
+    ({"tool_calls": [action("send_message", chat_alias="test", text="note")], "content": "line"}, "send_message"),
+    ({"tool_calls": [action("enter_dialog", chat_alias="test")], "content": "  "}, "enter_dialog"),
     ({}, "invalid_response"),
 ])
 def test_one_tool(runtime, reply, expected):

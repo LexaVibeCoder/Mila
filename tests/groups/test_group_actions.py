@@ -36,7 +36,8 @@ def reading(invitation, bot, database, monkeypatch, telegram):
     ([reply("m9"), reply("m9")], None), ([reply("m9"), {"content": "unsafe"}], None),
     ([reply(7)], None), ([reply("m1", user_id="101")], None),
     ([{"tool_calls": [{"type": "function", "function": {"name": "send_message", "arguments": "{}"}}]}], None),
-    ([{**reply("m1"), "content": "unsafe"}], None),
+    # content next to a single tool is tolerated and ignored
+    ([{**reply("m1"), "content": "unsafe"}], "native"),
 ])
 async def test_speech_and_unknown_ref(reading, bot, monkeypatch, answers, target):
     request = AsyncMock(side_effect=answers)

@@ -1170,7 +1170,7 @@ def single_action(message: dict, tools: list[dict]) -> tuple[str, dict]:
     text = (content or "").strip()
     if not calls:
         return ("plain_text", {"text": text}) if text else ("silence", {})
-    if len(calls) != 1 or text:
+    if len(calls) != 1:
         return "conflicting_actions", {}
     try:
         call = calls[0]

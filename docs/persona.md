@@ -122,7 +122,7 @@ build_main_llm_system_prompt(user_id, chat_id, my_user_id, presence, journal_con
 Модель видит **только один** файл состояния:
 
 - `rest.md` — варианты `enter_dialog`, разовый `send_message`, промолчать или временно заглушить чат через `mute_chat`;
-- `dialog.md` — обычный текст, пузыри через пустую строку, пустой ответ = молчание;
+- `dialog.md` — обычный текст, пузыри через пустую строку, пустой ответ для молчания, `enter_rest` для завершения диалога;
 - `working.md` — как rest, но с «занята».
 
 Неизвестное состояние падает в `rest`. Блок `format_state_block()` только

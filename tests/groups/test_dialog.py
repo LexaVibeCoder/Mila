@@ -23,7 +23,8 @@ def visit(bot, invitation, monkeypatch):
 async def test_batch_during_entry_and_retry(visit, bot, telegram, database, monkeypatch):
     calls = []
 
-    async def generate(data):
+    async def generate(data, *, review):
+        assert not review
         calls.append([event.message_id for event in data.new])
         if len(calls) == 1:
             await bot.groups.resolve(bot.app, telegram(8))

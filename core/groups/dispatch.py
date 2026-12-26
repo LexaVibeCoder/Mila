@@ -44,6 +44,7 @@ def preview(controller, notice, occupation: dict):
         relationships, can_initiate = liquid._relationships(
             signal.policy, {event.author_id: "caller"}, str(controller.bot.me.id))
         quiet = signal.reason == "quiet_initiative"
+        ongoing = False
         if quiet:
             # Never hydrate older or private messages. The quiet grant is bound
             # to the same recent, audience-verified group originals.
@@ -51,11 +52,13 @@ def preview(controller, notice, occupation: dict):
                 if row.message_id not in thread:
                     lines.append(row)
                     thread.add(row.message_id)
-        elif can_initiate:
+        else:
             history = inbox.timeline(conn, notice.key, through=event.seq-1,
                                      before_id=event.message_id, limit=5)
-            can_initiate = liquid.ongoing(event, (r for r in history
-                                        if audience.permits_original(conn, signal.policy, r)))
+            # A conversation can be active even when Mila may only join by invitation.
+            visible = (r for r in history if audience.permits_original(conn, signal.policy, r))
+            ongoing = liquid.ongoing(event, visible)
+            can_initiate = can_initiate and ongoing
         for row in rows:
             if not row.candidate or not audience.permits_original(conn, signal.policy, row):
                 continue
@@ -84,7 +87,7 @@ def preview(controller, notice, occupation: dict):
     return replace(notice, clarifications=extras, displayed=displayed), {
         "occupation": occupation, "chat_alias": notice.alias,
         "group": shorten(route.title or "", 100), "topic": shorten(route.topic_name or "", 80),
-        "reason": signal.reason, "new_count": len(new_ids),
+        "reason": signal.reason, "new_count": len(new_ids), "ongoing": ongoing,
         "closeness": relationships.get("caller", "unknown"), "initiative": can_initiate,
         "group_type": relationships["group"],
         "lines": [{"author": "Мила" if line.author_kind == "self" else shorten(line.author_name or "участник", 60),

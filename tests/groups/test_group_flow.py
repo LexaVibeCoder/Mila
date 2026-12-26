@@ -306,6 +306,7 @@ async def test_notification_includes_only_its_verified_parent(flow, telegram, mo
     monkeypatch.setattr(models, "complete", model)
     assert await dispatch.dispatch(bot.groups)
     packet = json.loads(model.await_args.args[0][-1]["content"])
+    assert packet["ongoing"] and not packet["initiative"]
     assert [(r["text"], r["trigger"]) for r in packet["lines"]] == [
         ("specific parent", False), ("name which one?", True)]
     assert packet["new_count"] == 1
@@ -354,6 +355,7 @@ async def test_quiet_opportunity_one_choice_after_silence(quiet_flow, database, 
         packet = json.loads(messages[-1]["content"])
         observed.append(packet)
         assert packet["reason"] == "quiet_initiative"
+        assert not packet["ongoing"]
         assert packet["initiative"] is True
         assert [line["text"] for line in packet["lines"]] == ["alpha-1", "alpha-2"]
         assert [tool["function"]["name"] for tool in tools] == ["send_message"]
@@ -462,6 +464,78 @@ async def test_ordinary_group_initiative_without_direct_invitation(flow, enabled
     bot.groups.notices.clock = lambda: time.time() + 3
     assert await dispatch.dispatch(bot.groups)
     bot.app.sendMessage.assert_awaited_once()
+
+
+async def test_active_conversation_continues_without_background_decisions(
+        flow, enabled, telegram, database, monkeypatch):
+    from core.events import GroupEvent, GroupRoute
+    from core.groups import inbox
+    from core.groups.policy import configure_group
+
+    bot = flow
+    configure_group(enabled.key.chat_id, enabled.options.model_copy(update={"initiative": True}))
+    presence.enter_rest(journal=False)
+    bot.groups.decide.return_value = "ignore"
+    await receive(bot, telegram(1, content=content("topic")))
+    await receive(bot, telegram(2, content=content("name question", mention=True)))
+    bot.groups.decide.assert_awaited_once()
+    bot.groups.decide.reset_mock()
+    bot.groups.notices.clock = lambda: time.time() + 3
+    batches = []
+
+    async def model(messages, tools, usage, **kwargs):
+        packet = json.loads(messages[1]["content"])
+        if "chat_alias" in packet:
+            assert packet["ongoing"] and packet["initiative"]
+            return act("enter_dialog", chat_alias=packet["chat_alias"])
+        assert packet["initiative"]
+        rows = [json.loads(m["content"]) for m in messages[2:] if m["content"].startswith("{")]
+        batches.append([r["text"] for r in rows if r.get("new")])
+        if len(batches) == 3:
+            return {"content": NOTE}
+        return {"content": ""}
+
+    monkeypatch.setattr(models, "complete", model)
+    assert await dispatch.dispatch(bot.groups)
+    visit = focus.active()
+    reader = bot.groups.dialog
+    assert await reader.step() == 0
+    route = GroupRoute(visit.key, "forum", "77", "alpha", "topic", True)
+    for mid, offset in [(3, 70), (4, 310)]:
+        when = visit.started + offset
+        with database:
+            event = inbox.accept(database, GroupEvent(visit.key, str(mid), "101", 123 + mid,
+                                                      f"line-{mid}"), now=when)
+        await bot.groups.on_candidate(visit.policy, route, event)
+        assert focus.active().last_contact == when
+        reader.clock = lambda: when + 2
+        assert await reader.step() == 0
+        assert await reader.step() is None
+    assert batches == [["name question"], ["line-3"], ["line-4"]]
+    bot.app.sendMessage.assert_awaited_once()
+    bot.groups.decide.assert_not_called()
+    assert not bot.groups.notices.take()
+
+
+async def test_reply_at_review_continues_visit(flow, telegram, database, monkeypatch):
+    bot = flow
+    await receive(bot, telegram(1, content=content("name question", mention=True)))
+    bot.groups.notices.clock = lambda: time.time() + 3
+    model = AsyncMock(side_effect=[{"content": ""}, {"content": NOTE}])
+    monkeypatch.setattr(models, "complete", model)
+    visit = focus.enter(bot.groups, bot.groups.notices.take())
+    reader = bot.groups.dialog
+    await reader.step()
+    with database:
+        focus.contact(database, visit.generation, visit.renew_at - 10)
+    reader.clock = lambda: visit.renew_at + 1
+    assert await reader.step() is None
+    await receive(bot, telegram(2, content=content("next line")))
+    assert await reader.step() == 0
+    assert focus.active().renew_at > visit.renew_at
+    assert "stay_in_group" in str(model.await_args.args[1])
+    bot.app.sendMessage.assert_awaited_once()
+    bot.groups.decide.assert_not_called()
 
 
 async def test_quiet_route_timeout_does_not_block_dispatch(quiet_flow, telegram, monkeypatch):

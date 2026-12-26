@@ -1142,7 +1142,8 @@ def notification_tools(alias: str, *, writable: bool) -> list[dict]:
     flags = runtime_config.get("tools", {})
     result = []
     for name, description, field, enabled in (
-        ("enter_dialog", "Открыть беседу и увидеть актуальную историю", "note", flags.get("presence", True)),
+        ("enter_dialog", "Открыть историю и участвовать в разговоре без новых приглашений",
+         "note", flags.get("presence", True)),
         ("send_message", "Одна короткая записка без входа", "text", writable and flags.get("send_message", True)),
     ):
         if enabled:
@@ -1231,7 +1232,7 @@ def group_visit_tools(*, review=False) -> list:
     flags = runtime_config.get("tools", {})
     actions = []
     if flags.get("presence", True):
-        actions.append(("enter_rest", "Выйти из этой беседы", {}))
+        actions.append(("enter_rest", "Закрыть беседу в любой момент и отдохнуть. Ты останешься в группе", {}))
         if review:
             actions.append(("stay_in_group", "Остаться в этой беседе ещё на один период", {}))
     if flags.get("mute_chat", True):

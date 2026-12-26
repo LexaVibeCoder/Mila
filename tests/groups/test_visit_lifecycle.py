@@ -1,4 +1,4 @@
-"""Group visits end on contact timers. Noise, muted sources and stale turns cannot extend them."""
+"""Group visits follow conversation activity and explicit choices to stay or leave."""
 import json
 from unittest.mock import AsyncMock
 
@@ -19,7 +19,7 @@ def opened(bot, invitation, monkeypatch):
     return visit
 
 
-async def test_background_and_typing_do_not_keep_focus(bot, database, telegram, opened):
+async def test_without_initiative_background_and_typing_do_not_keep_focus(bot, database, telegram, opened):
     active = bot.groups.dialog
     await active.step()
     await bot.groups.resolve(bot.app, telegram(8))
@@ -50,6 +50,31 @@ async def test_meaningful_contact_after_entry(bot, database, invitation, opened)
     assert not focus.active()
 
 
+def test_initiative_does_not_extend_visit_for_noise_or_late_arrivals(bot, enabled, database):
+    from core import db
+    from core.events import GroupRoute
+    from core.groups.attention import Signal
+
+    configure_group("-10", enabled.options.model_copy(update={"initiative": True}))
+    policy = policy_for(enabled.key)
+    route = GroupRoute(policy.key, "forum", "77", "alpha", "topic", True)
+    db.ensure_user_exists("303", "test-hidden")
+    with database:
+        database.execute("UPDATE users SET relationship_type='blocked' WHERE user_id='303'")
+        invite = inbox.accept(database, GroupEvent(policy.key, "1", "101", 123, "question", mentions=("42",)))
+    bot.groups.notify(Signal(policy, route, invite, "mention"))
+    bot.groups.notices.clock = lambda: invite.received + 3
+    visit = focus.enter(bot.groups, bot.groups.notices.take())
+    for mid, fields in enumerate([{"text": "@user"}, {"forwarded": True}, {"author_id": "303"},
+                                  {"service": "join"}, {"text": "", "kind": "photo"}, {}], 2):
+        args = {"text": "line", "author_id": "101", **fields}
+        when = visit.started + (91 if not fields else mid)
+        with database:
+            event = inbox.accept(database, GroupEvent(policy.key, str(mid), sent=123, **args), now=when)
+        assert bot.groups.dialog.receives(policy, route, event)
+        assert focus.active().last_contact is None
+
+
 @pytest.mark.parametrize("decision", ["stay_in_group", "enter_rest", "silence", "error", "no_turn"])
 async def test_fifteen_minute_review(opened, database, bot, decision, monkeypatch, telegram):
     active = bot.groups.dialog
@@ -60,7 +85,7 @@ async def test_fifteen_minute_review(opened, database, bot, decision, monkeypatc
     if decision != "no_turn":
         await bot.groups.resolve(bot.app, telegram(8))
     async def choose(messages, tools, *args, **kwargs):
-        assert "stay_in_group" in str(tools) and "reply_in_group" not in str(tools)
+        assert "stay_in_group" in str(tools) and "reply_in_group" in str(tools)
         if decision == "error":
             raise TimeoutError
         if decision == "silence":
@@ -72,8 +97,46 @@ async def test_fifteen_minute_review(opened, database, bot, decision, monkeypatc
     assert request.await_count == int(decision != "no_turn")
     if decision == "stay_in_group":
         assert focus.active().renew_at > opened.renew_at
+    elif decision == "no_turn":
+        assert focus.active().renew_at == opened.renew_at
+        active.clock = lambda: focus.idle_deadline(focus.active()) + 1
+        assert await active.step() is None
+        assert not focus.active()
     else:
         assert not focus.active()
+
+
+async def test_rest_closes_only_the_visit(opened, database, bot, telegram, monkeypatch):
+    rest = {"tool_calls": [{"type": "function", "function": {"name": "enter_rest", "arguments": "{}"}}]}
+    monkeypatch.setattr(models, "complete", AsyncMock(return_value=rest))
+    await bot.groups.dialog.step()
+    assert not focus.active() and policy_for(opened.key) == opened.policy
+    assert database.execute("SELECT exit_reason FROM group_visits").fetchone()[0] == "enter_rest"
+    assert not database.execute("SELECT 1 FROM group_sends").fetchone()
+    bot.groups.decide = AsyncMock(return_value="ignore")
+    await bot.groups.resolve(bot.app, telegram(8))
+    for task in list(bot.groups.decisions.running.values()):
+        await task
+    bot.groups.decide.assert_awaited_once()
+
+
+async def test_silence_crossing_review_deadline_is_not_an_exit(opened, bot, database, telegram, monkeypatch):
+    active = bot.groups.dialog
+    await active.step()
+    with database:
+        focus.contact(database, opened.generation, opened.renew_at - 30)
+    active.clock = lambda: opened.renew_at - 1
+    await bot.groups.resolve(bot.app, telegram(8))
+
+    async def slow_model(messages, tools, *args, **kwargs):
+        assert "stay_in_group" not in str(tools)
+        active.clock = lambda: opened.renew_at + 1
+        return {"content": ""}
+
+    monkeypatch.setattr(models, "complete", slow_model)
+    await active.step()
+    assert focus.active().renew_at == opened.renew_at
+    assert await active.step() is None
 
 
 async def test_model_mute_revokes_and_no_replay(opened, database, bot, monkeypatch, telegram):

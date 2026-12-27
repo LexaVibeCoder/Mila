@@ -469,7 +469,8 @@ def resolve_chat_alias(value: str) -> Optional[str]:
 def add_chunk(chat_id: str, user_id: str, content: str, token_count: int = 0,
               type: str = 'raw', llm_full_response: str = None, kind: str = "text",
               media_path: str = None, *, telegram_message_id: int | str | None = None,
-              role: str | None = None, created_at: str | int | float | datetime | None = None) -> str | None:
+              role: str | None = None, created_at: str | int | float | datetime | None = None,
+              new_only: bool = False) -> str | None:
     """Store a conversation chunk. Empty plain text has no history entry."""
     if type == 'raw' and telegram_message_id:
         from core.memory.message_archive import record_message
@@ -477,7 +478,7 @@ def add_chunk(chat_id: str, user_id: str, content: str, token_count: int = 0,
             chat_id, content, role=role, kind=kind, user_id=user_id,
             created_at=created_at, telegram_message_id=telegram_message_id,
             llm_full_response=llm_full_response, media_path=media_path,
-            token_count=token_count,
+            token_count=token_count, new_only=new_only,
         )
     kind = (kind or "text").strip().lower() or "text"
     content = content or ""
@@ -509,11 +510,18 @@ def get_recent_chunks(chat_id: str, limit: int = 30) -> list[dict]:
     try:
         cur = conn.cursor()
         cur.execute(
-            "SELECT chunk_id, user_id, content, llm_full_response, type, time_start FROM private_chunks WHERE chat_id=? ORDER BY time_start ASC LIMIT ? OFFSET (SELECT MAX(0, COUNT(*)-?) FROM private_chunks WHERE chat_id=?)",
+            "SELECT c.chunk_id, c.user_id, c.content, c.llm_full_response, c.type, c.time_start, coalesce(s.revision,0) AS source_revision "
+            "FROM private_chunks c LEFT JOIN private_original_state s USING(chunk_id) WHERE c.chat_id=? "
+            "ORDER BY c.time_start ASC LIMIT ? OFFSET (SELECT MAX(0, COUNT(*)-?) FROM private_chunks WHERE chat_id=?)",
             (chat_id, limit, limit, chat_id)
         )
-        rows = cur.fetchall()
-        return [dict(row) for row in rows]
+        rows = [dict(row) for row in cur.fetchall()]
+        from core.memory import source_trace
+        source_trace.remember((r["chunk_id"], chat_id, r.pop("source_revision")) for r in rows)
+        # Preserve the old shape for callers outside an active private trace.
+        for row in rows:
+            row.pop("source_revision", None)
+        return rows
     finally:
         conn.close()
 
@@ -895,12 +903,14 @@ def update_memory_faiss_id(mem_id: str, faiss_id: int | None) -> None:
         conn.close()
 
 
-def update_chunk_faiss_id(chunk_id: str, faiss_id: int | None) -> None:
+def update_chunk_faiss_id(chunk_id: str, faiss_id: int | None, *, expected_content: str | None=None) -> bool:
     conn = get_conn()
     try:
-        conn.execute(
-            "UPDATE chunks SET faiss_id=? WHERE chunk_id=?", (faiss_id, chunk_id))
+        changed = conn.execute("UPDATE chunks SET faiss_id=? WHERE chunk_id=? "
+                               "AND (? IS NULL OR content=?)",
+                               (faiss_id,chunk_id,expected_content,expected_content)).rowcount
         conn.commit()
+        return changed == 1
     finally:
         conn.close()
 

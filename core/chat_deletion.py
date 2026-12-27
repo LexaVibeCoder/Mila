@@ -32,6 +32,7 @@ _CHAT_TABLES = (
     "group_missed", "group_reviewed", "group_observations", "group_night_topics", "group_forgotten_sources",
     "group_message_meta", "group_seen", "group_visits", "group_sends", "group_send_pause", "group_log",
     "group_notices", "group_cooldowns", "group_calls", "group_inbox", "group_receipts", "group_bookmarks",
+    "private_original_refs", "private_original_state",
     "message_archive", "relationship_pending", "sleep_message_queue", "sleep_dialog_summary_log",
 )
 _MEDIA = (("chunks", "media_path"), ("media_logs", "file_path"), ("media_assets", "local_path"))
@@ -180,6 +181,8 @@ def _delete_rows(user_id: str, chat_id: str | None, own_id: str | None = None, *
             other_chats = conn.execute(f"SELECT chat_id FROM chats WHERE chat_id NOT IN ({_CHAT_IDS})", params)
             if any(buffer._table_name(row[0]) in context_tables for row in other_chats):
                 raise ChatDeletionConflict("У нескольких чатов общий буфер. Удаление остановлено.")
+            if conn.execute("SELECT 1 FROM chat_context.sqlite_master WHERE name='private_summary_sources'").fetchone():
+                conn.execute(f"DELETE FROM chat_context.private_summary_sources WHERE {chat_scope}", params)
             for table in context_tables:
                 conn.execute(f"DROP TABLE IF EXISTS chat_context.[{table}]")
 
@@ -318,7 +321,7 @@ def _finish_cleanup(job: sqlite3.Row) -> None:
         target = delivery.get("target") if isinstance(delivery, dict) else None
         logged_chat = str(entry.get("chat_id") or "")
         legacy_peer_log = saved_chats and not logged_chat and str(entry.get("user_id")) == job["user_id"]
-        if legacy_peer_log or chat_ids.intersection((logged_chat, str(entry.get("reply_chat_id")), str(target))):
+        if legacy_peer_log or chat_ids.intersection(entry.get('source_chats') or ()) or chat_ids.intersection((logged_chat, str(entry.get("reply_chat_id")), str(target))):
             path.unlink(missing_ok=True)
     with closing(db.get_conn()) as conn, conn:
         conn.execute("DELETE FROM chat_deletion_cleanup WHERE chat_id=? AND cutoff_ns=?",

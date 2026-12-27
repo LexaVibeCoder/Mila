@@ -71,6 +71,8 @@ def _render(conn, row, today: str) -> dict | None:
     items = active_items(conn, json.loads(row["items_json"]), row["user_id"], today)
     if not items:
         return None
+    from core.memory.source_trace import remembered_facts
+    remembered_facts(conn,{fid for item in items for fid in item.get("facts",{})})
     return {
         "user_id": row["user_id"],
         "display_name": row["display_name"],

@@ -35,11 +35,16 @@ def test_not_a_contact_ban(phrase):
     assert not boundary.do_not_contact(phrase)
 
 
-async def test_private_receipt_stop_resume_and_replay(peer, monkeypatch):
+async def test_private_receipt_stop_resume_and_replay(peer, monkeypatch, tmp_path):
     from core import queue
-    coord = MessageCoordinate(SimpleNamespace())
-    # Real queue entry and persistence; omit media/FAISS/worker in this test.
-    monkeypatch.setattr(coord, "_capture", Mock())
+    from core.context import buffer
+    from core.memory.indexer import MemoryIndexer
+    monkeypatch.setattr(buffer, "CONTEXT_DB_PATH", str(tmp_path / "context.db"))
+    indexer = MemoryIndexer.__new__(MemoryIndexer)
+    indexer._schedule = lambda coro: coro.close()
+    coord = MessageCoordinate(SimpleNamespace(indexer=indexer))
+    # Real queue entry, archive and boundary; no media, indexing or generation.
+    monkeypatch.setattr(coord, "_worker", AsyncMock())
     msg = SimpleNamespace(sender_id=SimpleNamespace(user_id=101), date=1776000000)
     async def accept(text, mid, **flags):
         note = Notification("text", peer, peer, text=text, message_id=mid)
@@ -61,6 +66,8 @@ async def test_private_receipt_stop_resume_and_replay(peer, monkeypatch):
     await accept("Не пиши мне", 10)
     assert not boundary.stopped(peer)
     assert [row["chat_id"] for row in db.get_available_chats()] == [peer]
+    for task in coord._tasks.values():
+        await task
 
 
 @pytest.mark.parametrize("reason", ["disabled", "revoked", "bad_schema", "stale"])

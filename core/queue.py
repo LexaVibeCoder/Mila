@@ -52,6 +52,8 @@ class MessageCoordinate:
         self._revisions: dict[str, int] = {}
         # Peer typing state: chat_id -> monotonic timestamp of last
         # non-cancel updateChatAction. Expires via TYPING_FRESHNESS_SECONDS.
+        self._corrected_chats = set()
+        self._inflight_new = {}  # Only while a newMessage awaits chat/user verification.
         self._typing_last: dict[str, float] = {}
 
     def _add_chunk(self, *args, **kwargs) -> str | None:
@@ -115,17 +117,20 @@ class MessageCoordinate:
 
     async def handle(self, client, message: types.Message):
         notif = await normalize_event(client, message)
-        # Apply an explicit stop before waiting on a delivery already typing.
+        # An explicit, fresh stop may interrupt a send already typing. An
+        # opt-in must wait for successful canonical capture: an old replay or
+        # a correction arriving while we wait cannot lift a contact boundary.
         from core import contact_boundary
-        directive = contact_boundary.private_request(message, notif)
-        if directive is not None:
+        arrived = self._inflight_new.get((notif.chat_id, notif.message_id), {})
+        if ("correction" not in arrived and contact_boundary.private_request(message, notif) is True
+                and not contact_boundary.original_known(notif.chat_id, notif.message_id)):
             from core.groups.forgetting import private_contact
             if not private_contact(notif.user_id, getattr(message, "date", 0)):
                 return
             ensure_chat_exists(notif.chat_id, notif.chat_name)
-            contact_boundary.record(notif.chat_id, notif.message_id, directive)
+            contact_boundary.record(notif.chat_id, notif.message_id, True)
         async with chat_activity(notif.chat_id):
-            self._capture(client, message, notif)
+            return self._capture(client, message, notif)
 
     def _capture(self, client, message, notif):
         user_id = notif.user_id
@@ -134,6 +139,14 @@ class MessageCoordinate:
         if not private_contact(user_id, getattr(message, "date", 0)):
             return
         self._discard_deleted_batch(chat_id)
+        arrived = self._inflight_new.get((chat_id,notif.message_id),{})
+        if "correction" in arrived:
+            latest = arrived["correction"]
+            if latest is None:
+                from core.memory.originals import remember_withdrawn
+                remember_withdrawn(chat_id,notif.message_id)
+                return False
+            notif.kind,notif.text,notif.file_id,notif.extra_hint = latest.kind,latest.text,latest.file_id,latest.extra_hint
         placeholder = notif.placeholder_text()
         if not placeholder.strip():
             placeholder = f"[{notif.kind}]"
@@ -149,8 +162,14 @@ class MessageCoordinate:
         chunk_id = self._add_chunk(
             chat_id, user_id, placeholder, kind=notif.kind,
             telegram_message_id=notif.message_id or None, role="user",
-            created_at=getattr(message, "date", None),
+            created_at=getattr(message, "date", None), new_only=True,
         )
+        if notif.message_id and not chunk_id:
+            return False  # same verified Telegram identity already captured (or withdrawn)
+        from core import contact_boundary
+        directive = contact_boundary.private_request(message, notif)
+        if directive is True or (directive is False and "correction" not in arrived):
+            contact_boundary.record(chat_id, notif.message_id, directive)
         if chunk_id and notif.file_id:
             register_media(notif, chunk_id)
         from core.contact_boundary import stopped
@@ -162,7 +181,7 @@ class MessageCoordinate:
             except Exception:
                 pass
             if not muted:
-                queue_incoming_message(chat_id, user_id, placeholder)
+                queue_incoming_message(chat_id, user_id, placeholder, source_chunk_id=chunk_id)
                 print(f"[Sleep] Message saved+queued from {user_id[:8]}... in {chat_id[:8]}...")
             return
 
@@ -198,6 +217,56 @@ class MessageCoordinate:
     # ------------------------------------------------------------------
     # Worker: owns the batching loop for one chat
     # ------------------------------------------------------------------
+
+    def apply_content_update(self, update):
+        from types import SimpleNamespace
+        from core.tg_adapter import classify_message_content
+        from core.events import Notification
+        kind, caption, fid, hint = classify_message_content(SimpleNamespace(content=update.new_content))
+        chat = str(update.chat_id)
+        self._correct(chat, update.message_id, Notification(
+            kind, chat, "", text=caption, file_id=fid, extra_hint=hint, message_id=update.message_id))
+
+    def apply_delete_update(self, update):
+        # A local TDLib cache eviction is NOT a Telegram withdrawal.
+        if not update.is_permanent or update.from_cache:
+            return
+        for mid in update.message_ids:
+            self._correct(str(update.chat_id), mid, None)
+
+    def _correct(self, chat, mid, notification):
+        from core.memory.originals import mutate, prune_vectors, refreshed_batch
+        slot = self._inflight_new.get((chat,mid))
+        if slot is not None and not ("correction" in slot and slot["correction"] is None):
+            slot["correction"] = notification
+        effect = mutate(chat, mid, notification)
+        if not effect:
+            return
+        cid, body, chunk_vectors, fact_vectors = effect
+        self._corrected_chats.add(chat)
+        if chat in self._pending:
+            self._pending[chat] = refreshed_batch(chat, self._pending[chat])
+        if body is None and self._last_captured.get(chat) == cid:
+            self._last_captured.pop(chat, None)
+        if chat in self._batch_media:
+            batch = self._batch_media[chat]
+            batch["fresh_ids"] = [i for i in batch.get("fresh_ids", []) if i != cid]
+        self._revisions[chat] = self._revisions.get(chat, 0) + 1
+        # DMs intentionally share memory and the journal. An already-running
+        # private turn in a different chat may have recalled this same original.
+        for target,task in self._tasks.items():
+            if target != chat and not task.done():
+                self._revisions[target] = self._revisions.get(target,0) + 1
+                if target in self._events:
+                    self._events[target].set()
+        if chat in self._events:
+            self._events[chat].set()
+        if notification and notification.file_id:
+            register_media(notification, cid)
+        indexer = getattr(self.bot, "indexer", None)
+        if indexer is not None:
+            prune_vectors(indexer, "chunks", chunk_vectors)
+            prune_vectors(indexer, "memories", fact_vectors)
 
     def discard_muted_batch(self, chat_id: str) -> None:
         """Drop notifications already queued before the mute took effect."""
@@ -324,6 +393,12 @@ class MessageCoordinate:
         with an empty queue and the turn would be silently dropped.
         Restarting is cheap — pre-drain checks return before any LLM call.
         """
+        if chat_id in self._corrected_chats:
+            from core.memory.originals import refreshed_batch
+            pending = refreshed_batch(chat_id, pending)
+            # Do not reuse stale base64, files or captions after an interruption.
+            # Fresh source IDs can be rendered again from the current assets.
+            media = {"fresh_ids": [cid for cid in (media or {}).get("fresh_ids", []) if get_chunk(cid)]}
         if not pending:
             return
         current = self._pending.get(chat_id) or []
@@ -452,6 +527,8 @@ class MessageCoordinate:
             revisions = dict(self._revisions)
 
             def interrupted() -> str | None:
+                if not turn.originals_current():
+                    return "original changed"
                 reason = self._interrupted(chat_id, event, allow_typing_abort)
                 if reason:
                     return reason

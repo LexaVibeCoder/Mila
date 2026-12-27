@@ -50,6 +50,16 @@ def private_request(message, notif):
     return None
 
 
+def original_known(chat_id, message_id):
+    """An already archived or withdrawn callback is not a new refusal/consent."""
+    with closing(db.get_conn()) as conn:
+        return bool(conn.execute(
+            "SELECT 1 FROM message_archive WHERE chat_id=:chat AND telegram_message_id=:mid "
+            "UNION ALL SELECT 1 FROM private_original_state WHERE chat_id=:chat AND telegram_message_id=:mid LIMIT 1",
+            {"chat": str(chat_id), "mid": str(message_id)},
+        ).fetchone())
+
+
 def record(chat_id, message_id, stopped):
     # Telegram message IDs increase within the chat. A replay of an old
     # opt-in cannot undo a more recent refusal.

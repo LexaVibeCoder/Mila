@@ -660,6 +660,12 @@ class ToolExecutor:
         otherwise a sixth hit would be suppressed despite never being shown.
         """
         fresh: list[dict] = []
+        from core.memory import source_trace
+        if not self.sandbox and source_trace.active.get() is not None:
+            from contextlib import closing
+            from core import db
+            with closing(db.get_conn()) as conn:
+                source_trace.remembered_facts(conn,[r["mem_id"] for r in results if r.get("mem_id")])
         for mem in results:
             keys = self._memory_keys(mem)
             if keys and any(k in self.seen_memories for k in keys):

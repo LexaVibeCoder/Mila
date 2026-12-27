@@ -167,10 +167,30 @@ async def save_pipeline_log(result: dict, user_message: str, user_id: str, chat_
     temp_path = filepath + ".tmp"
 
     def write_log():
+        from contextlib import closing
+        from core import db
+        from core.memory import source_trace
+        from core.memory.originals import link_sources
+        trace = result.get("_original_sources")
+        if not trace:
+            return publish(log_entry)
+        with closing(db.get_conn()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if not source_trace.valid(conn, trace):
+                return publish(source_trace.redacted(log_entry))
+            for cid,(chat,version) in trace.items():
+                link_sources(conn,"turn_log",filename,chat,{cid:version})
+            publish({**log_entry,"source_chats":sorted({v[0] for v in trace.values()})})
+            # The log files and their dependency metadata share a bounded lifetime.
+            names = [p.name for _,p in pipeline_log_files(log_dir)]
+            conn.execute("DELETE FROM private_original_refs WHERE kind='turn_log' AND "
+                         "item_id NOT IN (SELECT value FROM json_each(?))", (json.dumps(names),))
+
+    def publish(entry):
         os.makedirs(log_dir, exist_ok=True)
         try:
             with open(temp_path, "x", encoding="utf-8") as f:
-                json.dump(log_entry, f, ensure_ascii=False, indent=2, default=str)
+                json.dump(entry, f, ensure_ascii=False, indent=2, default=str)
             os.replace(temp_path, filepath)
         finally:
             if os.path.exists(temp_path):
@@ -409,7 +429,10 @@ class ThinkPipeline:
             journal_context = ""
         focus_chat = str(presence.get("focus_chat_id") or "") if state == "dialog" else ""
         def history_for(chat_id):
-            return list(history_loader(chat_id)) if history_loader and chat_id else []
+            rows = history_loader(chat_id) if history_loader and chat_id else []
+            from core.memory import source_trace
+            source_trace.history(source_trace.active.get(),rows)
+            return list(rows)  # routing appends cues; keep the caller's snapshot immutable
 
         def subject_for(chat_id):
             if not chat_id or chat_id == req_chat:
@@ -1022,8 +1045,13 @@ class ThinkPipeline:
                    "text": proactive_block or user_message}
         error = error_code = failure_traceback = None
         interruption = None
+        from core.memory import source_trace
+        trace = None if sandbox or (turn is not None and getattr(turn,"_group",None) is not None) else {}
+        source_trace.history(trace, agent_internal_history)
+        if turn is not None:
+            turn._original_sources = trace
         try:
-            async for step in self._run_stream(
+            async for step in source_trace.iter_traced(self._run_stream(
                 user_message, agent_internal_history, media,
                 request_user_id=req_user, request_chat_id=req_chat,
                 turn=turn,
@@ -1032,7 +1060,7 @@ class ThinkPipeline:
                 sandbox=sandbox,
                 sandbox_context=sandbox_context,
                 sandbox_diary_context=sandbox_diary_context,
-            ):
+            ), trace):
                 kind = step.get("kind")
                 if kind == "iteration":
                     request = step["request"]
@@ -1141,6 +1169,8 @@ class ThinkPipeline:
         }
         if not sandbox:
             log_result = {**result, "traceback": failure_traceback}
+            if trace:
+                log_result["_original_sources"] = trace
             if deferred_log is not None:
                 # Proactive routing records delivery before saving the turn.
                 deferred_log.update(log_result)

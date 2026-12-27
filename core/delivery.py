@@ -49,6 +49,7 @@ class TurnContext:
     proactive: bool = False
     _granted: list[str] = field(default_factory=list, repr=False)
 
+    _original_sources: dict | None = field(default=None, init=False, repr=False)
     _group: object | None = field(default=None, init=False, repr=False)
     _route: GroupRoute | None = field(default=None, init=False, repr=False)
 
@@ -105,6 +106,16 @@ class TurnContext:
         self._granted.clear()
         if self.mode == "dialog" and self.presence.get("focus_topic_id") is None:
             self.allow(self.presence.get("focus_chat_id"))
+
+    def originals_current(self) -> bool:
+        """The private draft may use a shared memory from a different chat."""
+        if not self._original_sources:
+            return True
+        from contextlib import closing
+        from core import db
+        from core.memory import source_trace
+        with closing(db.get_conn()) as conn:
+            return source_trace.valid(conn, self._original_sources)
 
     @property
     def mode(self) -> str:
@@ -370,6 +381,7 @@ async def _deliver(client, target, cleans, my_user_id, indexer, via, full_respon
     sent = 0
     sent_texts: list[str] = []
     interrupted = False
+    journal_sources = []
     for i, clean in enumerate(cleans):
         if i > 0:
             if before_bubble is not None and not await before_bubble(i):
@@ -415,6 +427,13 @@ async def _deliver(client, target, cleans, my_user_id, indexer, via, full_respon
                 )
             except Exception as e:
                 print(f"[Delivery] chunk write failed for {target}: {e}")
+        if not chunk_id and getattr(message,"id",None):
+            from core.memory.originals import withdrawn
+            if withdrawn(target,message.id):
+                sent_texts.pop()
+                continue
+        if chunk_id:
+            journal_sources.append(chunk_id)
         try:
             push_message(target, sent_text, source_chunk_id=chunk_id,
                          role="assistant")
@@ -430,7 +449,7 @@ async def _deliver(client, target, cleans, my_user_id, indexer, via, full_respon
         await mark_chat_read(client, int(target))
         try:
             from core.action_journal import record_send_message
-            record_send_message(target, " ".join(sent_texts))
+            record_send_message(target, " ".join(sent_texts), source_ids=journal_sources)
         except Exception as e:
             print(f"[Delivery] journal write failed for {target}: {e}")
 

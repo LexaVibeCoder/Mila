@@ -315,7 +315,7 @@ class MemoryIndexer:
                   llm_full_response: str | None = None, kind: str = "text",
                   media_path: str | None = None, *,
                   telegram_message_id: int | None = None,
-                  role: str | None = None, created_at: int | None = None) -> str | None:
+                  role: str | None = None, created_at: int | None = None, new_only: bool = False) -> str | None:
         """Insert a chunk (sync, call sites are sync) and index it in background.
 
         Returning immediately keeps message handling fast; if no event loop is
@@ -325,7 +325,7 @@ class MemoryIndexer:
         chunk_id = db_add_chunk(
             chat_id, user_id, content, token_count=token_count, type=type,
             llm_full_response=llm_full_response, kind=kind, media_path=media_path,
-            telegram_message_id=telegram_message_id, role=role, created_at=created_at,
+            telegram_message_id=telegram_message_id, role=role, created_at=created_at, new_only=new_only,
         )
         if chunk_id and (content or "").strip() and (kind or "text").strip().lower() != "silence":
             self._schedule(self._safe_index_chunk(chunk_id))
@@ -380,7 +380,10 @@ class MemoryIndexer:
                     new_ids = self.chunk_vector.add_new(
                         np.asarray([vec]), min_id=max_chunk_faiss_id() + 1, persist=False)
                     self.chunk_vector._write_locked()
-                    update_chunk_faiss_id(chunk_id, new_ids[0])
+                    if not update_chunk_faiss_id(chunk_id, new_ids[0],expected_content=row["content"]):
+                        self.chunk_vector.remove_ids(new_ids,persist=False)
+                        self.chunk_vector._write_locked()
+                        return False
                 return True
             except Exception as e:
                 print(f"[MemoryIndexer] chunk {chunk_id[:8]}... index failed: {e}")

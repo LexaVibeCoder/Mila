@@ -103,6 +103,22 @@ def push_message(chat_id: str, content: str, source_chunk_id: str = None, role: 
     ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     conn = _get_conn()
     try:
+        # A late delivery callback must not reinsert the previous wording.
+        from core import db
+        if source_chunk_id and os.path.isfile(db.DB_PATH):
+            conn.execute("ATTACH DATABASE ? AS canonical", (db.DB_PATH,))
+            conn.execute("BEGIN IMMEDIATE")
+            if conn.execute("SELECT 1 FROM canonical.sqlite_master WHERE name='private_original_state'").fetchone():
+                changed = conn.execute("""SELECT s.deleted,c.content,c.kind,c.token_count
+                    FROM canonical.private_original_state s LEFT JOIN canonical.private_chunks c USING(chunk_id)
+                    WHERE s.chat_id=? AND s.chunk_id=?""",(chat_id,source_chunk_id)).fetchone()
+                if changed:
+                    if changed[0] or changed[1] is None:
+                        return
+                    content,kind,token_count = changed[1:]
+            if conn.execute(f"SELECT 1 FROM [{table}] WHERE type='message' AND source_chunk_id=?",
+                            (source_chunk_id,)).fetchone():
+                return
         try:
             conn.execute(
                 f"INSERT INTO [{table}] (content, type, source_chunk_id, token_count, role, kind, created_at) VALUES (?, 'message', ?, ?, ?, ?, ?)",
@@ -137,6 +153,38 @@ def push_summary(chat_id: str, summary_text: str):
         conn.close()
 
 
+def summary_sources_restorable(chat_id, rows, *, conn=None, schema="main") -> bool:
+    """A partly linked summary must be reversible without guessing provenance.
+
+    Entirely old, unlinked batches retain the legacy behavior. Once at least
+    one original can be corrected via Telegram, every message in that batch
+    must have its authoritative content recoverable when the summary is
+    invalidated. No archive IDs are manufactured for a legacy buffer row.
+    Called as a preflight for sleep, and again under the actual write lock.
+    """
+    ids = {row["source_chunk_id"] for row in rows}
+    linked = {cid for cid in ids if cid}
+    if not linked:
+        return True
+    if linked != ids:
+        return False
+    if schema not in ("main", "canonical"):
+        raise ValueError("Invalid canonical source schema")
+    if conn is None:
+        from core import db
+        from contextlib import closing
+        if not os.path.isfile(db.DB_PATH):
+            return False
+        with closing(db.get_conn()) as original_db:
+            return summary_sources_restorable(chat_id, rows, conn=original_db)
+    import json
+    recoverable = {r[0] for r in conn.execute(
+        f"SELECT chunk_id FROM {schema}.private_chunks WHERE chat_id=? AND "
+        "content IS NOT NULL AND chunk_id IN (SELECT value FROM json_each(?))",
+        (str(chat_id), json.dumps(list(linked))))}
+    return recoverable == linked
+
+
 def compress_messages_into_summary(
     chat_id: str, summary_text: str, message_ids: List[int], *, expected_rows=None, marker=None
 ) -> Tuple[int | None, int]:
@@ -154,6 +202,10 @@ def compress_messages_into_summary(
     conn = _get_conn()
     try:
         try:
+            from core import db
+            canonical = os.path.isfile(db.DB_PATH)
+            if canonical:
+                conn.execute("ATTACH DATABASE ? AS canonical", (db.DB_PATH,))
             conn.execute("BEGIN IMMEDIATE")
             ids = [int(i) for i in (message_ids or [])]
             if expected_rows is not None:
@@ -166,6 +218,14 @@ def compress_messages_into_summary(
                 if len(actual)!=len(ids) or any(
                     any(actual[r["id"]].get(k)!=v for k,v in r.items()) for r in expected_rows):
                     raise ValueError("Context changed after the summary snapshot")
+            if ids:
+                marks = ",".join("?" for _ in ids)
+                rows = conn.execute(f"SELECT source_chunk_id FROM [{table}] "
+                                    f"WHERE type='message' AND id IN ({marks})", ids).fetchall()
+                if any(row["source_chunk_id"] for row in rows) and (
+                    not canonical or not summary_sources_restorable(chat_id, rows, conn=conn, schema="canonical")
+                ):
+                    raise ValueError("Summary contains originals that cannot be restored")
             cur = conn.execute(
                 f"INSERT INTO [{table}] (content, type, token_count, created_at, source_chunk_id) VALUES (?, 'summary', ?, ?, ?)",
                 (summary_text, token_count, ts, marker)
@@ -173,6 +233,14 @@ def compress_messages_into_summary(
             summary_id = cur.lastrowid
             removed = 0
             if ids:
+                conn.execute("""CREATE TABLE IF NOT EXISTS private_summary_sources(
+                    chat_id TEXT NOT NULL, summary_id INTEGER NOT NULL,chunk_id TEXT NOT NULL,
+                    row_id INTEGER NOT NULL, role TEXT, created_at TEXT,
+                    PRIMARY KEY(chat_id,summary_id,chunk_id))""")
+                marks = ",".join("?" for _ in ids)
+                conn.execute(f"INSERT OR IGNORE INTO private_summary_sources SELECT ?,?,source_chunk_id,id,role,created_at "
+                             f"FROM [{table}] WHERE id IN ({marks}) AND type='message' AND source_chunk_id IS NOT NULL",
+                             (chat_id,summary_id,*ids))
                 placeholders = ",".join("?" for _ in ids)
                 del_cur = conn.execute(
                     f"DELETE FROM [{table}] WHERE id IN ({placeholders}) AND type='message'",
@@ -193,6 +261,14 @@ def compress_messages_into_summary(
             pass
 
 
+def _forget_summary_sources(conn, chat_id: str, summary_id: int):
+    # Undoing a summary must also undo its source membership. Otherwise a
+    # later original edit can resurrect rows unrelated to the current summary.
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE name='private_summary_sources'").fetchone():
+        conn.execute("DELETE FROM private_summary_sources WHERE chat_id=? AND summary_id=?",
+                     (chat_id, summary_id))
+
+
 def delete_entry(chat_id: str, entry_id: int) -> int:
     """Delete one context row by id. Used by rollback to drop a staged summary."""
     ensure_chat_table(chat_id)
@@ -200,6 +276,8 @@ def delete_entry(chat_id: str, entry_id: int) -> int:
     conn = _get_conn()
     try:
         cur = conn.execute(f"DELETE FROM [{table}] WHERE id=?", (int(entry_id),))
+        if cur.rowcount:
+            _forget_summary_sources(conn, chat_id, int(entry_id))
         conn.commit()
         return cur.rowcount or 0
     finally:
@@ -225,6 +303,8 @@ def delete_summary_matching(chat_id: str, summary_text: str) -> int:
         if not row:
             return 0
         cur = conn.execute(f"DELETE FROM [{table}] WHERE id=?", (row["id"],))
+        if cur.rowcount:
+            _forget_summary_sources(conn, chat_id, row["id"])
         conn.commit()
         return cur.rowcount or 0
     finally:
@@ -243,13 +323,28 @@ def restore_messages(chat_id: str, rows: List[Dict], *, marker=None) -> int:
     table = _table_name(chat_id)
     conn = _get_conn()
     try:
+        from core import db
+        canonical = False
+        if any(r.get("source_chunk_id") for r in rows) and os.path.isfile(db.DB_PATH):
+            conn.execute("ATTACH DATABASE ? AS canonical", (db.DB_PATH,))
+            canonical = bool(conn.execute("SELECT 1 FROM canonical.sqlite_master "
+                                          "WHERE name='private_original_state'").fetchone())
         conn.execute("BEGIN IMMEDIATE")
         if marker is not None:
-            owned = conn.execute(f"DELETE FROM [{table}] WHERE type='summary' AND source_chunk_id=?", (marker,))
-            if owned.rowcount != 1:
+            owned = conn.execute(f"DELETE FROM [{table}] WHERE type='summary' AND source_chunk_id=? RETURNING id", (marker,)).fetchall()
+            if len(owned) != 1:
                 return 0  # CAS never applied, already undone, or since revoked
+            _forget_summary_sources(conn, chat_id, owned[0]["id"])
         restored = 0
         for r in rows:
+            if canonical and r.get("source_chunk_id"):
+                revision = conn.execute("""SELECT s.deleted,c.content,c.kind,c.token_count
+                    FROM canonical.private_original_state s LEFT JOIN canonical.private_chunks c USING(chunk_id)
+                    WHERE s.chat_id=? AND s.chunk_id=?""", (chat_id,r["source_chunk_id"])).fetchone()
+                if revision:
+                    if revision[0] or revision[1] is None:
+                        continue
+                    r = {**r,"content":revision[1],"kind":revision[2],"token_count":revision[3]}
             cur = conn.execute(
                 f"INSERT OR IGNORE INTO [{table}] "
                 f"(id, content, type, source_chunk_id, token_count, role, kind, created_at) "
@@ -317,7 +412,7 @@ def get_total_message_tokens(chat_id: str) -> int:
         conn.close()
 
 
-def get_context_within_token_limit(chat_id: str, max_tokens: int) -> List[Dict]:
+def get_context_within_token_limit(chat_id: str, max_tokens: int, with_sources=False) -> List[Dict]:
     """Select whole summaries and a contiguous suffix of messages within the shared budget."""
     if max_tokens <= 0:
         return []
@@ -325,6 +420,10 @@ def get_context_within_token_limit(chat_id: str, max_tokens: int) -> List[Dict]:
     table = _table_name(chat_id)
     conn = _get_conn()
     try:
+        from core import db
+        canonical = with_sources and os.path.isfile(db.DB_PATH)
+        if canonical:
+            conn.execute("ATTACH DATABASE ? AS canonical", (db.DB_PATH,))
         conn.execute("BEGIN")
         query = f"SELECT * FROM [{table}] WHERE type=? ORDER BY id DESC"
         remaining = max_tokens
@@ -358,7 +457,23 @@ def get_context_within_token_limit(chat_id: str, max_tokens: int) -> List[Dict]:
                 remaining -= tokens
 
         messages.extend(newest_first)
-        return summaries[::-1] + messages[::-1]
+        rows = summaries[::-1] + messages[::-1]
+        if not canonical:
+            return rows
+        import json
+        from core.memory.source_trace import SourceList
+        source_ids = {row["source_chunk_id"] for row in messages if row["source_chunk_id"]}
+        if summaries and conn.execute("SELECT 1 FROM sqlite_master WHERE name='private_summary_sources'").fetchone():
+            source_ids.update(r[0] for r in conn.execute(
+                "SELECT chunk_id FROM private_summary_sources WHERE chat_id=? AND "
+                "summary_id IN (SELECT value FROM json_each(?))",(chat_id,json.dumps([s["id"] for s in summaries]))))
+        if not source_ids:
+            return SourceList(rows,{})
+        sources = {c:[chat_id,r] for c,r in conn.execute(
+            "SELECT c.chunk_id,coalesce(s.revision,0) FROM canonical.private_chunks c LEFT JOIN "
+            "canonical.private_original_state s USING(chunk_id) WHERE c.chat_id=? AND "
+            "c.chunk_id IN (SELECT value FROM json_each(?))", (chat_id,json.dumps(list(source_ids))))}
+        return SourceList(rows,sources)
     finally:
         conn.close()
 

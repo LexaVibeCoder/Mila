@@ -83,7 +83,8 @@ async def test_incoming_caption_is_archived_before_processing(capture_bot, monke
     await capture_bot.handle_new_message(_client(), _message(1, content=animation))
 
     if sleeping:
-        enqueue_sleep_message.assert_called_once_with("101", "101", "[гифка: alpha caption]")
+        enqueue_sleep_message.assert_called_once_with("101", "101", "[гифка: alpha caption]",
+                                                     source_chunk_id=db.get_recent_chunks("101")[0]["chunk_id"])
     else:
         await capture_bot.messages._tasks["101"]
         enqueue_sleep_message.assert_not_called()
@@ -194,3 +195,176 @@ async def test_failed_batch_archives_only_confirmed_bubble(
             "SELECT telegram_message_id, role FROM message_archive WHERE chunk_id=?",
             (row["chunk_id"],),
         ).fetchone()) == ("2", "assistant")
+
+
+async def test_private_replay_edit_revoke_and_no_resurrection(capture_bot, monkeypatch):
+    from core.memory import message_archive as archive, originals
+    from core import action_journal
+    worker = AsyncMock()
+    monkeypatch.setattr(capture_bot.messages, "_worker", worker)
+    monkeypatch.setattr(sleep_manager, "is_sleeping", lambda:False)
+    incoming = _message(7)
+    for _ in range(2):
+        await capture_bot.handle_new_message(_client(), incoming)
+    await capture_bot.messages._tasks["101"]
+    assert capture_bot.messages._pending["101"] == [(7,"alpha")]
+    row, = db.get_recent_chunks("101")
+    cid = row["chunk_id"]
+    assert len(buffer.get_context("101")) == 1
+    worker.assert_awaited_once()
+    old = buffer.get_context("101")[0]
+    db.ensure_user_exists("202", "Other")
+    secondary = archive.record_message("202","untouched",role="user",telegram_message_id=7)
+    fid = db.add_memory("101","unsupported after edit",source_chat_id="101",source_message_id="7")
+    action_journal.record_send_message("101", "old quote",source_ids=[cid])
+    other = archive.record_message("101","second original",role="user",telegram_message_id=12)
+    buffer.push_message("101","second original",source_chunk_id=other)
+    buffer.compress_messages_into_summary("101","obsolete summary", [e["id"] for e in buffer.get_context("101")])
+    assert len(buffer.get_context("101")) == 1
+    replacement = types.UpdateMessageContent(chat_id=101,message_id=7,
+        new_content=types.MessageText(text=types.FormattedText(text="beta")))
+    capture_bot.handle_content_update(replacement)
+    capture_bot.handle_content_update(replacement)
+    assert db.get_chunk(cid)["content"]=="beta"
+    assert db.get_chunk(cid)["time_start"]==row["time_start"]
+    assert capture_bot.messages._pending["101"]==[(7,"beta")]
+    assert not db.get_memory(fid)
+    assert sorted(e["content"] for e in buffer.get_context("101"))==["beta","second original"]
+    assert not archive._read_hits("101",query="alpha",limit=2)
+    assert archive._read_hits("101",query="beta",limit=2)[0]["message_id"]==cid
+    assert "old quote" not in action_journal.get_journal_context()
+    with closing(db.get_conn()) as conn:
+        assert tuple(conn.execute("SELECT revision,deleted FROM private_original_state WHERE chunk_id=?", (cid,)).fetchone()) == (1,0)
+    for permanent,cache in ((False,False),(True,True)):
+        capture_bot.handle_delete_update(types.UpdateDeleteMessages(chat_id=101,message_ids=[7],is_permanent=permanent,from_cache=cache))
+        assert db.get_chunk(cid)["content"]=="beta"
+    withdrawn = types.UpdateDeleteMessages(chat_id=101,message_ids=[7],is_permanent=True,from_cache=False)
+    capture_bot.handle_delete_update(withdrawn)
+    capture_bot.handle_delete_update(withdrawn)
+    capture_bot.handle_content_update(replacement)
+    await capture_bot.handle_new_message(_client(),incoming)
+    capture_bot.messages._restore_pending("101", [(7,"alpha")])
+    assert not capture_bot.messages._pending["101"]
+    assert buffer.restore_messages("101",[old])==0
+    assert db.get_chunk(cid) is None and not archive._read_hits("101",query="beta",limit=2)
+    assert db.get_chunk(secondary)["content"]=="untouched"
+    assert [e["content"] for e in buffer.get_context("101")]==["second original"]
+    with closing(db.get_conn()) as conn:
+        assert tuple(conn.execute("SELECT revision,deleted FROM private_original_state WHERE chunk_id=?", (cid,)).fetchone()) == (2,1)
+
+
+async def test_sleeping_capture_links_queue(capture_bot,monkeypatch):
+    from core.sleep import state
+    state._ensure_sleep_tables()
+    monkeypatch.setattr(sleep_manager,"is_sleeping",lambda:True)
+    monkeypatch.setattr(sleep_manager,"queue_incoming_message",
+                        lambda chat,user,text,**kw:state.queue_message("test-session",chat,user,text,**kw))
+    for _ in range(2):
+        await capture_bot.handle_new_message(_client(),_message(5))
+    capture_bot.handle_content_update(types.UpdateMessageContent(chat_id=101,message_id=5,
+        new_content=types.MessageText(text=types.FormattedText(text="fresh"))))
+    with closing(db.get_conn()) as conn:
+        assert [r[0] for r in conn.execute("SELECT content FROM sleep_message_queue")]==["fresh"]
+    capture_bot.handle_delete_update(types.UpdateDeleteMessages(chat_id=101,message_ids=[5],is_permanent=True,from_cache=False))
+    with closing(db.get_conn()) as conn:
+        assert not conn.execute("SELECT 1 FROM sleep_message_queue").fetchone()
+
+
+async def test_cross_dm_log_retracted_and_late_writer_keeps_only_metadata(capture_bot,monkeypatch,tmp_path):
+    import json
+    from core import action_journal, pipeline
+    from core.memory import source_trace, message_archive
+    monkeypatch.setattr(pipeline.settings,"LOG_DIR",str(tmp_path/"logs"))
+    cid = message_archive.record_message("101","private marker",role="assistant",telegram_message_id=8)
+    action_journal.record_send_message("101","private marker",source_ids=[cid])
+    trace = {}
+    token = source_trace.active.set(trace)
+    try:
+        prompt = action_journal.get_journal_context()
+    finally:
+        source_trace.active.reset(token)
+    assert "private marker" in prompt and trace=={cid:["101",0]}
+    result = {"system_prompt":prompt,"success":True,"_original_sources":trace}
+    await pipeline.save_pipeline_log(result, "secondary", "202", "202")
+    capture_bot.handle_delete_update(types.UpdateDeleteMessages(chat_id=101,message_ids=[8],is_permanent=True,from_cache=False))
+    await pipeline.save_pipeline_log(result,"secondary","202","202")
+    traces = list((tmp_path/"logs").glob("pipeline*.json"))
+    assert len(traces)==2 and all(json.loads(p.read_text())["redacted"] for p in traces)
+    assert all("private marker" not in p.read_text() for p in traces)
+
+
+@pytest.mark.parametrize("change",["delete","edit"])
+async def test_correction_while_resolving_new_chat(capture_bot,monkeypatch,change):
+    monkeypatch.setattr(capture_bot.messages,"_worker",AsyncMock())
+    client = _client()
+    gate = asyncio.Event()
+    entered=asyncio.Event()
+    async def resolve(chat_id):
+        entered.set()
+        await gate.wait()
+        return SimpleNamespace(type=types.ChatTypePrivate(user_id=101),title="Chat")
+    client.getChat=AsyncMock(side_effect=resolve)
+    task=asyncio.create_task(capture_bot.handle_new_message(client,_message(9)))
+    await asyncio.wait_for(entered.wait(),timeout=3)
+    if change=="delete":
+        capture_bot.handle_delete_update(types.UpdateDeleteMessages(chat_id=101,message_ids=[9],is_permanent=True,from_cache=False))
+    else:
+        capture_bot.handle_content_update(types.UpdateMessageContent(chat_id=101,message_id=9,
+            new_content=types.MessageText(text=types.FormattedText(text="revised"))))
+    gate.set()
+    await task
+    await capture_bot.handle_new_message(client,_message(9))
+    assert [r["content"] for r in db.get_recent_chunks("101")]==([] if change=="delete" else ["revised"])
+    if change=="edit":
+        await capture_bot.messages._tasks["101"]
+        assert capture_bot.messages._pending["101"]==[(9,"revised")]
+
+
+async def test_compressed_summary_carries_sources_without_exposing_ids_to_model(capture_bot):
+    from core.memory import message_archive, source_trace
+    cid = message_archive.record_message("101","older original",role="user",telegram_message_id=41)
+    buffer.push_message("101","older original",source_chunk_id=cid)
+    sid = buffer.get_context("101")[0]["id"]
+    buffer.compress_messages_into_summary("101","shorter synthetic summary",[sid])
+    visible,history = capture_bot._build_histories("101")
+    tracked = {}
+    source_trace.history(tracked,history)
+    assert tracked == {cid:["101",0]} and cid not in str(history) and cid not in str(visible)
+
+
+@pytest.mark.parametrize("change", ["delete", "edit"])
+async def test_correction_while_waiting_for_outgoing_capture_lease(capture_bot, change):
+    from core.chat_activity import try_chat_lock
+    with try_chat_lock("101", deleting=True) as acquired:
+        assert acquired
+        task = asyncio.create_task(capture_bot.handle_new_message(_client(), _message(13, outgoing=True)))
+        await asyncio.sleep(.01)
+        assert not task.done()
+        if change == "delete":
+            capture_bot.handle_delete_update(types.UpdateDeleteMessages(
+                chat_id=101,message_ids=[13],is_permanent=True,from_cache=False))
+        else:
+            capture_bot.handle_content_update(types.UpdateMessageContent(chat_id=101,message_id=13,
+                new_content=types.MessageText(text=types.FormattedText(text="fresh"))))
+    await asyncio.wait_for(task,timeout=2)
+    assert [r["content"] for r in db.get_recent_chunks("101")] == ([] if change=="delete" else ["fresh"])
+    await capture_bot.handle_new_message(_client(), _message(13, outgoing=True))
+    assert [r["content"] for r in db.get_recent_chunks("101")] == ([] if change=="delete" else ["fresh"])
+
+
+@pytest.mark.parametrize("other_source", [None, "missing", "cross_chat"])
+def test_mixed_summary_never_loses_unrestorable_rows(capture_bot, other_source):
+    from core.memory import message_archive
+    cid=message_archive.record_message("101","original",role="user",telegram_message_id=41)
+    if other_source == "cross_chat":
+        other_source = message_archive.record_message("202","external",role="user",telegram_message_id=41)
+    buffer.push_message("101","original",source_chunk_id=cid)
+    buffer.push_message("101","unrelated buffered memory",source_chunk_id=other_source)
+    rows=buffer.get_context("101")
+    assert not buffer.summary_sources_restorable("101",rows)
+    with pytest.raises(ValueError,match="cannot be restored"):
+        buffer.compress_messages_into_summary("101","shared summary",[r["id"] for r in rows])
+    assert buffer.get_context("101")==rows
+    capture_bot.handle_delete_update(types.UpdateDeleteMessages(
+        chat_id=101,message_ids=[41],is_permanent=True,from_cache=False))
+    assert [r["content"] for r in buffer.get_context("101")]==["unrelated buffered memory"]

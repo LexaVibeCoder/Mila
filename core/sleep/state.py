@@ -87,6 +87,12 @@ def _ensure_sleep_tables():
             CREATE INDEX IF NOT EXISTS idx_sleep_summary_chat
                 ON sleep_dialog_summary_log(chat_id, id DESC);
         """)
+        if "source_chunk_id" not in {r[1] for r in conn.execute("PRAGMA table_info(sleep_message_queue)")}:
+            try:
+                conn.execute("ALTER TABLE sleep_message_queue ADD COLUMN source_chunk_id TEXT")
+            except sqlite3.OperationalError as exc:
+                if "duplicate column" not in str(exc):
+                    raise
         # Idempotent migration for DBs created before rollback tracking (S4).
         try:
             conn.execute(
@@ -292,14 +298,14 @@ def begin_rollback(session_id: str) -> bool:
         conn.close()
 
 
-def queue_message(session_id: str, chat_id: str, user_id: str, content: str):
+def queue_message(session_id: str, chat_id: str, user_id: str, content: str, *, source_chunk_id=None):
     _ensure_sleep_tables()
     conn = get_conn()
     try:
         conn.execute(
             """INSERT INTO sleep_message_queue 
-               (session_id, chat_id, user_id, content) VALUES (?, ?, ?, ?)""",
-            (session_id, chat_id, user_id, content)
+               (session_id, chat_id, user_id, content, source_chunk_id) VALUES (?, ?, ?, ?, ?)""",
+            (session_id, chat_id, user_id, content, source_chunk_id)
         )
         conn.commit()
     finally:

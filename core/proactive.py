@@ -210,6 +210,8 @@ async def _run_proactive_turn_locked(bot, trace: dict, details: dict) -> dict:
         return bot._resolve_roles_in_histories(history, chat_id)
 
     def interrupted(target=""):
+        if not turn.originals_current():
+            return True
         from core.presence import get_presence
         current = get_presence()
         if any(current.get(k) != turn.presence.get(k) for k in ("state", "focus_chat_id", "focus_topic_id", "generation", "updated_at")):

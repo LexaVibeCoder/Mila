@@ -15,6 +15,8 @@ from core.context import buffer
 def init_archive() -> None:
     """Install message identity and provenance alongside canonical chunks."""
     with closing(db.get_conn()) as conn, conn:
+        from core.memory.originals import init_schema
+        init_schema(conn)
         conn.execute("""
             CREATE TABLE IF NOT EXISTS message_archive (
                 chunk_id TEXT PRIMARY KEY REFERENCES chunks(chunk_id) ON DELETE CASCADE,
@@ -65,6 +67,7 @@ def record_message(
     media_path: str | None = None,
     token_count: int = 0,
     transaction: sqlite3.Connection | None = None,
+    new_only: bool = False,
 ) -> str | None:
     """Persist a Telegram message once and retain any later delivery metadata."""
     chat_id = str(chat_id)
@@ -90,11 +93,19 @@ def record_message(
             conn.execute("BEGIN IMMEDIATE")
         elif not conn.in_transaction:
             raise ValueError("An active write transaction is required")
+        state = conn.execute("SELECT revision,deleted FROM private_original_state "
+                             "WHERE chat_id=? AND telegram_message_id=?", (chat_id,telegram_id)).fetchone()
+        if state and state["deleted"]:
+            return None
         existing = conn.execute(
             "SELECT chunk_id FROM message_archive WHERE chat_id=? AND telegram_message_id=?",
             (chat_id, telegram_id),
         ).fetchone()
         if existing:
+            if new_only:
+                return None  # duplicate: no indexing, buffer, wake-up or sleep queue entry
+            if state:  # an old delivery callback must not restore withdrawn metadata
+                return existing["chunk_id"]
             chunk_id = existing["chunk_id"]
             if llm_full_response is not None or media_path is not None:
                 conn.execute(
@@ -170,6 +181,10 @@ def _backfill_batch(chat_id: str, rows: list[sqlite3.Row]) -> int:
             if row["kind"] == "silence":
                 continue
             if row["source_chunk_id"] and conn.execute(
+                    "SELECT 1 FROM private_original_state WHERE chunk_id=? AND chat_id=? AND deleted",
+                    (row["source_chunk_id"],chat_id)).fetchone():
+                continue
+            if row["source_chunk_id"] and conn.execute(
                 "SELECT 1 FROM private_chunks WHERE chunk_id=? AND chat_id=? "
                 "AND TRIM(content) != ''",
                 (row["source_chunk_id"], chat_id),
@@ -202,8 +217,9 @@ _SELECT = """
            c.time_start AS created_at, COALESCE(c.kind, 'text') AS kind,
            a.role, a.telegram_message_id, a.context_entry_id, ca.alias AS chat_alias,
            ch.chat_name, COALESCE(NULLIF(u.preferred_name, ''), u.user_name) AS user_name,
-           m.media_key AS media_id, m.description AS media_description
+           m.media_key AS media_id, m.description AS media_description,coalesce(state.revision,0) AS source_revision
     FROM private_chunks AS c
+    LEFT JOIN private_original_state AS state ON state.chunk_id=c.chunk_id
     LEFT JOIN message_archive AS a ON a.chunk_id = c.chunk_id
     LEFT JOIN media_assets AS m ON m.chunk_id = c.chunk_id
     LEFT JOIN chats AS ch ON ch.chat_id = c.chat_id
@@ -215,8 +231,8 @@ _SELECT = """
 """
 
 
-def _read_hits(chat_id, *, ids=None, query=None, limit=None):
-    sql = _SELECT
+def _read_hits(chat_id, *, ids=None, query=None, limit=None, pending_only=False):
+    sql = _SELECT + (' AND c.faiss_id IS NULL' if pending_only else '')
     params = []
     if chat_id is not None:
         sql += " AND c.chat_id = ?"
@@ -277,12 +293,19 @@ def _search_hits(indexer, embedding, chat_id, query, limit):
         except Exception as exc:
             print(f"[Archive] chunk index unavailable: {type(exc).__name__}")
 
+    if len(hits) == limit:
+        # Exact superseding text must be discoverable before its new embedding is ready.
+        exact = [dict(row,score=None) for row in _read_hits(chat_id,query=query,limit=limit,pending_only=True)
+                 if query.casefold() in row["content"].casefold()]
+        hits = exact + hits
     if len(hits) < limit:
         existing = {row["message_id"] for row in hits}
         rows = _read_hits(chat_id, query=query, limit=limit)
         hits.extend(dict(row, score=None) for row in rows if row["message_id"] not in existing)
 
     hits = hits[:limit]
+    from core.memory import source_trace
+    source_trace.remember((r['message_id'],r['chat_id'],r['source_revision']) for r in hits)
     bot_user_id = db.get_bot_user_id() if any(not row["role"] for row in hits) else None
     for row in hits:
         row.pop("faiss_id", None)

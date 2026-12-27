@@ -106,11 +106,11 @@ class MilaUserbot:
 
         @self.app.on_updateMessageContent()
         async def _on_content(c: Client, update: types.UpdateMessageContent):
-            self.groups.edit(update)
+            self.handle_content_update(update)
 
         @self.app.on_updateDeleteMessages()
         async def _on_deleted(c: Client, update: types.UpdateDeleteMessages):
-            self.groups.delete(update)
+            self.handle_delete_update(update)
 
         # Peer typing (updateChatAction): if the human is typing, the
         # batcher stops generation and waits for their message.
@@ -399,9 +399,12 @@ class MilaUserbot:
 
     def _build_histories(self, chat_id: str) -> tuple[list[dict], list[dict]]:
         """Render the token-limited history, retaining media IDs only internally."""
-        context_entries = order_context_messages(
-            chat_id, get_context_within_token_limit(chat_id, settings.CONTEXT_MAX_TOKENS))
+        snapshot = get_context_within_token_limit(chat_id, settings.CONTEXT_MAX_TOKENS, True)
+        context_entries = order_context_messages(chat_id, snapshot)
         agent_internal = build_dialog_history(context_entries)
+        if hasattr(snapshot,"sources"):
+            from core.memory.source_trace import SourceList
+            agent_internal = SourceList(agent_internal,snapshot.sources)
         user_visible = [{"role": msg["role"], "content": msg["content"]} for msg in agent_internal]
         return user_visible, agent_internal
 
@@ -431,9 +434,31 @@ class MilaUserbot:
 
     async def handle_text_message(self, client: Client, message: types.Message):
         """Thin delegator — the batching/processing lives in self.messages."""
-        await self.messages.handle(client, message)
+        return await self.messages.handle(client, message)
+
+    def handle_content_update(self, update):
+        self.messages.apply_content_update(update)
+        if getattr(self, "groups", None):
+            self.groups.edit(update)
+
+    def handle_delete_update(self, update):
+        self.messages.apply_delete_update(update)
+        if getattr(self, "groups", None):
+            self.groups.delete(update)
 
     async def handle_new_message(self, client: Client, message: types.Message):
+        # Corrections can arrive while resolving the peer through TDLib.
+        key = (str(message.chat_id),message.id)
+        slot = self.messages._inflight_new.setdefault(key,{"readers":0})
+        slot["readers"] += 1
+        try:
+            return await self._verified_new_message(client,message)
+        finally:
+            slot["readers"] -= 1
+            if not slot["readers"]:
+                self.messages._inflight_new.pop(key,None)
+
+    async def _verified_new_message(self, client, message):
         """Only verified private chats can reach the private capture path."""
         if message.is_outgoing and (message.sending_state or message.scheduling_state):
             outbox.bind_pending(message)
@@ -443,8 +468,8 @@ class MilaUserbot:
         if not isinstance(getattr(chat, "type", None), types.ChatTypePrivate):
             return
         if not message.is_outgoing:
-            await self.handle_text_message(client, message)
-            if is_in_dialog_with(str(message.chat_id)):
+            accepted = await self.handle_text_message(client, message)
+            if accepted is not False and is_in_dialog_with(str(message.chat_id)):
                 await mark_chat_read(client, message.chat_id, message.id)
             return
 
@@ -453,9 +478,21 @@ class MilaUserbot:
         if sender_id is None or chat.type.user_id == sender_id:
             return
         chat_id, user_id = str(message.chat_id), str(sender_id)
-        kind, caption, _, hint = classify_message_content(message)
-        notification = Notification(kind, chat_id, user_id, text=caption, extra_hint=hint)
         async with chat_activity(chat_id):
+            # The lease may await a concurrent Observatory deletion. Consult the
+            # in-flight correction only AFTER acquiring it, so no edit/delete
+            # that arrived while waiting can be superseded by this older event.
+            slot = self.messages._inflight_new[(chat_id,message.id)]
+            if "correction" in slot:
+                verified = slot["correction"]
+                if verified is None:
+                    from core.memory.originals import remember_withdrawn
+                    remember_withdrawn(chat_id,message.id)
+                    return
+                kind,caption,hint = verified.kind,verified.text,verified.extra_hint
+            else:
+                kind, caption, _, hint = classify_message_content(message)
+            notification = Notification(kind, chat_id, user_id, text=caption, extra_hint=hint)
             ensure_chat_exists(chat_id, chat.title)
             self.indexer.add_chunk(
                 chat_id, user_id, notification.placeholder_text() or f"[{kind}]",

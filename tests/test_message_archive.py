@@ -104,3 +104,15 @@ async def test_keyword_fallback_sees_unindexed_originals_in_requested_chat(archi
     assert results[0]["role"] == "assistant"
     assert results[0]["user_name"] == "Alpha"
     assert results[0]["score"] is None
+
+
+
+async def test_exact_unindexed_original_not_drowned_by_full_semantic_page(archive,tmp_path):
+    idx=MemoryIndexer(VectorMemory(str(tmp_path/"facts"),dim=2),
+                      VectorMemory(str(tmp_path/"archive"),dim=2),FakeEmbeddings())
+    for i in range(10):
+        record_message("chat-1",f"filler {i}",role="user",telegram_message_id=i+1)
+    assert (await idx.reindex_pending())["chunks"]==10
+    cid=record_message("chat-1","new marker",role="user",telegram_message_id=42)
+    hits=await search_messages(idx,"chat-1","new marker",limit=10)
+    assert len(hits)==10 and hits[0]["message_id"]==cid

@@ -206,8 +206,8 @@ class MediaContext:
 
     async def _load_path(self, row: dict) -> str | None:
         with closing(db.get_conn()) as conn:
-            cached = conn.execute("SELECT local_path, cached_at FROM media_assets WHERE chunk_id=?",
-                                  (row["chunk_id"],)).fetchone()
+            cached = conn.execute("SELECT local_path, cached_at FROM media_assets WHERE chunk_id=? AND registered_at=?",
+                                  (row["chunk_id"],row["registered_at"])).fetchone()
         if not cached:
             return None
         if cached["local_path"] and time.time() - cached["cached_at"] < CACHE_TTL \
@@ -246,8 +246,8 @@ class MediaContext:
         if saved:
             try:
                 with closing(db.get_conn()) as conn, conn:
-                    updated = conn.execute("UPDATE media_assets SET local_path=?, cached_at=? WHERE chunk_id=?",
-                                           (saved, time.time(), row["chunk_id"])).rowcount
+                    updated = conn.execute("UPDATE media_assets SET local_path=?, cached_at=? WHERE chunk_id=? AND registered_at=?",
+                                           (saved, time.time(), row["chunk_id"],row["registered_at"])).rowcount
             except BaseException:
                 Path(saved).unlink(missing_ok=True)
                 raise
@@ -372,9 +372,9 @@ class MediaContext:
         try:
             with closing(db.get_conn()) as conn, conn:
                 conn.execute("BEGIN IMMEDIATE")
-                ids = conn.execute("SELECT chunk_id FROM media_assets WHERE chat_id=? AND media_key=?",
+                ids = conn.execute("SELECT chunk_id,registered_at FROM media_assets WHERE chat_id=? AND media_key=?",
                                    (chat_id, key)).fetchall()
-                if {row[0] for row in ids} != {row["chunk_id"] for row in rows}:
+                if {tuple(row) for row in ids} != {(row["chunk_id"],row["registered_at"]) for row in rows}:
                     return  # An album gained members during analysis.
                 failures = 0 if text else rows[0]["failures"] + 1
                 retry_at = 0 if text else time.time() + min(3600, 15 * 2 ** min(failures, 8))

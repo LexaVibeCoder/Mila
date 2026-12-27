@@ -240,6 +240,14 @@ def _insert(row: dict, now: datetime | None = None) -> int:
                 json.dumps(row.get("meta") or {}, ensure_ascii=False),
             ),
         )
+        if row.get("source_ids"):
+            from core.memory.originals import link_sources
+            try:
+                link_sources(conn,"journal",cur.lastrowid,row["chat_id"],dict.fromkeys(row["source_ids"],0))
+            except ValueError:
+                # The acknowledged bubble was already edited/deleted before journaling.
+                conn.execute("UPDATE action_journal SET text='' WHERE id=?", (cur.lastrowid,))
+                row["text"] = ""
         conn.commit()
         return int(cur.lastrowid)
     finally:
@@ -382,6 +390,7 @@ def record_send_message(
     *,
     now: datetime | None = None,
     source: str = "send_message",
+    source_ids=(),
 ) -> str | None:
     """Record one explicit outbound note (``send_message`` tool only)."""
     cid, cname, calias = _chat_fields(chat_id)
@@ -391,6 +400,7 @@ def record_send_message(
         "chat_name": cname,
         "chat_alias": calias,
         "text": _truncate_text(text),
+        "source_ids": source_ids,
         "meta": {"source": source},
     }
     _insert(row, now=now)
@@ -561,6 +571,11 @@ def get_journal_context(
             "ORDER BY created_at ASC, id ASC",
             (lookback_utc.isoformat(),),
         ).fetchall()
+        from core.memory import source_trace
+        if source_trace.active.get() is not None and rows:
+            source_trace.remember(conn.execute("SELECT chunk_id,chat_id,revision FROM private_original_refs "
+                "WHERE kind='journal' AND item_id IN (SELECT value FROM json_each(?))",
+                (json.dumps([str(r["id"]) for r in rows]),)))
     finally:
         conn.close()
 

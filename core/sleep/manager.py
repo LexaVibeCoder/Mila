@@ -529,14 +529,22 @@ async def commit_all(session_id: str) -> bool:
     # context replacements with a durable undo log (the context DB is separate).
     from core.sleep.night_batch import digest
     from core.sleep.processes import StagingExecutor
-    verified = [json.loads(op["payload"]) for op in get_staged_operations(session_id)
+    from core.sleep.state import discard_staged_operation
+    from core.context.buffer import summary_sources_restorable
+    verified = [(op["id"], json.loads(op["payload"])) for op in get_staged_operations(session_id)
                 if op["target_table"]=="verified_reflection"]
-    if any(p["kind"]=="diary_clock" and p["digest"] != digest(diary_snapshot) for p in verified):
+    if any(p["kind"]=="diary_clock" and p["digest"] != digest(diary_snapshot) for _, p in verified):
         print("[Commit] Diary changed after review; keeping the originals")
         return False
     try:
-        for p in verified:
+        for op_id, p in verified:
             if p["kind"] == "summary":
+                # Legacy partly linked rows cannot all be reconstructed if a
+                # canonical constituent is later edited. Keep them intact.
+                if not summary_sources_restorable(p["chat_id"], p["rows"]):
+                    if not discard_staged_operation(op_id):
+                        raise ValueError("Could not discard unrestorable summary")
+                    continue
                 executor = StagingExecutor(session_id, "dialog_summarization", expected_chat_id=p["chat_id"])
                 await executor._commit_context_summary(p, snapshot=p["rows"])
     except Exception as exc:
@@ -812,10 +820,10 @@ def start_auto_sleep_scheduler():
     print("[AutoSleep] Scheduler started")
 
 
-def queue_incoming_message(chat_id: str, user_id: str, content: str):
+def queue_incoming_message(chat_id: str, user_id: str, content: str, *, source_chunk_id=None):
     session_id = get_current_state().get("session_id")
     if session_id:
-        queue_message(session_id, chat_id, user_id, content)
+        queue_message(session_id, chat_id, user_id, content, source_chunk_id=source_chunk_id)
     else:
         print("[SleepQueue] WARNING: sleeping but no session — message kept in chunks/buffer, not in sleep queue")
 

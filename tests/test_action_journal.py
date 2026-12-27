@@ -129,7 +129,9 @@ async def test_delivery_journals_only_send_message(database, monkeypatch):
 
     class _Indexer:
         def add_chunk(self, chat_id, user_id, content, **kwargs):
-            return "chunk-1"
+            db.ensure_chat_exists(chat_id)
+            db.ensure_user_exists(user_id)
+            return db.add_chunk(chat_id,user_id,content,**kwargs)
 
     monkeypatch.setattr(delivery, "send_text", fake_send_text)
     monkeypatch.setattr(delivery, "send_typing", fake_send_typing)

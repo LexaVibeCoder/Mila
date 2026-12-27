@@ -255,3 +255,22 @@ async def test_cancelled_dialog_is_recorded(journal, capture, bot, monkeypatch):
     await asyncio.gather(task, return_exceptions=True)
     turn, = (await journal.get("logs")).json()["items"]
     assert turn["group"]["kind"] == "dialog" and turn["group"]["outcome"] == "cancelled"
+
+
+async def test_remove_preserves_turn_and_restores_its_existing_read_grant(journal, api, capture, bot, database, monkeypatch):
+    monkeypatch.setattr(models,'complete',AsyncMock(return_value={'content':''}))
+    assert await dispatch.dispatch(bot.groups)
+    turn,=(await journal.get('logs')).json()['items']
+    path='logs/'+turn['filename']
+    assert 'line-7' in (await journal.get(path)).text
+    group,=(await api.get(str(api.base_url).rstrip('/'))).json()['groups']
+    counts=[database.execute('SELECT count(*) FROM '+table).fetchone()[0] for table in ('group_log','group_turn_details')]
+    removed=await api.delete('-10',params={'expected_version':group['version']})
+    assert removed.is_success
+    assert [database.execute('SELECT count(*) FROM '+table).fetchone()[0] for table in ('group_log','group_turn_details')]==counts
+    assert any(item['filename']==turn['filename'] for item in (await journal.get('logs')).json()['items'])
+    # A removed group follows the existing stopped-group detail guard: stored but not disclosed.
+    assert 'line-7' not in (await journal.get(path)).text
+    restored=await api.post('-10/restore',json={'expected_version':removed.json()['version']})
+    assert restored.is_success
+    assert 'line-7' in (await journal.get(path)).text

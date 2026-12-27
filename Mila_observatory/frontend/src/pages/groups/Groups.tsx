@@ -12,6 +12,7 @@ const exits: Record<string, string> = {
   switched: 'переход в другую беседу', policy_changed: 'изменение доступа', sleep: 'сон',
   boundary: 'просьба не вмешиваться', restart: 'перезапуск', access_denied: 'нет доступа',
   muted: 'пауза', enter_rest: 'возврат к отдыху', review_timeout: 'истекло время участия',
+  removed: 'группа удалена из списка',
 };
 
 function groupStatus(group: api.Group, defaults: api.Defaults): { mode: api.Mode | 'muted'; hint: string } {
@@ -55,6 +56,12 @@ function Status({ data, group, busy, save, expanded, toggle }: Selected & { expa
         onClick={() => save(() => api.stop(group.id), 'Группа остановлена. История сохранена.')}>
         Остановить группу
       </button>
+      <button className="gp-stop" disabled={busy}
+        title="Убрать из списка и остановить участие, сохранив историю и журнал"
+        onClick={() => {
+          if (window.confirm(`Удалить «${group.name || group.id}» из списка? Мила перестанет участвовать в группе, но не выйдет из Telegram. История и журнал сохранятся, а группа вернётся только после ручного восстановления.`))
+            save(() => api.removeGroup(group.id, group.version), 'Группа удалена из списка. История сохранена.', '');
+        }}>Удалить группу</button>
     </div>
   </div>;
 }
@@ -128,7 +135,7 @@ export default function Groups() {
     setNotice('');
     try {
       await op();
-      if (id) choose(id);
+      if (id !== undefined) choose(id);
       setNotice(message);
     } catch (err) {
       setNotice(err instanceof Error ? err.message : 'Не удалось сохранить настройки.');
@@ -177,6 +184,20 @@ export default function Groups() {
           {group && <Topics key={group.id} {...controls} group={group} />}
         </div>
       </div>
+      {!group && !!data.removed_groups?.length && <details className="gp-card gp-fold">
+        <summary>Удалённые группы · {data.removed_groups.length}</summary>
+        <p>Они не добавляются автоматически. История и настройки сохранены.</p>
+        {data.removed_groups.map(row => <div key={row.id} className="gp-topic">
+          <div className="gp-row"><b>{row.name || 'Группа · ' + row.id}</b><small>{row.id}</small></div>
+          <div className="gp-buttons">
+            <button className="btn-subtle" disabled={busy} onClick={() => {
+              if (window.confirm(`Вернуть «${row.name || row.id}» с прежними настройками? Режим: ${modes[row.mode] || modes.off}.`))
+                save(() => api.restoreGroup(row.id, row.version), 'Группа восстановлена.', row.id);
+            }}>Восстановить группу</button>
+            <Link className="btn-subtle gp-journal-link" to={'/pipeline?chat=' + encodeURIComponent(row.id)}>Журнал ходов</Link>
+          </div>
+        </div>)}
+      </details>}
       <GlobalPolicy key={data.version} {...controls} />
     </>}
   </div>;

@@ -13,7 +13,7 @@ from core.chat_deletion import disable_group
 from core.events import ConversationKey
 from core.groups import audit, community, focus
 from core.groups.policy import (GroupDefaults, GroupOptions, configure_group, group_defaults,
-                                participation_options, policy_for, read_options, resume_topic)
+                                participation_options, policy_for, read_options, remove_group, restore_group, resume_topic)
 from Mila_observatory import runtime
 from Mila_observatory.api.group_memory import router as memory_router
 
@@ -110,12 +110,18 @@ def list_groups():
         visit = focus.active(conn)
         rows = conn.execute("""
             SELECT a.*, c.chat_name, c.chat_kind FROM group_access a
-            LEFT JOIN chats c USING(chat_id) WHERE c.chat_kind IS NULL OR c.chat_kind!='private'
-            ORDER BY a.chat_id
+            LEFT JOIN chats c USING(chat_id) WHERE (c.chat_kind IS NULL OR c.chat_kind!='private')
+            AND a.removed_at IS NULL ORDER BY a.chat_id
         """).fetchall()
         groups = [_group(conn, row, visit, now) for row in rows]
+        removed = [dict(row) for row in conn.execute("""
+            SELECT a.chat_id AS id,c.chat_name AS name,a.version,a.removed_mode AS mode
+            FROM group_access a LEFT JOIN chats c USING(chat_id)
+            WHERE (c.chat_kind IS NULL OR c.chat_kind!='private') AND a.removed_at IS NOT NULL
+            ORDER BY a.removed_at DESC,a.chat_id
+        """)]
     return {"defaults": defaults, "version": version, "template": participation_options(),
-            "providers": _providers(defaults), "groups": groups}
+            "providers": _providers(defaults), "groups": groups, "removed_groups": removed}
 
 
 @router.put("/defaults")
@@ -148,6 +154,28 @@ def change_group(chat: str, edit: GroupEdit):
         if str(exc) == "Invalid chat ID":
             raise HTTPException(422, "Проверьте ID группы.") from None
         raise HTTPException(409, "Проверьте версию настроек, тип чата и состояние очистки.") from None
+
+
+@router.delete("/{chat}")
+def delete_group(chat: str, expected_version: int = Query(ge=0)):
+    """Remove only from the participation registry, never Telegram or history."""
+    try:
+        return {"version": remove_group(chat, expected_version)}
+    except KeyError:
+        raise HTTPException(404, "Группа не найдена.") from None
+    except ValueError:
+        raise HTTPException(409, "Настройки группы изменились. Обновите список.") from None
+
+
+@router.post("/{chat}/restore")
+def undelete_group(chat: str, edit: Version):
+    """An explicit manual return; stale add/edit requests cannot undo removal."""
+    try:
+        return {"version": restore_group(chat, edit.expected_version)}
+    except KeyError:
+        raise HTTPException(404, "Удалённая группа не найдена.") from None
+    except (ValueError, TypeError):
+        raise HTTPException(409, "Настройки группы изменились или идёт очистка. Обновите список.") from None
 
 
 @router.post("/{chat}/stop")

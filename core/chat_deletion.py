@@ -364,7 +364,7 @@ def disable_group(chat_id: str) -> bool:
     with closing(db.get_conn()) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
         from core.groups.policy import group_defaults
-        row = conn.execute("SELECT version FROM group_access WHERE chat_id=?", (chat_id,)).fetchone()
+        row = conn.execute("SELECT version FROM group_access WHERE chat_id=? AND removed_at IS NULL", (chat_id,)).fetchone()
         if not row:
             return False
         _, epoch = group_defaults()

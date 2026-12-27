@@ -45,7 +45,8 @@ def init_groups(conn: sqlite3.Connection) -> None:
                 member_status="TEXT NOT NULL DEFAULT 'member'", public_name="TEXT",
                 observed_via="TEXT", roster_seen="REAL", first_seen="REAL", last_seen="REAL")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_members_user ON chat_members(user_id, chat_id)")
-    add_columns(conn, "group_access", options="TEXT NOT NULL DEFAULT '{}'", auto_first_message="TEXT")
+    add_columns(conn, "group_access", options="TEXT NOT NULL DEFAULT '{}'", auto_first_message="TEXT",
+                removed_at="REAL", removed_mode="TEXT CHECK(removed_mode IN ('off','shadow','active'))")
     # Old clients serialized the previous finite presets indistinguishably from manual
     # caps. Reset both exactly once on upgrade; never reset new explicit limits on boot.
     conn.execute("CREATE TABLE IF NOT EXISTS group_policy_migrations (name TEXT PRIMARY KEY)")

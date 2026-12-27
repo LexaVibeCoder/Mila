@@ -47,12 +47,20 @@ export interface Group {
   last_exit: { topic_id: string; ended: number; exit_reason: string } | null;
 }
 
+export interface RemovedGroup {
+  id: string;
+  name: string | null;
+  version: number;
+  mode: Mode;
+}
+
 export interface Overview {
   defaults: Defaults;
   version: string;
   template: Options;
   providers: Record<Provider, { models: string[]; data: string }>;
   groups: Group[];
+  removed_groups?: RemovedGroup[];
 }
 
 const path = (id: string) => '/groups/' + encodeURIComponent(id);
@@ -66,6 +74,12 @@ export const setGroup = (id: string, expected_version: number, options: Options)
     method: 'PUT', body: JSON.stringify({ expected_version, options }),
   });
 export const stop = (id: string) => request(path(id) + '/stop', { method: 'POST' });
+export const removeGroup = (id: string, version: number) =>
+  request<{ version: number }>(path(id) + '?expected_version=' + version, { method: 'DELETE' });
+export const restoreGroup = (id: string, expected_version: number) =>
+  request<{ version: number }>(path(id) + '/restore', {
+    method: 'POST', body: JSON.stringify({ expected_version }),
+  });
 export const resume = (id: string, topic: string, expected_version: number) =>
   request(path(id) + '/topics/' + encodeURIComponent(topic) + '/resume', {
     method: 'POST', body: JSON.stringify({ expected_version }),

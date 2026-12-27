@@ -145,8 +145,13 @@ def admit_discovered(route: GroupRoute, message_id: str, expected: str) -> Polic
         defaults, current = group_defaults()
         if not (defaults.mode == "active" and defaults.auto_add and current == expected):
             return None
-        # The same chat may have been manually disabled or auto-added by a concurrent message.
-        if conn.execute("SELECT 1 FROM group_access WHERE chat_id=?", (chat,)).fetchone():
+        # A concurrent *first* auto-enrollment may share its verified route.
+        # A manual edit, removal or restoration is a different authorization epoch.
+        existing = conn.execute("SELECT version,auto_first_message,removed_at FROM group_access WHERE chat_id=?",
+                                (chat,)).fetchone()
+        if existing:
+            if existing["version"] != 1 or not existing["auto_first_message"] or existing["removed_at"] is not None:
+                return None
             return policy_for(route.key, conn=conn)
         if conn.execute("SELECT 1 FROM sqlite_master WHERE name='chat_deletion_cleanup'").fetchone() and conn.execute(
                 "SELECT 1 FROM chat_deletion_cleanup WHERE chat_id=?", (chat,)).fetchone():
@@ -174,6 +179,8 @@ def configure_group(chat_id: str, options: GroupOptions, *, expected_version: in
                                  (chat_id,)).fetchone()):
             raise ValueError("Group cleanup is pending")
         row = conn.execute("SELECT * FROM group_access WHERE chat_id=?", (chat_id,)).fetchone()
+        if row and row["removed_at"] is not None:
+            raise ValueError("Group removed")
         if expected_version is not None and (row["version"] if row else 0) != expected_version:
             raise ValueError("Access changed")
         if row:
@@ -194,6 +201,66 @@ def configure_group(chat_id: str, options: GroupOptions, *, expected_version: in
         """, (chat_id, options.mode, options.model_dump_json(exclude={"mode"}))).fetchone()[0]
 
 
+def remove_group(chat_id: str, expected_version: int) -> int:
+    """Hide a group and revoke live access; retain its identity, settings and journal.
+
+    Keeping the disabled registry row also fences auto-enrollment. No Telegram
+    operation or destructive history cleanup belongs to this operator action.
+    """
+    from core.groups import focus
+
+    with closing(db.get_conn()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("""
+            SELECT a.* FROM group_access a LEFT JOIN chats c USING(chat_id)
+            WHERE a.chat_id=? AND (c.chat_kind IS NULL OR c.chat_kind!='private')
+        """, (chat_id,)).fetchone()
+        if not row:
+            raise KeyError("Unknown group")
+        if row["version"] != expected_version:
+            raise ValueError("Access changed")
+        if row["removed_at"] is not None:
+            raise KeyError("Group removed")
+        _, epoch = group_defaults()
+        version = row["version"]
+        focus.revoke(conn, chat_id, "removed",
+                     journal_versions=(f"{epoch}:{version}", f"{epoch}:{version+1}"))
+        conn.execute("""
+            UPDATE group_access SET removed_at=?, removed_mode=mode, mode='off', version=version+1
+            WHERE chat_id=? AND version=?
+        """, (time.time(), chat_id, version))
+        return version+1
+
+
+def restore_group(chat_id: str, expected_version: int) -> int:
+    """Explicit, versioned restoration of the previous mode and unchanged settings."""
+    from core.groups import focus
+
+    with closing(db.get_conn()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("""
+            SELECT a.* FROM group_access a LEFT JOIN chats c USING(chat_id)
+            WHERE a.chat_id=? AND (c.chat_kind IS NULL OR c.chat_kind!='private')
+        """, (chat_id,)).fetchone()
+        if not row or row["removed_at"] is None:
+            raise KeyError("Unknown removed group")
+        if row["version"] != expected_version:
+            raise ValueError("Access changed")
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE name='chat_deletion_cleanup'").fetchone() and conn.execute(
+                "SELECT 1 FROM chat_deletion_cleanup WHERE chat_id=?", (chat_id,)).fetchone():
+            raise ValueError("Group cleanup pending")
+        # Fail closed on malformed stored settings, rather than broadening permissions.
+        options = GroupOptions(mode=row["removed_mode"], **json.loads(row["options"]))
+        _, epoch = group_defaults()
+        focus.revoke(conn, chat_id, "policy_changed",
+                     journal_versions=(f"{epoch}:{expected_version}", f"{epoch}:{expected_version+1}"))
+        conn.execute("""
+            UPDATE group_access SET removed_at=NULL, removed_mode=NULL, mode=?, version=version+1
+            WHERE chat_id=? AND version=?
+        """, (options.mode, chat_id, expected_version))
+        return expected_version+1
+
+
 def resume_topic(key: ConversationKey, expected_version: int) -> int:
     """Release a topic-level stop only on an explicit, current operator decision."""
     from core.groups import focus
@@ -202,7 +269,7 @@ def resume_topic(key: ConversationKey, expected_version: int) -> int:
         conn.execute("BEGIN IMMEDIATE")
         if not conn.execute("DELETE FROM group_boundaries WHERE chat_id=? AND topic_id=?", key.ids).rowcount:
             raise ValueError("No restriction")
-        row = conn.execute("UPDATE group_access SET version=version+1 WHERE chat_id=? AND version=? "
+        row = conn.execute("UPDATE group_access SET version=version+1 WHERE chat_id=? AND version=? AND removed_at IS NULL "
                            "RETURNING version", (key.chat_id, expected_version)).fetchone()
         if not row:
             raise ValueError("Access changed")
@@ -230,7 +297,7 @@ def policy_for(key: ConversationKey, *, conn: sqlite3.Connection | None = None,
         row = current.execute("SELECT * FROM group_access WHERE chat_id=?", (key.chat_id,)).fetchone()
         boundary = current.execute("SELECT changed FROM group_boundaries WHERE chat_id=? AND topic_id=?",
                                    key.ids).fetchone()
-    if not row:
+    if not row or row["removed_at"] is not None:
         return None
     options = read_options(row)
     if options.mode == "off" or key.topic_id not in options.topics:
@@ -253,7 +320,7 @@ def known_group_topics(conn):
         SELECT c.chat_id,t.topic_id,t.name,a.alias,c.chat_kind,p.telegram_group_id FROM chats c
         JOIN group_profiles p USING(chat_id) JOIN group_topics t USING(chat_id)
         JOIN chat_aliases a USING(chat_id) JOIN group_access g USING(chat_id)
-        WHERE c.chat_kind IN ('basic_group','supergroup','forum') AND g.mode='active'
+        WHERE c.chat_kind IN ('basic_group','supergroup','forum') AND g.mode='active' AND g.removed_at IS NULL
         AND NOT EXISTS (SELECT 1 FROM group_profiles n WHERE n.migrated_from=c.chat_id)
         ORDER BY a.alias,t.topic_id
     """).fetchall()

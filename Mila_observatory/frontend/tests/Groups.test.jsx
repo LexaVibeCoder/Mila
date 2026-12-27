@@ -280,3 +280,65 @@ it('separates topic correction, group clearing and peer erasure with explicit co
   expect(api.clearGroup).toHaveBeenCalledTimes(1);
   expect(api.stop).not.toHaveBeenCalled();
 });
+
+it('removes only the selected entry after confirmation, without clearing history', async () => {
+  await mount();
+  const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+  vi.stubGlobal('window', { confirm });
+  await act(async () => button('Удалить группу').props.onClick());
+  expect(api.removeGroup).not.toHaveBeenCalled();
+  api.removeGroup.mockImplementation(async () => {
+    api.overview.mockResolvedValue({ ...overview, groups: [], removed_groups: [{
+      id: '-10', name: 'group-a', version: 4, mode: 'active',
+    }] });
+    return { version: 4 };
+  });
+  await act(async () => button('Удалить группу').props.onClick());
+  expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining('не выйдет из Telegram'));
+  expect(api.removeGroup).toHaveBeenCalledTimes(1);
+  expect(api.removeGroup).toHaveBeenCalledWith('-10', 3);
+  expect(api.clearGroup).not.toHaveBeenCalled();
+  expect(api.stop).not.toHaveBeenCalled();
+  expect(field('Выбранная группа').props.value).toBe('');
+  expect(field('Выбранная группа').findAllByType('option').map(node => node.props.value)).toEqual(['']);
+  expect(tree()).toContain('Группа удалена из списка. История сохранена.');
+  expect(tree()).toContain('Удалённые группы · ');
+});
+
+it('a stale removal never silently changes the selected group or targets a new group', async () => {
+  await mount();
+  vi.stubGlobal('window', { confirm: vi.fn().mockReturnValue(true) });
+  const group = overview.groups[0];
+  api.overview.mockResolvedValue({ ...overview, groups: [{ ...group, id: '-1', name: 'group-b' }, group] });
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+  api.removeGroup.mockRejectedValue(new Error('Настройки группы изменились. Обновите список.'));
+  await act(async () => button('Удалить группу').props.onClick());
+  expect(api.removeGroup).toHaveBeenCalledTimes(1);
+  expect(api.removeGroup).toHaveBeenCalledWith('-10', 3);
+  expect(field('Выбранная группа').props.value).toBe('-10');
+  expect(tree()).toContain('Настройки группы изменились.');
+});
+
+it('removed entries do not silently re-add through the manual form; restoration is explicit and versioned', async () => {
+  const removed = { id: '-10', name: 'group-a', version: 4, mode: 'active' };
+  await mount({ ...overview, groups: [], removed_groups: [removed] });
+  act(() => field('ID чата в Telegram').props.onChange({ target: { value: '-10' } }));
+  expect(button('Добавить группу').props.disabled).toBe(true);
+  expect(tree()).toContain('Эта группа была удалена.');
+  await act(async () => submitGroup());
+  expect(api.setGroup).not.toHaveBeenCalled();
+  const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+  vi.stubGlobal('window', { confirm });
+  await act(async () => button('Восстановить группу').props.onClick());
+  expect(api.restoreGroup).not.toHaveBeenCalled();
+  api.restoreGroup.mockImplementation(async () => {
+    api.overview.mockResolvedValue({ ...overview, groups: [{ ...overview.groups[0], version: 5 }], removed_groups: [] });
+    return { version: 5 };
+  });
+  await act(async () => button('Восстановить группу').props.onClick());
+  expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining('прежними настройками'));
+  expect(api.restoreGroup).toHaveBeenCalledTimes(1);
+  expect(api.restoreGroup).toHaveBeenCalledWith('-10', 4);
+  expect(field('Выбранная группа').props.value).toBe('-10');
+  expect(tree()).toContain('Группа восстановлена.');
+});

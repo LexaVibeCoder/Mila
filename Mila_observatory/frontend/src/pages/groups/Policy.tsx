@@ -47,7 +47,7 @@ export function GlobalPolicy({ data, busy, save }: Controls) {
       <div>
         <h2>Добавление групп</h2>
         <p>{data.defaults.auto_add
-          ? 'При новом сообщении в ещё не добавленной группе Мила добавит её сама. Участие зависит от общего доступа.'
+          ? 'При новом сообщении в ещё не добавленной группе Мила добавит её сама. Удалённые группы не добавляются снова. Участие зависит от общего доступа.'
           : 'Мила работает только с добавленными группами.'}</p>
         <small>Мила не вступает в новые чаты. В форуме автоматически добавляется только первая открытая тема.</small>
       </div>
@@ -151,9 +151,10 @@ export function GroupPolicy({ data, group, busy, save }: Controls & { group?: Gr
     topicIds.every(t => /^(0|[1-9]\d{0,9})$/.test(t) && Number(t) <= 2147483647);
   const options = { ...values, topics: topicIds };
   const duplicate = !group && data.groups.some(item => item.id === id);
+  const removed = !group && data.removed_groups?.some(item => item.id === id);
   const validId = group || /^-?[1-9][0-9]{0,18}$/.test(id);
   const unchanged = group && JSON.stringify(group.options) === JSON.stringify(options);
-  const invalid = !validId || !valid || duplicate || unchanged || busy;
+  const invalid = !validId || !valid || duplicate || removed || unchanged || busy;
 
   const modeControl = <Switch label="Режим группы" value={values.mode}
     onChange={mode => set({ ...values, mode })} />;
@@ -176,6 +177,7 @@ export function GroupPolicy({ data, group, busy, save }: Controls & { group?: Gr
         Наблюдение не отправляет сообщения, выключение останавливает работу с группой.</p>
     </>}
     {duplicate && <p className="notice">Эта группа уже есть. Выберите её в списке.</p>}
+    {removed && <p className="notice">Эта группа была удалена. Восстановите её в разделе «Удалённые группы» ниже.</p>}
     {!valid && <p role="alert" className="notice">Проверьте ID тем. Допустимо до 256 целых чисел.</p>}
     <details className="gp-fold" onInvalidCapture={e => { e.currentTarget.open = true; }}>
       <summary>Дополнительные настройки</summary>

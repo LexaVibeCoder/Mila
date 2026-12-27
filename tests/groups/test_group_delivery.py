@@ -84,3 +84,14 @@ async def test_slow_mode_checked_before_typing(plan, bot, database):
     bot.app.sendChatAction.assert_not_called()
     bot.app.sendMessage.assert_not_called()
     assert outbox.paused(database, "-10")
+
+
+async def test_remove_restore_never_reuses_already_granted_old_send(plan,bot,database,api):
+    bot.app.sendMessage=AsyncMock()
+    removed=await api.delete('-10',params={'expected_version':1})
+    assert removed.is_success
+    restored=await api.post('-10/restore',json={'expected_version':removed.json()['version']})
+    assert restored.is_success
+    assert await delivery.deliver_group(bot.groups,plan)=='cancelled'
+    bot.app.sendMessage.assert_not_called()
+    assert not database.execute('SELECT 1 FROM group_sends').fetchone()

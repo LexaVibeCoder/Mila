@@ -179,6 +179,7 @@ class MilaUserbot:
             chat_id="system",
             my_user_id=str(self.me.id)
         )
+        self.pipeline.group_controller = self.groups
         self.pipeline.media_context = MediaContext(self.app)
         self._media_task = asyncio.create_task(self.pipeline.media_context.run())
         self.groups.start(recovered)

@@ -135,6 +135,62 @@ def enter(controller, notice) -> Visit | None:
     return visit
 
 
+def enter_selected(controller, choice, route, expected):
+    """Atomically open one chosen group while still resting on the offered snapshot."""
+    from core.groups import attention, audience, selection
+    from core.groups.policy import known_group_topics
+    from core.tools.executor import group_speech_allowed
+
+    policy, key, now = choice.policy, choice.policy.key, time.time()
+    if controller.stopped or not attention.awake() or not group_speech_allowed():
+        return None
+    if (not route or not route.can_send or route.key != key or route.kind != choice.kind
+            or route.telegram_group_id != choice.telegram_group_id):
+        return None
+    with closing(db.get_conn()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT state,focus_chat_id,focus_topic_id,generation FROM presence_state WHERE id=1").fetchone()
+        if not row or row[0] != 'rest' or tuple(row)[1:] != expected or expected[:2] != (None,None):
+            return None
+        if (not policy.current(conn=conn) or not selection.allowed(conn, policy)
+                or selection.pending_notice(conn, key) or inbox.boundary(conn, key) != choice.through):
+            return None
+        if not any((r['chat_id'],r['topic_id'],r['alias'],r['chat_kind'],r['telegram_group_id']) ==
+                   (*key.ids,choice.alias,choice.kind,choice.telegram_group_id) for r in known_group_topics(conn)):
+            return None
+        human_seq = selection.fresh_human_source(conn,policy)
+        if not human_seq:
+            return None
+        # Only previously admitted, audience-current originals; do not hydrate history here.
+        rows = [e for e in inbox.timeline(conn,key,through=choice.through,limit=25)
+                if audience.permits_original(conn,policy,e) and int(e.message_id)>=policy.first_message]
+        if not any(e.seq == human_seq and e.candidate and not e.forwarded and not e.quoted for e in rows):
+            return None
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE name='sleep_state'").fetchone():
+            sleep = conn.execute("SELECT state FROM sleep_state WHERE id=1").fetchone()
+            if sleep and sleep[0] != 'awake':
+                return None
+        generation = expected[2]+1
+        conn.execute("""
+            UPDATE presence_state SET state='dialog',focus_chat_id=?,focus_topic_id=?,generation=?,
+                updated_at=?,focus_user_name=NULL,note='',last_contact=NULL WHERE id=1
+        """,(*key.ids,generation,datetime.now(timezone.utc).isoformat()))
+        conn.execute("""
+            INSERT INTO group_visits(generation,chat_id,topic_id,policy_version,started,renew_at,anchor_id,entry_seq)
+            VALUES(?,?,?,?,?,?,?,?)
+        """,(generation,*key.ids,policy.version,now,now+900,'',choice.through))
+        inbox.hold(conn, rows, f'visit-{generation}', now+900, priority=3)
+        # Do not duplicate the separate quiet initiative for the same unchanged opportunity.
+        conn.execute("UPDATE group_quiet_opportunities SET claimed=1 WHERE chat_id=? AND topic_id=? AND seq<=?",
+                     (*key.ids,choice.through))
+        visit=active(conn)
+        if not visit:
+            conn.rollback()
+            return None
+    presence.changed()
+    return visit
+
+
 def leave(generation: int, reason: str) -> bool:
     """Exit only this group visit, never a later private or group dialog."""
     with closing(db.get_conn()) as conn, conn:

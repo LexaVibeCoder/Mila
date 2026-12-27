@@ -226,6 +226,13 @@ def _permitted(controller, plan: GroupPlan) -> bool:
     elif plan.focus[:2] != plan.key.ids or plan.via not in ("dialog", "reply_in_group"):
         return False
     with closing(db.get_conn()) as conn:
+        if not plan.notice:
+            entry = conn.execute("SELECT anchor_id,entry_seq FROM group_visits WHERE generation=?",
+                                 (plan.focus[2],)).fetchone()
+            if entry and not entry[0] and plan.through == entry[1]:
+                from core.groups import community
+                if plan.parent or not community.effective(conn, plan.policy)[1]:
+                    return False
         return (not outbox.paused(conn, plan.key.chat_id) and
                 all(audience.permits_original(conn, plan.policy, e) for e in plan.seen) and
                 all(audience.allowed(conn, audience.Audience(plan.policy), kind, item)

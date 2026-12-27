@@ -105,7 +105,10 @@ class Dialog:
 
     def tools(self, data=None, *, review=False):
         """Only explicit group tools may be offered in this turn."""
-        speech = group_reply_tools(data.labels) if data else []
+        # No direct reply to an old line on an independent entry. New arrivals can be replied to normally.
+        labels = (data.labels if data.visit.anchor_id or data.visit.seen_seq else
+                  {ref:event for ref,event in data.labels.items() if event in data.new}) if data else {}
+        speech = group_reply_tools(labels)
         search = group_search_tools() if data and not review else []
         return [*speech, *group_visit_tools(review=review), *search]
 
@@ -258,7 +261,10 @@ class Dialog:
             finally:
                 # A cancelled/failed model request is still a turn, not an
                 # invitation to repeat an external action during recovery.
-                for event in data.new:
+                # An autonomous initial turn still gets a real scoped journal row.
+                # Its existing visible source is for tracing only, never a fake invitation.
+                traced = data.new or (data.seen[-1:] if not visit.anchor_id and not visit.seen_seq else ())
+                for event in traced:
                     controller.record(attention.Signal(visit.policy, route, event, "focused"),
                                       "turn", outcome, turn_id=owner)
                 turns.save(visit.policy, owner, data.attempts, data.seen, grants=data.permissions, kind="dialog")

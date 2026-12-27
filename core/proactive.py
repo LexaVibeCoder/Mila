@@ -119,7 +119,7 @@ def build_proactive_block(chats: list[dict]) -> str:
         "к свежим.",
         "3. Если никому писать не хочешь — верни пустой ответ без тулов.",
         "Хочешь спать — вызови start_sleep с duration_minutes 480.",
-        "Пиши только в ОДИН чат за этот ход.",
+        "Пиши только в ОДИН чат за этот ход. Если предложен enter_group, можешь вместо лички открыть одну группу.",
     ]
     return "\n".join(lines)
 
@@ -171,7 +171,9 @@ async def _run_proactive_turn_locked(bot, trace: dict, details: dict) -> dict:
     max_chats = int(_cfg("max_chats", 20) or 20)
     chats = get_chats_by_last_activity(limit=max_chats)
     details["chat_count"] = len(chats)
-    if not chats:
+    from core.groups import selection
+    groups = selection.selectable() if getattr(bot.pipeline,'group_controller',None) else {}
+    if not chats and not selection.tools(groups):
         print("[Proactive] write_to_user but no chats — skip")
         return {"success": False, "error": "no chats"}
 

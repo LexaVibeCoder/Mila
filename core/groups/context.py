@@ -58,6 +58,7 @@ class GroupContext:
     def valid(self, conn):
         """Check exact displayed revisions, including their retained parents."""
         return (self.visit.current(conn)
+                and (self.visit.anchor_id or self.visit.seen_seq or community.effective(conn, self.visit.policy)[1])
                 and all(audience.permits_original(conn, self.visit.policy, e) for e in self.seen)
                 and all(audience.allowed(conn, audience.Audience(self.visit.policy), kind, item)
                         for kind, item in self.permissions))
@@ -78,23 +79,26 @@ def _direct(event, me) -> bool:
 
 def _sources(conn, visit, through, me):
     rows = [e for e in inbox.timeline(conn, visit.key, through=through)
-            if audience.permits_original(conn, visit.policy, e)]
+            if int(e.message_id) >= visit.policy.first_message and audience.permits_original(conn, visit.policy, e)]
     by_id = {row.message_id: row for row in rows}
     initial = not visit.seen_seq
     anchor = by_id.get(visit.anchor_id) if initial else None
-    if initial and not anchor:
+    if initial and visit.anchor_id and not anchor:
         raise ContextChanged("invitation")
     pins = {r[0] for r in conn.execute(
         "SELECT message_id FROM group_holds WHERE owner=? AND chat_id=?", (visit.owner, visit.key.chat_id))}
-    if initial:
+    if initial and anchor:
         fresh = [row for row in rows if row.message_id in pins or row.seq >= anchor.seq]
+    elif initial:
+        # Self-selected entry: existing lines are context, not a new message or invitation.
+        fresh = [row for row in rows if row.seq > visit.entry_seq]
     else:
         fresh = [row for row in rows if row.seq > visit.seen_seq]
     selected = {row.message_id: row for row in [*rows[-25:], *fresh]}
     mandatory = {row.message_id for row in fresh}
     protect = set(mandatory)
     preferred = set()
-    if initial:
+    if initial and anchor:
         for row in bookmarks.anchors(conn, anchor):
             if row.seq <= through and audience.permits_original(conn, visit.policy, row):
                 selected[row.message_id] = row
@@ -102,6 +106,8 @@ def _sources(conn, visit, through, me):
         last = next((e for e in reversed(rows) if e.author_kind == "self" and e.outgoing), None)
         if last:
             selected[last.message_id] = last
+    if initial and not anchor and rows:
+        protect.add(next((event for event in reversed(rows) if event.candidate and not event.forwarded and not event.quoted),rows[-1]).message_id)
     for event in list(selected.values()):
         current = event
         for _ in range(4):
@@ -213,6 +219,10 @@ def build(conn, visit: Visit, through: int, me, *, tools=(), limit=None, descrip
     priority = sorted(selected, key=lambda e: (e.message_id != visit.anchor_id, not _direct(e, me), -e.seq))
     grants = []
     header = memory_header(conn, visit.policy, priority, grants)
+    if not visit.anchor_id and not visit.seen_seq:
+        if not header['initiative']:
+            raise ContextChanged('initiative withdrawn')
+        header['entry'] = 'Ты сама открыла группу. Старые реплики — контекст, не новые обращения. Можно написать свою мысль или промолчать.'
     if system is None:
         system = build_acting_prompt("groups/dialog", "groups/grounding")
     if memory is None:
@@ -324,7 +334,7 @@ async def describe(controller, visit, event):
 
 async def prepare(controller, visit, through, *, tools=()) -> GroupContext:
     """Resolve missing parents once, then optionally inspect a bounded selected subset."""
-    if not visit.seen_seq:
+    if not visit.seen_seq and visit.anchor_id:
         await _fetch_parents(controller, visit, through)
     snapshot = {"system": build_acting_prompt("groups/dialog", "groups/grounding"),
                 "memory": daily_memory()}

@@ -110,6 +110,26 @@ class GroupController:
         await self._read_preview(notice, visit)
         return "enter_dialog"
 
+    async def enter_selected(self, choice, expected, revisions):
+        """Called only under the existing private proactive turn lock."""
+        from core.groups.queue import focus_snapshot
+        from core.groups.selection import tools
+        if (self.stopped or not self.bot.messages.turn_lock.locked() or not attention.awake()
+                or focus_snapshot() != expected or not tools({choice.alias:[choice]})
+                or dict(self.bot.messages._revisions) != revisions or not choice.policy.current()):
+            return None
+        try:
+            async with asyncio.timeout(8):
+                route = await roster.resolve_route(self.bot.app, choice.policy.key)
+        except TimeoutError:
+            return None
+        if (dict(self.bot.messages._revisions) != revisions or not tools({choice.alias:[choice]})):
+            return None
+        visit = focus.enter_selected(self,choice,route,expected)
+        if visit:
+            self.focus_changed.set()
+        return visit
+
     async def brush_off(self, notice, args):
         """A one-off note must only go through the group gateway."""
         from core.delivery import deliver_group, plan_brush_off

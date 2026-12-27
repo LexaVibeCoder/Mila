@@ -87,3 +87,276 @@ async def test_private_context_displays_only_permitted_group_metadata(enabled, d
     assert 'только для ориентации' in prompt
     assert db.resolve_chat_alias('alpha') is None
     assert ToolExecutor(None,None,'201','201')._resolve_target({'chat_alias':'alpha'})[0] is None
+
+
+async def test_proactive_selection_opens_exact_group_without_private_delivery(invitation, bot, database, monkeypatch):
+    from core import presence
+    # Existing verified row, not a pending invitation; no fabricated Telegram message.
+    notice = bot.groups.notices.take()
+    bot.groups.notices.finish(notice, 'silence')
+    configure_group('-10', invitation.policy.options.model_copy(update={'initiative':True}))
+    # Admission and the snapshot remain synthetic.
+    calls=[]
+    class FakeLLM:
+        default_temperature=0.7
+        async def generate(self,**kwargs):
+            calls.append(kwargs)
+            tool=SimpleNamespace(function=SimpleNamespace(name='enter_group',arguments=json.dumps({'chat_alias':'alpha','topic_alias':'topic'})))
+            return {'thoughts':'','tool_calls':[tool],'finish_reason':'tool_calls'}
+    monkeypatch.setattr(ThinkPipeline,'main_llm',property(lambda self:FakeLLM()))
+    monkeypatch.setattr(persona,'get_today_diary_context',lambda:'')
+    pipeline=ThinkPipeline(None,None,'proactive','proactive')
+    pipeline.group_controller=bot.groups
+    monkeypatch.setattr(pipeline,'_attach_media',lambda messages,*a,**k:messages)
+    bot.pipeline=pipeline
+    turn=TurnContext('turn-self','proactive','proactive',presence=presence.get_presence(),proactive=True)
+    async with bot.messages.turn_lock:
+        events=[event async for event in pipeline._run_stream('',[],None,turn=turn,enable_peek=True,proactive_block='simple synthetic initiative')]
+    assert len(calls)==1
+    assert any(t['function']['name']=='enter_group' for t in calls[0]['tools'])
+    assert focus.active() and focus.active().key==invitation.policy.key
+    assert turn.resolve_target() is None
+    assert events[-1]['kind']=='silence'
+    data=context.build(database,focus.active(),focus.active().entry_seq,bot.me)
+    assert not data.new and not any(json.loads(m['content']).get('invitation') for m in data.messages[1:] if m['role']=='user')
+    assert 'line-7' in str(data.messages)
+
+
+@pytest.fixture
+def autonomous(invitation, bot, database):
+    from core.groups import selection
+    notice=bot.groups.notices.take()
+    bot.groups.notices.finish(notice,'silence')
+    configure_group('-10',invitation.policy.options.model_copy(update={'initiative':True}))
+    choice=selection.choose(selection.selectable(),'alpha')
+    assert choice
+    return choice
+
+
+@pytest.mark.parametrize('denial',['off','shadow','muted','boundary','no-main','initiative-off','budget','send-cap','provider-pause','external-off'])
+async def test_proactive_selection_respects_policy(autonomous, bot, database, runtime, denial):
+    from core.groups import selection
+    from core.groups.queue import focus_snapshot
+    options=autonomous.policy.options
+    if denial=='off' or denial=='shadow':
+        configure_group('-10', options.model_copy(update={'mode':denial}))
+    elif denial=='muted':
+        configure_group('-10', options.model_copy(update={'mute_until':time.time()+60}))
+    elif denial=='boundary':
+        with database:
+            database.execute("INSERT INTO group_boundaries VALUES('-10','3',?)",(time.time(),))
+    elif denial=='no-main':
+        configure_group('-10',options.model_copy(update={'providers':['liquid']}))
+    elif denial=='initiative-off':
+        configure_group('-10',options.model_copy(update={'initiative':False}))
+    elif denial=='budget':
+        configure_group('-10',options.model_copy(update={'limits':options.limits.model_copy(update={'main':0})}))
+    elif denial=='send-cap':
+        configure_group('-10',options.model_copy(update={'sends_per_minute':0}))
+    elif denial=='provider-pause':
+        with database:
+            database.execute("INSERT INTO group_provider_pause(provider,until) VALUES('main',?)",(time.time()+60,))
+    elif denial=='external-off':
+        runtime.set_group_defaults({'mode':'active','external':False})
+    assert not selection.selectable()
+    async with bot.messages.turn_lock:
+        assert await bot.groups.enter_selected(autonomous,focus_snapshot(),dict(bot.messages._revisions)) is None
+    assert focus.active() is None
+    assert database.execute('SELECT count(*) FROM group_visits').fetchone()[0]==0
+
+
+@pytest.mark.parametrize('race',['route-closed','wrong-topic','wrong-identity','not-writable','policy-changed','focus-changed','fresh-group-line','direct-notice','private-revision','sleep'])
+async def test_autonomous_route_revalidation(autonomous, bot, database, monkeypatch, race):
+    from core import presence
+    from core.events import GroupEvent
+    from core.groups import roster, inbox
+    from core.groups.attention import Signal
+    from core.groups.queue import focus_snapshot
+    from core.sleep import state
+    key=autonomous.policy.key
+    route=GroupRoute(key,'forum','77','alpha','topic',True)
+    expected=focus_snapshot()
+    revisions=dict(bot.messages._revisions)
+    async def resolve(client, requested):
+        assert requested==key
+        if race=='route-closed': return None
+        if race=='wrong-topic': return GroupRoute(ConversationKey('-10','9'),'forum','77','alpha','other',True)
+        if race=='wrong-identity': return GroupRoute(key,'forum','78','alpha','topic',True)
+        if race=='not-writable': return GroupRoute(key,'forum','77','alpha','topic',False)
+        if race=='policy-changed': configure_group('-10',autonomous.policy.options.model_copy(update={'initiative':False}))
+        if race=='focus-changed':
+            db.ensure_chat_exists('201','private');presence.enter_dialog('201','private',journal=False)
+        if race in ('fresh-group-line','direct-notice'):
+            with database:
+                fresh=inbox.accept(database,GroupEvent(key,'8','101',int(time.time()),'fresh',mentions=('42',)))
+            if race=='direct-notice':
+                bot.groups.notices.enqueue(Signal(autonomous.policy,route,fresh,'mention'))
+        if race=='private-revision': bot.messages._revisions['201']=1
+        if race=='sleep': state.set_state(state.SleepState.SLEEPING, session_id='night')
+        return route
+    monkeypatch.setattr(roster,'resolve_route',resolve)
+    async with bot.messages.turn_lock:
+        assert await bot.groups.enter_selected(autonomous,expected,revisions) is None
+    assert focus.active() is None
+    assert database.execute('SELECT count(*) FROM group_visits').fetchone()[0]==0
+
+
+async def test_forum_choice_is_explicit_and_never_uses_private_alias(autonomous, bot, database, monkeypatch):
+    from core.events import GroupEvent
+    from core.groups import selection, roster, inbox
+    from core.groups.queue import focus_snapshot
+    key=ConversationKey('-10','9')
+    with database:
+        bind_route(database,GroupRoute(key,'forum','77','alpha','topic',True))
+        inbox.accept(database,GroupEvent(key,'9','101',int(time.time()),'other-topic'))
+    configure_group('-10',autonomous.policy.options.model_copy(update={'topics':['3','9']}))
+    offers=selection.selectable()
+    assert [c.topic for c in offers['alpha']]==['topic','topic-2']
+    assert selection.choose(offers,'alpha') is None
+    assert selection.choose(offers,'alpha','9') is None
+    assert selection.choose(offers,'other','topic') is None
+    chosen=selection.choose(offers,'alpha','topic-2')
+    assert chosen.policy.key==key
+    monkeypatch.setattr(roster,'resolve_route',AsyncMock(return_value=GroupRoute(key,'forum','77','alpha','topic',True)))
+    async with bot.messages.turn_lock:
+        visit=await bot.groups.enter_selected(chosen,focus_snapshot(),dict(bot.messages._revisions))
+        assert visit and visit.key==key
+        assert await bot.groups.enter_selected(chosen,focus_snapshot(),dict(bot.messages._revisions)) is None
+    data=context.build(database,visit,visit.entry_seq,bot.me)
+    assert 'other-topic' in str(data.messages) and 'line-7' not in str(data.messages)
+    assert not data.new
+    focus.leave(visit.generation,'enter_rest')
+    assert selection.choose(selection.selectable(),'alpha','topic-2') is None or all(c.policy.key!=key for c in selection.selectable()['alpha'])
+
+
+async def test_group_handoff_uses_group_reader_and_journal(autonomous, bot, database, monkeypatch):
+    from core.groups import models, roster
+    from core.groups.queue import focus_snapshot
+    key=autonomous.policy.key
+    route=GroupRoute(key,'forum','77','alpha','topic',True)
+    monkeypatch.setattr(roster,'resolve_route',AsyncMock(return_value=route))
+    async with bot.messages.turn_lock:
+        visit=await bot.groups.enter_selected(autonomous,focus_snapshot(),dict(bot.messages._revisions))
+    assert visit
+    generated=AsyncMock(return_value={'content':'my own thought'})
+    monkeypatch.setattr(models,'complete',generated)
+    bot.mark_group_read=AsyncMock(return_value=True)
+    from core import delivery
+    sent=AsyncMock(return_value='confirmed')
+    monkeypatch.setattr(delivery,'deliver_group',sent)
+    assert await bot.groups.dialog.step()==0
+    assert generated.await_count==1 and sent.await_count==1
+    messages,tools,_=generated.await_args.args
+    assert 'Группа · alpha' in str(messages) and 'line-7' in str(messages)
+    assert 'invitation' not in json.loads(messages[-1]['content'])
+    assert not any(t['function']['name']=='reply_in_group' for t in tools)
+    plan=sent.await_args.args[1]
+    assert plan.key==key and not plan.parent and plan.via=='dialog'
+    assert database.execute('SELECT count(*) FROM group_turn_details').fetchone()[0]==1
+    assert focus.active().seen_seq==visit.entry_seq
+    assert await bot.groups.dialog.step() is None
+    assert generated.await_count==1
+
+
+async def test_sandbox_does_not_offer_live_groups(autonomous,bot,database,monkeypatch):
+    from core import presence
+    calls=[]
+    class FakeLLM:
+        default_temperature=.7
+        async def generate(self,**kwargs):
+            calls.append(kwargs)
+            return {'thoughts':'','tool_calls':[],'finish_reason':'stop'}
+    monkeypatch.setattr(ThinkPipeline,'main_llm',property(lambda self:FakeLLM()))
+    pipeline=ThinkPipeline(None,None,'synthetic','test')
+    pipeline.group_controller=bot.groups
+    monkeypatch.setattr(pipeline,'_attach_media',lambda messages,*a,**k:messages)
+    turn=TurnContext('test','test','synthetic',presence={'state':'rest'},proactive=True)
+    _=[event async for event in pipeline._run_stream('',[],None,turn=turn,enable_peek=True,
+                                                     proactive_block='synthetic',sandbox=True)]
+    assert all(t['function']['name']!='enter_group' for t in calls[0]['tools'])
+    assert 'Группа · alpha' not in calls[0]['system_prompt']
+    assert focus.active() is None
+
+
+async def test_own_outgoing_does_not_reopen_group(autonomous, bot, database, monkeypatch):
+    from core.events import GroupEvent
+    from core.groups import selection, roster, inbox
+    from core.groups.queue import focus_snapshot
+    key=autonomous.policy.key
+    monkeypatch.setattr(roster,'resolve_route',AsyncMock(return_value=GroupRoute(key,'forum','77','alpha','topic',True)))
+    async with bot.messages.turn_lock:
+        visit=await bot.groups.enter_selected(autonomous,focus_snapshot(),dict(bot.messages._revisions))
+    assert visit
+    focus.leave(visit.generation,'enter_rest')
+    with database:
+        inbox.accept(database,GroupEvent(key,'8','42',int(time.time()),'own',author_kind='self',outgoing=True))
+    assert not selection.selectable()
+    with database:
+        inbox.accept(database,GroupEvent(key,'9','101',int(time.time()),'forwarded',forwarded=True))
+    assert not selection.selectable()
+    with database:
+        inbox.accept(database,GroupEvent(key,'10','101',int(time.time()),'new human'))
+    assert selection.choose(selection.selectable(),'alpha').policy.key==key
+
+
+async def test_proactive_scheduler_can_choose_only_group(autonomous, bot, database, monkeypatch):
+    import core.proactive as proactive
+    calls=[]
+    class FakeLLM:
+        default_temperature=.7
+        async def generate(self,**kwargs):
+            calls.append(kwargs)
+            tool=SimpleNamespace(function=SimpleNamespace(name='enter_group',arguments=json.dumps({'chat_alias':'alpha','topic_alias':'topic'})))
+            return {'thoughts':'','tool_calls':[tool],'finish_reason':'tool_calls'}
+    assert not db.get_chats_by_last_activity()
+    monkeypatch.setattr(ThinkPipeline,'main_llm',property(lambda self:FakeLLM()))
+    monkeypatch.setattr(persona,'get_today_diary_context',lambda:'')
+    monkeypatch.setattr(proactive,'_save_proactive_log',AsyncMock())
+    pipeline=ThinkPipeline(None,None,'proactive','proactive')
+    pipeline.group_controller=bot.groups
+    monkeypatch.setattr(pipeline,'_attach_media',lambda messages,*a,**k:messages)
+    bot.pipeline=pipeline
+    result=await proactive.run_proactive_turn(bot)
+    assert result['success'] and not result['reply_texts']
+    assert focus.active() and focus.active().key==autonomous.policy.key
+    assert len(calls)==1
+    assert any(a['type']=='enter_group' and a['status']=='switched' for a in result['actions'])
+    assert calls[0]['system_prompt'].count('Группа · alpha')==1
+
+
+async def test_empty_human_event_does_not_reopen_group(autonomous, bot, database, monkeypatch):
+    from core.events import GroupEvent
+    from core.groups import selection, roster, inbox
+    from core.groups.queue import focus_snapshot
+    key=autonomous.policy.key
+    monkeypatch.setattr(roster,'resolve_route',AsyncMock(return_value=GroupRoute(key,'forum','77','alpha','topic',True)))
+    async with bot.messages.turn_lock:
+        visit=await bot.groups.enter_selected(autonomous,focus_snapshot(),dict(bot.messages._revisions))
+    assert visit
+    focus.leave(visit.generation,'enter_rest')
+    with database:
+        inbox.accept(database,GroupEvent(key,'8','101',int(time.time()),''))
+    assert not selection.selectable()
+
+
+async def test_mixed_group_and_private_actions_never_execute(autonomous, bot, database, monkeypatch):
+    from core import presence
+    db.ensure_chat_exists('201','private')
+    class FakeLLM:
+        default_temperature=.7
+        async def generate(self,**kwargs):
+            tools=[SimpleNamespace(function=SimpleNamespace(name=name,arguments=json.dumps(args)))
+                   for name,args in [('send_message',{'chat_alias':'private','text':'synthetic'}),
+                                     ('enter_group',{'chat_alias':'alpha','topic_alias':'topic'})]]
+            return {'thoughts':'','tool_calls':tools,'finish_reason':'tool_calls'}
+    pipeline=ThinkPipeline(None,None,'proactive','proactive')
+    pipeline.group_controller=bot.groups
+    monkeypatch.setattr(ThinkPipeline,'main_llm',property(lambda self:FakeLLM()))
+    monkeypatch.setattr(pipeline,'_attach_media',lambda messages,*a,**k:messages)
+    execute=AsyncMock();monkeypatch.setattr(pipeline,'_execute_single_action',execute)
+    turn=TurnContext('turn-self','proactive','proactive',presence=presence.get_presence(),proactive=True)
+    async with bot.messages.turn_lock:
+        events=[event async for event in pipeline._run_stream('',[],None,turn=turn,enable_peek=True,proactive_block='synthetic')]
+    execute.assert_not_awaited()
+    assert events[-1]=={'kind':'silence','reason':'conflicting group actions'}
+    assert focus.active() is None

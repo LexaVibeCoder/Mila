@@ -252,6 +252,7 @@ class ThinkPipeline:
         self.chat_id = chat_id
         self.my_user_id = my_user_id
         self.media_context: MediaContext | None = None
+        self.group_controller = None
 
         if not HAS_OBSERVATORY:
             self._fallback_llm = LLMClient()
@@ -485,6 +486,9 @@ class ThinkPipeline:
                 ))
 
         offered_targets = {}
+        group_controller = getattr(self, "group_controller", None) if (not sandbox and turn is not None and turn.proactive
+                                                     and proactive_block and state == 'rest') else None
+        group_revisions = dict(group_controller.bot.messages._revisions) if group_controller else {}
         if sandbox:
             # The sandbox has exactly one chat; showing real aliases would only
             # tempt Mila to write into chats that do not exist here.
@@ -545,12 +549,25 @@ class ThinkPipeline:
                 include_proactive=bool(enable_peek and proactive_block),
                 state=state)
 
+            group_offers, group_tools = {}, []
+            if group_controller and state == 'rest':
+                from core.groups import selection
+                group_offers = selection.selectable()
+                group_tools = selection.tools(group_offers)
+                if group_tools:
+                    tool_definitions += group_tools
+                    main_system_prompt += ("\n\n## Можно самой открыть одну группу через enter_group\n"
+                                           + selection.describe(group_offers)
+                                           + "\nДля форума выбери тему по topic_alias, если тем несколько. "
+                                             "Группа откроется отдельным ходом; не отправляй личные записки по её алиасу.")
             if not (sandbox or sandbox_context is not None):
                 try:
                     from core.groups.policy import visible_group_aliases
                     groups = visible_group_aliases()
                 except Exception:
                     groups = []
+                if group_tools:
+                    groups = [alias for alias in groups if alias not in group_offers]
                 if groups:
                     main_system_prompt += ("\n\n## Группы (только для ориентации)\n"
                                            + "\n".join(f"- Группа · {alias}" for alias in groups)
@@ -702,6 +719,9 @@ class ThinkPipeline:
             send_tool_reply = None
             sleep_started = False
 
+            if len(actions) != 1 and any(a['action_type']=='enter_group' for a in actions):
+                yield {'kind':'silence','reason':'conflicting group actions'}
+                return
             for action in actions:
                 name = action["action_type"]
                 # A model response is not a grant. Recheck both the offer and
@@ -714,6 +734,8 @@ class ThinkPipeline:
                 if "error" not in action:
                     live_defs = self._current_tool_defs(
                         include_proactive=bool(enable_peek and proactive_block), state=state)
+                    if group_controller and name == 'enter_group' and state == 'rest':
+                        live_defs += selection.tools(group_offers)
                     error = (private_action_error(name, action["params"], tool_definitions)
                              or private_action_error(name, action["params"], live_defs))
                     if error:
@@ -742,6 +764,25 @@ class ThinkPipeline:
                     )})
                     continue
                 seen_calls.add(signature)
+
+                if name == 'enter_group':
+                    params = action['params']
+                    picked = selection.choose(group_offers, params['chat_alias'], params.get('topic_alias')) if group_controller else None
+                    # One destination only. No private action or send is paired with an autonomous group entry.
+                    if len(actions) == 1 and picked and turn.originals_current():
+                        expected = (presence.get('focus_chat_id'),presence.get('focus_topic_id'),presence.get('generation'))
+                        visit = await group_controller.enter_selected(picked, expected, group_revisions)
+                        if visit:
+                            changed = _get_presence_state()
+                            if (changed.get('focus_chat_id'),changed.get('focus_topic_id'),changed.get('generation')) == visit.snapshot:
+                                turn.set_presence(changed)
+                                yield {'kind':'action','action':{'type':'enter_group','status':'switched',
+                                       'chat_alias':picked.alias,'topic_alias':picked.topic}}
+                                yield {'kind':'silence','reason':'group handoff'}
+                                return
+                    yield {'kind':'action','action':{'type':'enter_group','status':'error','error':'Группа или тема сейчас недоступна.'}}
+                    yield {'kind':'silence','reason':'group entry cancelled'}
+                    return
 
                 if name == "inspect_media":
                     has_media = True
@@ -1139,7 +1180,7 @@ class ThinkPipeline:
                     break
                 elif kind == "silence":
                     silence_reason = step.get("reason", "")
-                    if not sandbox and silence_reason not in ("stale focus", "sleep state changed"):
+                    if not sandbox and silence_reason not in ("stale focus", "sleep state changed", "group handoff"):
                         get_needs_tracker().apply_action_effect("silence")
                     yield {"type": "silence", "reason": silence_reason}
                     break

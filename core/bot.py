@@ -328,10 +328,12 @@ class MilaUserbot:
 
         # Format them for summarization. Stored timestamps are UTC (S12), the
         # model reasons about the user's local day — convert at the edge.
+        presented = [m for m in add_saved_descriptions(oldest_messages) if (m.get("content") or "").strip()]
+        presented_ids = {m["id"] for m in presented}
+        oldest_messages = [m for m in oldest_messages if m["id"] in presented_ids]
         texts_to_summarize = "\n".join(
-            f"[{format_created_at_local(m.get('created_at', ''))[:10]}] {m['content'][:1000]}"
-            for m in add_saved_descriptions(oldest_messages)
-            if (m.get('content') or '').strip()
+            f"[{format_created_at_local(m.get('created_at', ''))[:10]}] {m['content']}"
+            for m in presented
         )
 
         if not texts_to_summarize.strip():
@@ -384,7 +386,7 @@ class MilaUserbot:
         # next to the messages it summarizes, nor lose messages.
         try:
             _summary_id, removed = compress_messages_into_summary(
-                chat_id, summary_text, [m["id"] for m in oldest_messages])
+                chat_id, summary_text, [m["id"] for m in oldest_messages], expected_rows=oldest_messages)
         except Exception as e:
             print(f"[Context Compression Error] compress failed: {e} — keeping original messages")
             return

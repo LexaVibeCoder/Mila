@@ -208,7 +208,8 @@ class SleepEnv:
         args = {"chat_id": chat_id, "summary_text": text}
         if claimed is not None:
             args["message_count"] = claimed
-        return await executor.execute_tool_call(self.call("save_dialog_summary", **args))
+        # Exercise the lower-level cross-database commit/undo and its failure windows.
+        return await executor._commit_context_summary(args)
 
     async def stage_fact(self, session_id, content="alpha fact", user_id=USER_ID,
                          importance=0.7):

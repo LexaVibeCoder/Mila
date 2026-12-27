@@ -187,12 +187,16 @@ def get_user_fact_extraction_tools() -> List[Dict]:
                             "minimum": 0.0,
                             "maximum": 1.0
                         },
+                        "source_ids": {
+                            "type": "array", "items": {"type": "string"}, "minItems": 1,
+                            "description": "Exact original chunk IDs that support this fact."
+                        },
                         "source_chat_id": {
                             "type": "string",
                             "description": "The chat_id where this fact was learned"
                         }
                     },
-                    "required": ["user_id", "content", "importance", "source_chat_id"]
+                    "required": ["user_id", "content", "importance", "source_chat_id", "source_ids"]
                 }
             }
         },

@@ -19,7 +19,7 @@ from core.sleep.state import (
     SleepState, SleepStage, get_state, get_current_state, set_state,
     get_sleep_stage, finish_reflection, request_wake, begin_rollback,
     get_queued_messages, mark_messages_processed, queue_message,
-    get_staged_operations, stage_operation, mark_staged_applied,
+    get_staged_operations, stage_operation, mark_staged_applied, session_durably_applied,
     clear_staged_operations, get_queue_count, gc_staged_operations,
     mark_dialog_summaries_rolled_back
 )
@@ -202,6 +202,7 @@ async def _recover_owned_sleep(owner: ExitStack) -> bool:
         staged = get_staged_operations(session_id) if session_id else []
         if not staged:
             print("[Recovery] All changes were committed. Resuming normal operation.")
+            purge_media_quarantine(session_id)
             _presence_to_rest("sleep complete")
             set_state(SleepState.AWAKE)
             _record_sleep_wake(_parse_iso(current.get("started_at")), "recovery")
@@ -278,6 +279,12 @@ async def _rollback_context_summary(payload: dict) -> list:
         if failed:
             failures.append(f"{failed} media file(s) not restored for {chat_id[:12]}")
 
+    if payload.get("marker"):
+        try:
+            restore_messages(chat_id, payload.get("deleted_rows") or [], marker=payload["marker"])
+        except Exception as exc:
+            failures.append(f"owned summary rollback for {chat_id[:12]}: {exc}")
+        return failures
     try:
         summary_id = payload.get("summary_entry_id")
         if summary_id:
@@ -340,6 +347,15 @@ async def rollback_all(session_id: str = None, *, require_current: bool = False)
             _record_sleep_wake(sleep_started, "rollback")
         return
 
+    if session_durably_applied(session_id):
+        # A late cancellation / error returning from COMMIT is not an undo.
+        # Marking committed summaries rolled back here corrupts recovery.
+        if before_rollback.get("session_id") == session_id and before_rollback.get("state") == "committing":
+            purge_media_quarantine(session_id)
+            _presence_to_rest("sleep complete")
+            set_state(SleepState.AWAKE)
+            _record_sleep_wake(sleep_started, "commit")
+        return
     if not begin_rollback(session_id) and require_current:
         return
     print(f"[Rollback] Rolling back session {session_id[:8]}...")
@@ -350,6 +366,7 @@ async def rollback_all(session_id: str = None, *, require_current: bool = False)
 
     rolled_back_faiss_ids: list[int] = []
     failures: list[str] = []
+
     media_leftovers = False
 
     # B1: undo the ops that use their *own* connections first — the context
@@ -379,6 +396,7 @@ async def rollback_all(session_id: str = None, *, require_current: bool = False)
         except Exception as e:
             failures.append(f"op {op['id']} ({op['target_table']}): {e}")
             print(f"[Rollback] Error processing op {op['id']}: {e}")
+
         finally:
             # M1: leftovers must be known even when the undo above raised.
             for entry in payload.get("media") or []:
@@ -415,8 +433,14 @@ async def rollback_all(session_id: str = None, *, require_current: bool = False)
                             "SELECT faiss_id FROM memories WHERE mem_id=?",
                             (target_id,)
                         ).fetchone()
-                        if row and row["faiss_id"] is not None:
-                            rolled_back_faiss_ids.append(int(row["faiss_id"]))
+                        fid = row["faiss_id"] if row and row["faiss_id"] is not None else payload.get("undo_faiss_id")
+                        if fid is not None:
+                            # Legacy eager index: preserve the ID even if the vector store is
+                            # unavailable after SQLite deletes the row. Retry on recovery.
+                            payload["undo_faiss_id"] = int(fid)
+                            conn.execute("UPDATE sleep_transaction_staging SET payload=? WHERE id=?",
+                                         (json.dumps(payload), op["id"]))
+                            rolled_back_faiss_ids.append(int(fid))
                         conn.execute(
                             "DELETE FROM memories WHERE mem_id=?",
                             (target_id,)
@@ -463,6 +487,7 @@ async def rollback_all(session_id: str = None, *, require_current: bool = False)
             from core.memory.indexer import get_indexer
             get_indexer().vector.remove_ids(rolled_back_faiss_ids)
         except Exception as e:
+            failures.append("FAISS cleanup incomplete")
             print(f"[Rollback] FAISS cleanup failed: {e}")
 
     # S4: the summary log rows survive for diagnostics but must not look applied.
@@ -525,6 +550,19 @@ async def commit_all(session_id: str) -> bool:
     # process, so a crash between clear and mark would otherwise leave entries
     # only in the log file; the staged row is restored by rollback/recovery.
     diary_snapshot = snapshot_diary_entries()
+    # All generators and reviewers have now finished. Apply only their approved
+    # context replacements with a durable undo log (the context DB is separate).
+    from core.sleep.processes import StagingExecutor
+    verified = [json.loads(op["payload"]) for op in get_staged_operations(session_id)
+                if op["target_table"]=="verified_reflection"]
+    try:
+        for p in verified:
+            if p["kind"] == "summary":
+                executor = StagingExecutor(session_id, "dialog_summarization", expected_chat_id=p["chat_id"])
+                await executor._commit_context_summary(p, snapshot=p["rows"])
+    except Exception as exc:
+        print(f"[Commit] Summary snapshot could not be applied: {type(exc).__name__}")
+        return False
     if diary_snapshot:
         stage_operation(
             session_id=session_id,
@@ -554,8 +592,10 @@ async def commit_all(session_id: str) -> bool:
             mark_staged_applied(staging_ids)
         except Exception as e:
             print(f"[Commit] ERROR: failed to mark staged operations applied: {e}")
-            _restore_diary_snapshot(diary_snapshot, "mark applied failed")
-            return False
+            if not session_durably_applied(session_id):
+                _restore_diary_snapshot(diary_snapshot, "mark applied failed")
+                return False
+            # The SQL transaction is durable even if returning its result failed.
         print(f"[Commit] {len(staging_ids)} operations marked as applied")
 
     # S13: quarantined media is only discarded once everything above is durable.

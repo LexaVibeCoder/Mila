@@ -5,6 +5,7 @@ not from the implementation. Hermetic: temp SQLite files, fake indexer, no LLM.
 """
 
 import glob
+import json
 import re
 import sqlite3
 
@@ -437,27 +438,26 @@ async def test_rollback_preserves_fact_reused_during_sleep(sleep_env):
     assert mila_db.get_memory(original)["content"] == "alpha fact"
 
 
-async def test_crash_after_memory_insert_is_undone_by_rollback(sleep_env):
+async def test_crash_after_sql_fact_insert_never_leaves_visible_fact(sleep_env, monkeypatch):
+    from core.sleep import night_batch
     env = sleep_env
-    env.indexer.crash_after_insert = True
-    session = env.begin_sleep()
-
-    with pytest.raises(RuntimeError):
-        await env.stage_fact(session, content="alpha fact")
-
-    mem_id = env.indexer.calls[0]["mem_id"]
-    # The undo record exists and names the row that the crash left behind.
-    staged = [r for r in env.staging(session) if r["target_table"] == "memories"]
-    assert [r["target_id"] for r in staged] == [mem_id]
-    assert mila_db.get_memory(mem_id) is not None
-
-    await sm.rollback_all(session)
-    assert mila_db.get_memory(mem_id) is None
-
-    # Retry after recovery does not duplicate the fact.
-    env.indexer.crash_after_insert = False
-    session2 = env.begin_sleep()
-    await env.stage_fact(session2, content="alpha fact")
+    sid = env.begin_sleep()
+    await env.stage_fact(sid)
+    assert env.memory_count("alpha fact") == 0
+    original = night_batch._apply_facts
+    def crash(conn, payload):
+        original(conn, payload)
+        raise RuntimeError("interrupt after SQL insert, before commit")
+    with monkeypatch.context() as mp:
+        mp.setattr(night_batch, "_apply_facts", crash)
+        assert not await sm.commit_all(sid)
+    assert env.memory_count("alpha fact") == 0
+    assert not env.indexer.calls
+    assert await sm.recover_from_crash()
+    assert not env.staging(sid)
+    sid = env.begin_sleep()
+    await env.stage_fact(sid)
+    assert await sm.commit_all(sid)
     assert env.memory_count("alpha fact") == 1
 
 
@@ -470,7 +470,7 @@ async def test_crash_between_chunk_stage_and_insert_leaves_no_orphan(
 
     monkeypatch.setattr(sp, "add_chunk", crash)
     session = env.begin_sleep()
-    executor = sp.StagingExecutor(session, "dialog_summarization")
+    executor = sp.StagingExecutor(session, "diary_analysis")
 
     with pytest.raises(RuntimeError):
         await executor.execute_tool_call(env.call(
@@ -490,7 +490,7 @@ async def test_crash_between_chunk_stage_and_insert_leaves_no_orphan(
 async def test_staged_chunk_id_is_the_inserted_row_and_rollback_removes_it(sleep_env):
     env = sleep_env
     session = env.begin_sleep()
-    executor = sp.StagingExecutor(session, "dialog_summarization")
+    executor = sp.StagingExecutor(session, "diary_analysis")
 
     await executor.execute_tool_call(env.call(
         "add_memory_chunk", title="alpha title", content_md="alpha body", importance=0.6))

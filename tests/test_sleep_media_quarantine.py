@@ -131,17 +131,17 @@ async def test_mixed_rollback_restores_media_and_undoes_later_ops_quickly(sleep_
         known_user_ids={"user-2"}, default_source_chat_id=CHAT)
     await fact_executor.execute_tool_call(env.call(
         "add_user_fact", user_id="user-2", content="alpha fact", importance=0.7))
-    await sp.StagingExecutor(session, "dialog_summarization").execute_tool_call(env.call(
+    await sp.StagingExecutor(session, "diary_analysis").execute_tool_call(env.call(
         "add_memory_chunk", title="alpha title", content_md="alpha body", importance=0.6))
 
-    # Precondition: every kind of op really happened before the rollback.
+    # Facts are staged; the existing diary path writes a new Eternal chunk.
     assert env.messages() == []
     assert not os.path.exists(photo)
-    assert env.memory_count("alpha fact") == 1
-    assert mila_db.get_user_info("user-2") is not None
+    assert env.memory_count("alpha fact") == 0
+    assert mila_db.get_user_info("user-2") is None
     assert len(_chunk_rows(env)) == 1
     kinds = {r["target_table"] for r in env.staging(session)}
-    assert {"mila_memory_chunks", "memories", "users"} <= kinds
+    assert {"mila_memory_chunks", "verified_reflection"} <= kinds
     assert any(k.startswith("context_buffer") for k in kinds)
 
     started = time.monotonic()

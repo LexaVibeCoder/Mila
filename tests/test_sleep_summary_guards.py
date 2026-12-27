@@ -178,6 +178,9 @@ async def test_cjk_summary_is_rewritten_in_russian_on_retry(sleep_env, monkeypat
     ok, _message = await sp.process_dialog_summarization(session)
 
     assert ok is True
+    from core.sleep import manager
+    assert not env.summaries()
+    assert await manager.commit_all(session)
     # The retry was requested with an explicit Russian-only instruction.
     assert len(night.calls) == 2
     retry_messages = [m["content"] for m in night.calls[1]["messages"]]
@@ -296,7 +299,10 @@ async def test_summary_for_bound_chat_is_accepted(sleep_env):
         "save_dialog_summary", chat_id=CHAT,
         summary_text="alpha summary", message_count=12))
 
+    from core.sleep import manager
     assert not result["content"].startswith("ERROR")
+    assert not env.summaries(CHAT)
+    assert await manager.commit_all(session)
     stored = [s["content"] for s in env.summaries(CHAT)]
     assert len(stored) == 1
     _assert_prefixed(stored[0], "alpha summary", seeded)

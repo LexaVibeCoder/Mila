@@ -229,6 +229,9 @@ async def test_night_process_stores_prefixed_summary_and_preserves_body(
     ok, _message = await sp.process_dialog_summarization(session)
 
     assert ok is True
+    from core.sleep import manager
+    assert not env.summaries()
+    assert await manager.commit_all(session)
     stored = [s["content"] for s in env.summaries()]
     assert stored == [f"[2026-01-02] {plain}"]
     assert stored[0].endswith(plain)

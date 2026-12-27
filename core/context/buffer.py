@@ -138,7 +138,7 @@ def push_summary(chat_id: str, summary_text: str):
 
 
 def compress_messages_into_summary(
-    chat_id: str, summary_text: str, message_ids: List[int]
+    chat_id: str, summary_text: str, message_ids: List[int], *, expected_rows=None, marker=None
 ) -> Tuple[int | None, int]:
     """Insert the summary and delete the summarized messages in one transaction.
 
@@ -154,13 +154,24 @@ def compress_messages_into_summary(
     conn = _get_conn()
     try:
         try:
+            conn.execute("BEGIN IMMEDIATE")
+            ids = [int(i) for i in (message_ids or [])]
+            if expected_rows is not None:
+                if not ids or len(ids) != len(set(ids)) or ids != [r["id"] for r in expected_rows]:
+                    raise ValueError("Invalid summary snapshot")
+                ph = ",".join("?" for _ in ids)
+                rows = conn.execute(
+                    f"SELECT * FROM [{table}] WHERE type='message' AND id IN ({ph})",ids).fetchall()
+                actual = {r["id"]:dict(r) for r in rows}
+                if len(actual)!=len(ids) or any(
+                    any(actual[r["id"]].get(k)!=v for k,v in r.items()) for r in expected_rows):
+                    raise ValueError("Context changed after the summary snapshot")
             cur = conn.execute(
-                f"INSERT INTO [{table}] (content, type, token_count, created_at) VALUES (?, 'summary', ?, ?)",
-                (summary_text, token_count, ts)
+                f"INSERT INTO [{table}] (content, type, token_count, created_at, source_chunk_id) VALUES (?, 'summary', ?, ?, ?)",
+                (summary_text, token_count, ts, marker)
             )
             summary_id = cur.lastrowid
             removed = 0
-            ids = [int(i) for i in (message_ids or [])]
             if ids:
                 placeholders = ",".join("?" for _ in ids)
                 del_cur = conn.execute(
@@ -220,7 +231,7 @@ def delete_summary_matching(chat_id: str, summary_text: str) -> int:
         conn.close()
 
 
-def restore_messages(chat_id: str, rows: List[Dict]) -> int:
+def restore_messages(chat_id: str, rows: List[Dict], *, marker=None) -> int:
     """Re-insert context rows deleted by a summary, keeping their original ids.
 
     Undo path for ``compress_messages_into_summary`` (S2). ``INSERT OR IGNORE``
@@ -232,6 +243,11 @@ def restore_messages(chat_id: str, rows: List[Dict]) -> int:
     table = _table_name(chat_id)
     conn = _get_conn()
     try:
+        conn.execute("BEGIN IMMEDIATE")
+        if marker is not None:
+            owned = conn.execute(f"DELETE FROM [{table}] WHERE type='summary' AND source_chunk_id=?", (marker,))
+            if owned.rowcount != 1:
+                return 0  # CAS never applied, already undone, or since revoked
         restored = 0
         for r in rows:
             cur = conn.execute(

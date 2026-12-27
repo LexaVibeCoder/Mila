@@ -75,8 +75,8 @@ async def test_sleep_only_calls_night_verifier_for_partial_overlap(
         assert "already exists" in result["content"]
         assert not sleep_env.staging(session_id)
     else:
-        assert sleep_env.memory_count(saved) == 1
-        assert json.loads(sleep_env.staging(session_id)[0]["payload"])["content"] == saved
+        assert sleep_env.memory_count(saved) == 0
+        assert json.loads(sleep_env.staging(session_id)[0]["payload"])["changes"][0]["content"] == saved
         await manager.rollback_all(session_id)
         assert sleep_env.memory_count(saved) == 0
     assert db.get_memory(old)["content"] == "beta"

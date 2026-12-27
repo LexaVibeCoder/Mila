@@ -62,6 +62,9 @@ def _ensure_sleep_tables():
                 received_at TEXT DEFAULT (datetime('now')),
                 processed INTEGER DEFAULT 0
             );
+            CREATE TABLE IF NOT EXISTS sleep_fact_snapshots (
+                chat_id TEXT NOT NULL, input_clock TEXT NOT NULL, PRIMARY KEY (chat_id, input_clock)
+            );
             CREATE TABLE IF NOT EXISTS sleep_transaction_staging (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 session_id TEXT NOT NULL,
@@ -381,6 +384,15 @@ def get_staged_operations(session_id: str) -> List[Dict]:
         conn.close()
 
 
+def session_durably_applied(session_id: str) -> bool:
+    """A positive commit witness, not simply the absence of pending work."""
+    from contextlib import closing
+    with closing(get_conn()) as conn:
+        row = conn.execute("SELECT COUNT(*) AS n, MIN(applied) AS complete "
+                           "FROM sleep_transaction_staging WHERE session_id=?", (session_id,)).fetchone()
+        return bool(row["n"] and row["complete"] == 1)
+
+
 def mark_staged_applied(staging_ids: List[int]):
     if not staging_ids:
         return
@@ -396,9 +408,13 @@ def mark_staged_applied(staging_ids: List[int]):
         decisions = conn.execute(
             f"SELECT id, session_id, operation_type, target_table, target_id, payload FROM sleep_transaction_staging "
             f"WHERE id IN ({placeholders}) AND applied=0 "
-            f"AND target_table IN ('relationships', 'user_portraits', 'group_reflection', 'memories') ORDER BY id",
+            f"AND target_table IN ('relationships', 'user_portraits', 'group_reflection', 'memories', 'verified_reflection') ORDER BY id",
             staging_ids,
         ).fetchall()
+        from core.sleep.night_batch import publish
+        for row in decisions:
+            if row["target_table"] == "verified_reflection":
+                publish(conn, row)
         publication.apply(conn, decisions)
         for row in decisions:
             if row["target_table"] not in ("relationships", "user_portraits"):
@@ -409,6 +425,10 @@ def mark_staged_applied(staging_ids: List[int]):
                     print("[Portraits] Skipped a staged update because the portrait already changed")
             else:
                 apply_relationship(conn, row["operation_type"], row["target_id"], payload)
+        # Undo data is private and useful only up to the durable commit.
+        conn.execute(f"UPDATE sleep_transaction_staging SET payload='{{}}' WHERE id IN ({placeholders}) "
+                     "AND target_table LIKE 'context_buffer.%' "
+                     "AND json_extract(payload,'$.marker') IS NOT NULL",staging_ids)
         conn.execute(
             f"UPDATE sleep_transaction_staging SET applied=1 WHERE id IN ({placeholders})",
             staging_ids

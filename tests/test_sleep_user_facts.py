@@ -53,7 +53,8 @@ async def test_stage_user_fact_repairs_truncated_id(database, monkeypatch):
 
     monkeypatch.setattr("core.memory.indexer.get_indexer", lambda: FakeIndexer())
     monkeypatch.setattr(db, "ensure_user_exists", lambda _uid: False)
-    monkeypatch.setattr(sleep_processes, "stage_operation", lambda **kwargs: 1)
+    staged=[]
+    monkeypatch.setattr(sleep_processes, "stage_operation", lambda **kw: staged.append(kw) or 1)
 
     executor = sleep_processes.StagingExecutor(
         "session-1", "user_fact_extraction",
@@ -72,9 +73,9 @@ async def test_stage_user_fact_repairs_truncated_id(database, monkeypatch):
 
     result = await executor.execute_tool_call(tool_call)
 
-    assert "Fact added" in result["content"]
-    assert calls[0]["user_id"] == "1111222233"
-    assert calls[0]["source_chat_id"] == "chat-1"
+    assert "Staged" in result["content"] and calls == []
+    assert staged[0]["payload"]["changes"][0]["user_id"] == "1111222233"
+    assert staged[0]["payload"]["chat_id"] == "chat-1"
 
 
 @pytest.mark.asyncio

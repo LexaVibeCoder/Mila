@@ -13,6 +13,7 @@ from core.groups.attention import Signal
 from core.groups.policy import GroupOptions, configure_group, policy_for
 from core.groups.queue import focus_snapshot
 from core.groups.schema import bind_route
+from core.llm.persona import load_prompt
 
 
 def invite(database, bot, topic, mid):
@@ -72,13 +73,20 @@ async def test_reverse_notification(database, bot, invitation, monkeypatch, deci
     visit = focus.enter(bot.groups, bot.groups.notices.take())
     db.ensure_user_exists("201", "private-actor")
     db.ensure_chat_exists("201", "private-chat")
+    with database:
+        database.execute("UPDATE users SET relationship_type='friend' WHERE user_id='201'")
+    monkeypatch.setattr(private, "get_portrait", lambda conn, uid: {"card": "sender-card"})
     gateway = AsyncMock()
     monkeypatch.setattr(private, "deliver_messages", gateway)
 
     async def generate(messages, **kwargs):
+        assert messages[0]["content"].count(load_prompt("persona/shared")) == 1
         assert "line-7" not in str(messages) and "alpha" not in str(messages)
         assert "private-line" in str(messages)
-        alias = json.loads(messages[-1]["content"])["chat_alias"]
+        packet = json.loads(messages[-1]["content"])
+        assert packet["relationship"] == private.private_relationship("201")
+        assert packet["portrait"] == "sender-card"
+        alias = packet["chat_alias"]
         args = {"chat_alias": alias}
         if decision == "send_message":
             args["text"] = "note"

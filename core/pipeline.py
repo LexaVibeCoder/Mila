@@ -32,7 +32,8 @@ from core.action_journal import get_journal_context
 from core.delivery import TurnContext
 from core.llm.client import LLMClient, LLMRequestError
 from core.tools.executor import ToolExecutor, get_tool_definitions, private_action_error
-from core.llm.persona import build_main_llm_system_prompt
+from core.llm.persona import build_main_llm_system_prompt, build_acting_prompt
+from core.llm.turn_memory import notice_messages, trim_private_history
 from core.llm.embeddings import EmbeddingClient
 from core.media import build_multimodal_parts, describe_message_content
 from core.media_context import MEDIA_REJECTION, MediaContext
@@ -218,14 +219,10 @@ class ThinkPipeline:
     async def group_notification(notice, preview: dict, tools: list) -> tuple[str, dict]:
         """A single choice with no private context, tool loop, provider state or transcript."""
         from core.groups import budget, turns
-        from core.groups.tokens import encoded
-        from core.llm.persona import load_prompt
         from core.tools.executor import single_action
 
-        system = "\n\n".join(load_prompt(name) for name in
-                             ("groups/interests", "persona/voice", "groups/notice", "groups/grounding"))
-        messages = [{"role": "system", "content": system},
-                    {"role": "user", "content": encoded(preview)}]
+        system = build_acting_prompt("groups/notice", "groups/grounding")
+        messages = notice_messages(system, preview, tools)
 
         async def request(usage):
             return await turns.complete(notice.primary.policy, notice.attempts, messages, tools, usage)
@@ -302,11 +299,8 @@ class ThinkPipeline:
         # Sandbox snapshots carry their own alias (no chats row exists).
         alias = (presence.get("chat_alias") or presence.get("focus_chat_alias")
                  or get_chat_alias(chat_id or self.chat_id) or "неизвестный чат")
-        return (
-            f"[уведомление] новый текст из чата {alias}:\n"
-            f"{last}\n"
-            "(Это уведомление, а не смена текущего диалога.)"
-        )
+        return json.dumps({"notification": {"chat_alias": alias, "text": last}},
+                          ensure_ascii=False)
 
     @staticmethod
     def _tool_calls_to_actions(tool_calls) -> List[Dict]:
@@ -369,7 +363,7 @@ class ThinkPipeline:
                     msg["content"] = build_multimodal_parts(msg["content"], images, audios)
                     break
         if media.get("event_line"):
-            messages.append({"role": "system", "content": media["event_line"]})
+            messages.append({"role": "user", "content": media["event_line"]})
         return messages
 
     async def _run_stream(
@@ -467,6 +461,8 @@ class ThinkPipeline:
             history_for(focus_chat) if focus_chat and focus_chat != req_chat
             else list(agent_internal_history)
         ))
+        # A burst may include multiple fresh messages. Keep the entire batch.
+        removable = max(0, len(messages) - max(1, len(fresh_ids)))
         notif_block = None
         if proactive_block:
             messages.append({"role": "system", "content": proactive_block})
@@ -474,7 +470,7 @@ class ThinkPipeline:
             notif_block = self._build_notification_block(user_message or "", chat_id=req_chat,
                                                          presence=presence)
             if notif_block:
-                messages.append({"role": "system", "content": notif_block})
+                messages.append({"role": "user", "content": notif_block})
         if focus_chat and focus_chat != req_chat and not proactive_block:
             if service and fresh_ids:
                 incoming = [msg for msg in agent_internal_history if msg.get("_chunk_id") in fresh_ids]
@@ -535,8 +531,10 @@ class ThinkPipeline:
                 prompt_kwargs["session_incoming_count"] = session_incoming_count
                 prompt_kwargs["diary_context_override"] = (
                     sandbox_diary_context or "")
+            memory = {}
             main_system_prompt = build_main_llm_system_prompt(
-                subject_for(focus_chat), **prompt_kwargs)
+                subject_for(focus_chat), memory_out=memory, **prompt_kwargs)
+            turn_messages = trim_private_history(messages, memory, removable, settings.CONTEXT_MAX_TOKENS)
             if chat_alias_lines:
                 main_system_prompt += "\n\n## Доступные чаты и алиасы\n" + "\n".join(chat_alias_lines.values())
             # Peek is proactive-only: keep reactive turns clean.
@@ -552,7 +550,7 @@ class ThinkPipeline:
             request = {
                 "iteration": iteration,
                 "model": getattr(llm, "model", None),
-                "history_size": len(messages),
+                "history_size": len(turn_messages),
                 "state": state,
                 "active_chat_id": active_chat,
                 "max_tokens": max_tokens,
@@ -567,7 +565,7 @@ class ThinkPipeline:
             }
             snapshot = [
                 {"role": msg.get("role", ""), "content": describe_message_content(msg.get("content"))}
-                for msg in messages
+                for msg in turn_messages
             ]
             if iteration > 1:
                 request["context_delta"] = _context_delta(previous_messages, snapshot)
@@ -593,7 +591,7 @@ class ThinkPipeline:
                 tool_choice=tool_choice, max_tokens=max_tokens, temperature=temperature,
             )
             targets = set()
-            for message in messages:
+            for message in turn_messages:
                 if message.get("_media_target") and isinstance(message.get("content"), list):
                     targets.add((*message["_media_target"], message.get("_media_question", "")))
             if targets - text_fallbacks.keys():
@@ -602,7 +600,7 @@ class ThinkPipeline:
             def provider_messages():
                 seen = set()
                 outgoing = []
-                for message in messages:
+                for message in turn_messages:
                     content = message.get("content")
                     if message.get("_media_target") and isinstance(content, list):
                         target = (*message["_media_target"], message.get("_media_question", ""))
@@ -836,6 +834,8 @@ class ThinkPipeline:
                             # Legacy callers without a loader must not carry a
                             # foreign chat's history into the new dialog.
                             messages = []
+                        keep = max(1, len(fresh_ids)) if focus_chat == req_chat else 1
+                        removable = max(0, len(messages) - keep)
                         seen_memories.clear()
                         presence = {**presence, "state": "dialog",
                                     "focus_chat_id": executed.get("chat_id"),
@@ -919,10 +919,9 @@ class ThinkPipeline:
                     has_peek = True
                     if status == "peeked":
                         context_addon = executed.get("context_addon", "[нет чатов]")
+                        messages.append({"role": "user", "content": context_addon})
                         messages.append({"role": "system", "content": (
-                            "Recent messages across chats "
-                            "(old->new, fresh at the bottom):\n"
-                            f"{context_addon}\n"
+                            "Выше недавние сообщения из чатов от старых к новым. "
                             "Теперь выбери ОДИН чат и либо вызови enter_dialog "
                             "с его chat_alias, либо отправь одну записку через "
                             "send_message, либо промолчи пустым ответом."

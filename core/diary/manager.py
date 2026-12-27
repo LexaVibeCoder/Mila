@@ -490,14 +490,8 @@ def get_today_diary_context(max_entries: int = 30) -> str:
     if max_entries <= 0:
         return ""
     entries = get_all_diary_entries(local_day=buffer.now_local().date())[-max_entries:]
-    blocks = []
-    for category, label in DIARY_CATEGORY_LABELS.items():
-        lines = [f"[ID: {entry['id']}] {entry['content_md']}" for entry in entries if entry["category"] == category]
-        if lines:
-            blocks.append("\n".join([f"## {label} ({category}):", *lines]))
-    if not blocks:
-        return ""
-    return "\n".join([
-        "", "[Your personal diary for today. Each entry has an ID — use update_diary to update an existing entry:]",
-        "---", *blocks, "---", "",
-    ])
+    # Chronological rows keep the latest events and reflections together under pressure.
+    return "\n".join(
+        f"[ID: {entry['id']}] {entry['category']} {' '.join(entry['content_md'].splitlines())}"
+        for entry in entries
+    )

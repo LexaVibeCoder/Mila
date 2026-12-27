@@ -1,0 +1,107 @@
+"""One persona and bounded daily records on every conversational path."""
+import json
+from datetime import datetime
+from types import SimpleNamespace
+
+import pytest
+from tiktoken import registry
+
+from config import settings
+from core.events import GroupEvent, GroupRoute
+from core.groups import context, focus, inbox
+from core.groups.attention import Signal
+from core.groups.tokens import count, encoded
+from core.llm import persona
+from core.llm.turn_memory import notice_messages, trim_private_history, with_memory
+
+
+@pytest.fixture
+def daily(monkeypatch):
+    memory = {"journal": "journal-marker", "diary": "diary-marker"}
+    monkeypatch.setattr(persona, "get_today_diary_context", lambda: memory["diary"])
+    monkeypatch.setattr(persona, "get_journal_context", lambda: memory["journal"])
+    monkeypatch.setattr(persona, "now_local", lambda: datetime(2026, 1, 1, 12, 34))
+    monkeypatch.setattr(persona, "get_needs_tracker", lambda: SimpleNamespace(
+        get_needs_summary=lambda: "fatigue-marker social-marker boredom-marker"))
+    return memory
+
+
+@pytest.mark.parametrize("reason", ["mention", "quiet_initiative", "morning", "private"])
+def test_same_persona_and_state_for_all_notifications(reason, daily, database, runtime):
+    modes = ("groups/private_notice",) if reason == "private" else ("groups/notice", "groups/grounding")
+    messages = notice_messages(persona.build_acting_prompt(*modes), {"reason": reason}, [])
+    system = messages[0]["content"]
+    assert messages[1]["role"] == "user"
+    assert json.loads(messages[1]["content"])["private_memory"] == daily
+    assert all(value not in system for value in daily.values())
+    private_data = {}
+    private = persona.build_main_llm_system_prompt(
+        "user-1", presence={"state": "dialog"}, session_incoming_count=1,
+        include_portraits=False, memory_out=private_data)
+    assert private_data == daily
+    for prompt in (private, system):
+        assert prompt.startswith(persona._get_static_prompt_prefix())
+        assert "12:34" in prompt
+        assert "fatigue-marker social-marker boredom-marker" in prompt
+    assert persona.load_prompt("diary/guide") in private
+    assert persona.load_prompt("diary/guide") not in system
+
+
+def test_private_memory_evicts_old_history_first(daily):
+    history = [{"role": "assistant", "content": "old " * 600},
+               {"role": "user", "content": "line-1"},
+               {"role": "user", "content": "line-2"}]
+    result = trim_private_history(history, daily, 1, 200)
+    assert result[1:] == history[1:]
+    assert json.loads(result[0]["content"])["private_memory"] == daily
+    assert len(history) == 3
+
+
+def test_group_memory_before_old_history(enabled, bot, database, daily, monkeypatch):
+    monkeypatch.delitem(registry.ENCODINGS, "cl100k_base", raising=False)
+    with database:
+        for i in range(1, 7):
+            inbox.accept(database, GroupEvent(enabled.key, str(i), "101", 100+i, "old-"*90))
+        line = inbox.accept(database, GroupEvent(enabled.key, "7", "101", 110, "line-7", mentions=("42",)))
+    route = GroupRoute(enabled.key, "forum", "77", "alpha", "topic", can_send=True)
+    bot.groups.notify(Signal(enabled, route, line, "mention"))
+    with database:
+        database.execute("UPDATE group_notices SET ready=0")
+    visit = focus.enter(bot.groups, bot.groups.notices.take())
+    system = persona.build_acting_prompt("groups/dialog", "groups/grounding")
+    monkeypatch.setattr(settings, "MAX_CONTEXT_TOKENS", count(system) + 1152 + 850)
+    daily["diary"] += "a" * 250
+    data = context.build(database, visit, visit.entry_seq, bot.me)
+    assert "line-7" in data.messages[-1]["content"]
+    assert "old-" not in str(data.messages)
+    assert json.loads(data.messages[1]["content"])["private_memory"] == daily
+    assert "fatigue-marker social-marker boredom-marker" in data.messages[0]["content"]
+
+
+def test_both_sources_survive_large_day_without_mutation():
+    packet = {"text": "line-1"}
+    memory = {key: ("old " * 5000) + "\nnew-" + key for key in ("journal", "diary")}
+    result = with_memory(packet, memory, 150)
+    assert count(encoded(result)) <= 150
+    for key in memory:
+        assert result["private_memory"][key].endswith("new-" + key)
+        assert memory[key].startswith("old ")
+    assert packet == {"text": "line-1"}
+
+
+async def test_real_daily_records_and_cold_group_turn(invitation, bot, database, monkeypatch):
+    from core import action_journal, db
+    from core.diary import manager
+
+    monkeypatch.delitem(registry.ENCODINGS, "cl100k_base", raising=False)
+    monkeypatch.setattr(manager, "_sync_to_daily_file", lambda day: True)
+    db.ensure_chat_exists("201", "peer-2")
+    action_journal.record_send_message("201", "note-2")
+    manager.add_diary_entry("event-1")
+    manager.add_diary_entry("reflection-2", "reflection_entries")
+    visit = focus.enter(bot.groups, bot.groups.notices.take())
+    data = await context.prepare(bot.groups, visit, visit.entry_seq, tools=bot.groups.dialog.tools)
+    records = json.loads(data.messages[1]["content"])["private_memory"]
+    assert "note-2" in records["journal"]
+    assert records["diary"].index("event-1") < records["diary"].index("reflection-2")
+    assert "note-2" not in data.messages[0]["content"]

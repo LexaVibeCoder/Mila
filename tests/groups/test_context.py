@@ -5,9 +5,11 @@ from unittest.mock import AsyncMock
 
 import pytest
 from pytdbot import types as td
+from tiktoken import registry
 
 from core.events import GroupEvent
 from core.groups import bookmarks, context, focus, inbox
+from core.llm import persona
 
 
 def append(database, event, mid, **kwargs):
@@ -45,6 +47,44 @@ def test_entry_order_pins_gaps_and_fresh_boundary(invitation, database, bot):
     with database:
         inbox.remove(database, "-10", "9")
     assert not data.valid(database)
+
+
+@pytest.mark.parametrize("state", ["rest", "dialog", "working"])
+@pytest.mark.parametrize("custom", ["", "private-only-marker"])
+def test_shared_persona_does_not_export_private_defaults(invitation, database, bot, runtime, state, custom):
+    runtime.set("persona.custom_text", custom)
+    private = persona.build_main_llm_system_prompt(
+        "user-1", presence={"state": state}, journal_context="", diary_context_override="",
+        session_incoming_count=1, include_portraits=False, include_live_needs=False,
+    )
+    visit = focus.enter(bot.groups, bot.groups.notices.take())
+    group = context.build(database, visit, visit.entry_seq, bot.me).messages[0]["content"]
+    for name in persona._STATIC_PERSONA:
+        fragment = persona.load_prompt(name)
+        assert group.count(fragment) == 1
+        assert private.count(fragment) == (0 if custom else 1)
+    assert (custom or persona.load_prompt("persona/closeness")) in private
+    assert "private-only-marker" not in group
+    assert group.startswith(persona._get_static_prompt_prefix())
+    assert persona.load_prompt("diary/guide") not in group
+    assert persona.load_prompt("groups/dialog") not in private
+
+
+async def test_third_speaker_reply_links_back_through_own_turn(invitation, database, bot, monkeypatch):
+    # Reserve the actual tools with the conservative byte budget used on cold start.
+    monkeypatch.delitem(registry.ENCODINGS, "cl100k_base", raising=False)
+    line = invitation.event
+    append(database, line, 8, outgoing=True, author_kind="self", author_id="42",
+           parent_id=line.message_id, parent_author=line.author_id)
+    append(database, line, 9, author_id="102", parent_id="8", parent_author="42")
+    visit = focus.enter(bot.groups, bot.groups.notices.take())
+    data = await context.prepare(bot.groups, visit, visit.entry_seq, tools=bot.groups.dialog.tools)
+    original, metadata, own, reply = data.messages[-4:]
+    first, middle, last = (json.loads(item["content"]) for item in (original, metadata, reply))
+    assert own == {"role": "assistant", "content": "line-8"}
+    assert middle["text_follows"] and middle["to"] == first["ref"]
+    assert last["to"] == middle["ref"] and last["reply_to"] == middle["by"]
+    assert len({first["by"], middle["by"], last["by"]}) == 3
 
 
 async def test_one_fetch_in_topic_only(bot, telegram, invitation, database):

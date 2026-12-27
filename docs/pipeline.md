@@ -18,13 +18,14 @@ process_message_stream() / process_message()
     ├── journal_context = get_journal_context()   — снимок журнала на весь ход
     ├── messages = list(agent_internal_history)
     │   ├── proactive_block? → system-блок с инструкциями и списком чатов
-    │   └── иначе → notification-блок для rest/working или чужого чата (последние 2000 символов)
+    │   └── иначе → user-пакет notification для rest/working или чужого чата (первые 2000 символов)
     ├── MediaContext.prepare(): вложения и описания на месте исходных сообщений
     │
     ├── while iteration < max_iterations (runtime, по умолчанию 7):
     │   ├── presence = снимок TurnContext / get_presence() (обновляется только этим ходом)
     │   ├── system_prompt = build_main_llm_system_prompt(
-    │   │       ..., journal_context=journal_context)          (заново каждый раз)
+    │   │       ..., journal_context=journal_context, memory_out=memory)          (заново каждый раз)
+    │   ├── trim_private_history → private_memory и доступная история
     │   ├── tools = get_tool_definitions(presence_state, include_proactive=...)
     │   ├── LLM.generate(messages, system_prompt, tools, tool_choice="auto")
     │   │
@@ -75,7 +76,7 @@ LLM снова — уже по правилам диалога. После `ente
 Обязательная причина `note` передаётся один раз в строке события. Если журнал
 недоступен, причина добавляется в сообщение о переходе отдельной строкой. В контекст добавляются история и профиль выбранного чата; чужая
 история не переносится, кроме указанной самой моделью причины перехода. Если
-уведомление пришло не из фокусного чата, его текст помечается отдельно.
+уведомление пришло не из фокусного чата, его текст помечается отдельно. Текст уведомления, результаты просмотра чатов и личная память передаются с ролью `user`. Служебные указания остаются в `system`.
 Список доступных чатов с алиасами доступен модели в system prompt.
 В уведомлении и блоке presence LLM видит постоянный алиас чата вместо ID;
 executor разрешает алиас в ID до изменения presence или отправки. Неверный

@@ -7,6 +7,7 @@ import pytest
 
 from core.groups import dispatch, models
 from core.groups.queue import focus_snapshot
+from core.llm.persona import load_prompt
 from core.tools.executor import notification_tools, single_action
 
 
@@ -97,6 +98,7 @@ async def test_isolated_turn(invitation, bot, monkeypatch, database, reply, reas
         assert not bot.messages.turn_lock.locked()
         assert "secret-" not in str(messages)
         assert [x["role"] for x in messages] == ["system", "user"]
+        assert messages[0]["content"].count(load_prompt("persona/shared")) == 1
         data = json.loads(messages[-1]["content"])
         assert data["lines"][0]["text"] == "line-7"
         assert set(data["occupation"]) == {"fatigue", "time", "state"}

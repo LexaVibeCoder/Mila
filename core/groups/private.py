@@ -1,14 +1,17 @@
-"""Private notifications while reading a group see only their own sender's preview."""
+"""Private interruptions use the sender's own social context, never the group transcript."""
 from __future__ import annotations
 
 import asyncio
+from contextlib import closing
 
 from core import db, presence
 from core.contact_boundary import permitted as contact_permitted
 from core.delivery import deliver_messages
 from core.groups.queue import focus_snapshot
-from core.groups.tokens import encoded, shorten
-from core.llm.persona import load_prompt
+from core.groups.tokens import shorten
+from core.llm.persona import build_acting_prompt, private_relationship
+from core.llm.turn_memory import notice_messages
+from core.memory.portraits import get_portrait
 from core.tools.executor import notification_tools, single_action
 
 
@@ -29,14 +32,17 @@ async def choose(bot, client, chat_id, user_id, text, snapshot, interrupted) -> 
     if not tools or not valid():
         return False
     peer = db.get_user_display_name(user_id)
-    system = "\n\n".join(load_prompt(name) for name in
-                         ("groups/interests", "persona/voice", "groups/private_notice"))
-    preview = {"chat_alias": alias, "author": peer, "text": shorten(text, 700)}
+    system = build_acting_prompt("groups/private_notice")
+    preview = {"chat_alias": alias, "author": peer, "relationship": private_relationship(user_id),
+               "text": shorten(text, 700)}
+    with closing(db.get_conn()) as conn:
+        portrait = get_portrait(conn, user_id)
+        if portrait:
+            preview["portrait"] = shorten(portrait["card"], 240)
     try:
         async with asyncio.timeout(30):
             answer = await bot.pipeline.main_llm.generate(
-                messages=[{"role": "system", "content": system},
-                          {"role": "user", "content": encoded(preview)}],
+                messages=notice_messages(system, preview, tools),
                 tools=tools, tool_choice="auto", max_tokens=512, max_retries=1)
         if not valid() or answer.get("finish_reason") not in ("stop", "tool_calls"):
             return False

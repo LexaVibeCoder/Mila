@@ -13,6 +13,8 @@ from core.groups.schema import bind_route
 
 @pytest.fixture
 def database(tmp_path, monkeypatch):
+    from core.context import buffer
+    monkeypatch.setattr(buffer, "CONTEXT_DB_PATH", str(tmp_path / "context.db"))
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "mila.db"))
     db.init_db()
     with closing(db.get_conn()) as conn:

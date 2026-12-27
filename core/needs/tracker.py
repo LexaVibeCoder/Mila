@@ -106,6 +106,7 @@ class NeedsTracker:
         return {**automatic, **manual}, manual
 
     def get_needs_summary(self, force: bool = False) -> str:
+        """Report needs without suggesting actions unavailable in the current mode."""
         needs = self.get_needs(force=force)
 
         def _label(name: str, val: float) -> str:
@@ -121,14 +122,6 @@ class NeedsTracker:
             f"• {_label('Need for Social Interaction', needs['need_social'])} ({needs['need_social']:.2f})",
             f"• {_label('Boredom', needs['boredom'])} ({needs['boredom']:.2f})",
         ]
-        if needs["fatigue"] > 0.7:
-            lines.append("")
-            lines.append("You are tired. If you don't have the energy or nothing to say — stay silent (empty content, no tools).")
-        if needs["need_social"] > 0.7:
-            lines.append("You want social interaction. If you have something to say — write to someone.")
-        if needs["boredom"] > 0.7:
-            lines.append("You are bored. Maybe you should write something or dig into your memory.")
-
         return "\n".join(lines)
 
     def group_activity(self, *, spoke: bool, now: float | None = None):

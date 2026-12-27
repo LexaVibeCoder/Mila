@@ -1,5 +1,6 @@
 """Content-free reasons linked to a local admission, never an author's identity."""
 
+import json
 import sqlite3
 import time
 import uuid
@@ -73,6 +74,16 @@ def trace(signal):
 _current_request: ContextVar[dict | None] = ContextVar("group_journal_request", default=None)
 
 
+def _trace_message(message):
+    content = message["content"]
+    if message["role"] == "user" and isinstance(content, str) and '"private_memory":' in content:
+        packet = json.loads(content)
+        if isinstance(packet, dict) and "private_memory" in packet:
+            packet.pop("private_memory")
+            content = json.dumps(packet, ensure_ascii=False, separators=(",", ":"))
+    return {"role": message["role"], "content": content}
+
+
 def request(messages, tools, *, model, max_tokens=None, temperature=None, reasoning_effort=None):
     """Note the logical request after model-specific prompt adjustments."""
     current = _current_request.get()
@@ -80,11 +91,11 @@ def request(messages, tools, *, model, max_tokens=None, temperature=None, reason
         return
     try:
         current.update(
-            messages=[{"role": m["role"], "content": m["content"]} for m in messages],
+            messages=[_trace_message(m) for m in messages],
             tools=[tool["function"]["name"] for tool in (tools or [])],
             model=model, max_tokens=max_tokens, temperature=temperature, reasoning_effort=reasoning_effort,
         )
-    except (KeyError, TypeError, AttributeError):
+    except (KeyError, TypeError, AttributeError, ValueError):
         current.clear()  # Unknown transport shape: skip this snapshot, not the turn.
 
 

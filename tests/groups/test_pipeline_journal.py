@@ -80,6 +80,10 @@ async def test_default_captures_visible_context(journal, invitation, database, b
 
 
 async def test_two_turns_on_one_invitation_and_one_turn_per_batch(journal, capture, database, bot, monkeypatch):
+    from core.llm import persona
+
+    monkeypatch.setattr(persona, "get_today_diary_context", lambda: "diary-canary")
+    monkeypatch.setattr(persona, "get_journal_context", lambda: "journal-canary")
     db.ensure_chat_exists("201")
     db.add_chunk("201", "201", "private-canary")
     seen = []
@@ -99,6 +103,10 @@ async def test_two_turns_on_one_invitation_and_one_turn_per_batch(journal, captu
     assert await dispatch.dispatch(bot.groups)
     assert await bot.groups.dialog.step() == 0
     assert len(seen) == 2
+    for messages in seen:
+        assert json.loads(messages[1]["content"])["private_memory"] == {
+            "diary": "diary-canary", "journal": "journal-canary"}
+        assert "canary" not in messages[0]["content"]
     listing = await journal.get("logs")
     assert "line-7" not in listing.text
     dialog, notice = listing.json()["items"]

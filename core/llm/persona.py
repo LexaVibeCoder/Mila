@@ -46,19 +46,12 @@ def _load(name: str) -> str:
     return path.read_text(encoding="utf-8").strip()
 
 
-# Static persona blocks — always included, order matters (stable first).
-_STATIC_PERSONA = [
-    "persona/prefs",
-    "persona/bio",
-    "persona/identity",
-    "persona/closeness",
-    "persona/voice",
-    "persona/banned",
-    "persona/memory",
-    "persona/style",
-    "persona/no_roleplay",
-    "diary/guide",
-]
+# Every speaking mode shares this exact prefix. Personal records are turn data.
+_STATIC_PERSONA = (
+    "persona/identity", "persona/shared", "persona/voice", "persona/prefs",
+    "persona/bio", "persona/closeness", "persona/banned", "persona/memory",
+    "persona/style", "persona/no_roleplay",
+)
 
 # Mapping of old flat names -> new paths (for custom_persona checks etc.)
 LEGACY_MAP = {
@@ -98,6 +91,40 @@ REL_MAP = {
 def load_prompt(name: str) -> str:
     """Public loader with legacy-name support."""
     return _load(LEGACY_MAP.get(name, name))
+
+
+def _needs_block() -> str:
+    try:
+        summary = get_needs_tracker().get_needs_summary()
+    except Exception:
+        return ""
+    return _load("context/needs").replace("{needs_summary}", summary)
+
+
+def build_acting_prompt(*modes: str) -> str:
+    """Add current time, needs and mode rules without importing the active private chat."""
+    clock = _load("context/clock").replace("{now}", now_local().strftime("%Y-%m-%d %H:%M"))
+    return "\n\n".join((_get_static_prompt_prefix(), clock, _needs_block(), *map(_load, modes)))
+
+
+def daily_memory(journal: str | None = None, diary: str | None = None) -> dict[str, str]:
+    """Take a fresh snapshot unless the caller supplied a frozen or isolated source."""
+    if journal is None:
+        try:
+            journal = get_journal_context()
+        except OperationalError:
+            journal = ""
+    if diary is None:
+        try:
+            diary = get_today_diary_context()
+        except OperationalError:
+            diary = ""
+    return {key: value for key, value in (("journal", journal), ("diary", diary)) if value}
+
+
+def private_relationship(user_id: str) -> str:
+    """Render the sender's own relationship for a private interruption."""
+    return _get_profile_context(user_id)[1]
 
 
 def _format_time_delta(delta: timedelta) -> str:
@@ -187,7 +214,8 @@ def build_main_llm_system_prompt(user_id: str, chat_id: str = None, my_user_id: 
                                  diary_context_override: str | None = None,
                                  session_incoming_count: int | None = None,
                                  include_portraits: bool = True,
-                                 include_live_needs: bool = True) -> str:
+                                 include_live_needs: bool = True,
+                                 memory_out: dict[str, str] | None = None) -> str:
     """Assemble the system prompt for one turn.
 
     ``presence`` is the turn snapshot (see core.delivery.TurnContext). When
@@ -214,13 +242,6 @@ def build_main_llm_system_prompt(user_id: str, chat_id: str = None, my_user_id: 
     except ImportError:
         pass
 
-    needs_summary = ""
-    if include_live_needs:
-        try:
-            needs_summary = get_needs_tracker().get_needs_summary()
-        except Exception:
-            pass
-
     effective_chat_id = chat_id if chat_id not in ("proactive", "system") else None
     header_name = (presence or {}).get("user_name") or user_name
     presence = presence if presence is not None else _get_presence_state()
@@ -242,7 +263,6 @@ def build_main_llm_system_prompt(user_id: str, chat_id: str = None, my_user_id: 
         .replace("{chat_alias}", chat_alias or "нет текущего чата")
     )
     relationship_block = _load("relationship/block").replace("{relationship}", relationship)
-    needs_block = _load("context/needs").replace("{needs_summary}", needs_summary)
     history_note = _load("context/history_note")
     try:
         media_note = _load("context/media_note")
@@ -279,6 +299,8 @@ def build_main_llm_system_prompt(user_id: str, chat_id: str = None, my_user_id: 
     # State behavior — exactly one file, only what is needed now.
     # The turn snapshot wins over global presence.
     state = presence.get("state") or "rest"
+    if state == "dialog":
+        parts.append(_load("diary/guide"))
     parts.append(_load_state_block(state, chat_alias))
     if include_portraits:
         try:
@@ -301,22 +323,16 @@ def build_main_llm_system_prompt(user_id: str, chat_id: str = None, my_user_id: 
     # Internal state (fatigue/boredom/social need) belongs with the state
     # blocks, before the action journal.
     if include_live_needs:
-        parts.append(needs_block)
+        parts.append(_needs_block())
 
-    if journal_context is None:
-        try:
-            journal_context = get_journal_context()
-        except Exception:
-            journal_context = ""
-    if journal_context:
-        parts.append(_load("context/journal_block").replace(
-            "{journal_context}", journal_context))
-
-    diary_context = (get_today_diary_context()
-                     if diary_context_override is None
-                     else diary_context_override)
-    if diary_context:
-        parts.append(_load("context/diary_block").replace("{diary_context}", diary_context))
+    memory = daily_memory(journal_context, diary_context_override)
+    if memory_out is not None:
+        # The live pipeline sends memory as data, outside the instruction role.
+        memory_out.update(memory)
+    else:
+        # Standalone previews keep their self-contained text representation.
+        for key, text in memory.items():
+            parts.append(_load(f"context/{key}_block").replace("{" + key + "_context}", text))
 
     if chat_id and my_user_id:
         session_time = _get_session_time_info(chat_id, my_user_id)

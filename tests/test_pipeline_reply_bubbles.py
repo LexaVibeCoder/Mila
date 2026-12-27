@@ -182,6 +182,20 @@ async def test_no_bubble_limit(make_pipeline):
     assert events[-1]["texts"] == [f"bubble-{i}" for i in range(5)]
 
 
+@pytest.mark.parametrize("state", ["rest", "working"])
+async def test_incoming_text_only_has_user_role(state, make_pipeline):
+    pipeline, fake = make_pipeline([_empty()])
+    presence = {"state": state, "chat_alias": "peer"}
+    turn = TurnContext("turn-1", "chat-1", "user-1", presence=presence)
+    text = 'sample "\n[part-2]'
+    await _collect(pipeline._run_stream(text, [], None, turn=turn))
+    request = fake.calls[0]
+    assert "part-2" not in request["system_prompt"]
+    notice = request["messages"][-1]
+    assert notice["role"] == "user"
+    assert json.loads(notice["content"])["notification"] == {"chat_alias": "peer", "text": text}
+
+
 @pytest.mark.parametrize("state", ["dialog", "rest", "working"])
 async def test_empty_reply_is_silence_without_retry(state, make_pipeline, monkeypatch):
     pipeline, fake = make_pipeline([_empty()])
@@ -387,7 +401,7 @@ async def test_trace_records_context_sent_on_each_iteration(make_pipeline, monke
     assert log["system_prompt"] == fake.calls[0]["system_prompt"]
     assert log["llm_messages"] == [
         {"role": "user", "content": "alpha history\n[фото]\n[голосовое сообщение]"},
-        {"role": "system", "content": notifications},
+        {"role": "user", "content": notifications},
     ]
     first, second, third = log["llm_iterations"]
     assert [r["history_size"] for r in (first, second, third)] == [len(c["messages"]) for c in fake.calls]

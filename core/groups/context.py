@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 from collections import Counter
 from contextlib import closing
 from dataclasses import dataclass, field
@@ -19,7 +20,8 @@ from core.groups.focus import Visit
 from core.groups.liquid import CONVERSATION_GAP
 from core.groups.normalize import normalize, provisional_key
 from core.groups.tokens import count, encoded, shorten
-from core.llm.persona import load_prompt
+from core.llm.persona import build_acting_prompt, daily_memory, load_prompt
+from core.llm.turn_memory import with_memory
 from core.local_time import local_zone
 from core.media import encode_media_part
 from core.media_context import FAMILY, FIRST_VIEW_TIMEOUT, LIMITS, MAX_AGE_MESSAGES, _get_analyzer
@@ -90,10 +92,12 @@ def _sources(conn, visit, through, me):
     selected = {row.message_id: row for row in [*rows[-25:], *fresh]}
     mandatory = {row.message_id for row in fresh}
     protect = set(mandatory)
+    preferred = set()
     if initial:
         for row in bookmarks.anchors(conn, anchor):
             if row.seq <= through and audience.permits_original(conn, visit.policy, row):
                 selected[row.message_id] = row
+                preferred.add(row.message_id)
         last = next((e for e in reversed(rows) if e.author_kind == "self" and e.outgoing), None)
         if last:
             selected[last.message_id] = last
@@ -110,7 +114,7 @@ def _sources(conn, visit, through, me):
             if event in fresh and (event == anchor or _direct(event, me)):
                 protect.add(parent.message_id)
             current = parent
-    return rows, sorted(selected.values(), key=lambda e: int(e.message_id)), fresh, protect
+    return rows, sorted(selected.values(), key=lambda e: int(e.message_id)), fresh, protect, preferred
 
 
 def _cards(conn, policy, events, grants):
@@ -198,20 +202,25 @@ def _media(events):
             yield event
 
 
-def build(conn, visit: Visit, through: int, me, *, tools=(), limit=None, descriptions=None) -> GroupContext:
+def build(conn, visit: Visit, through: int, me, *, tools=(), limit=None, descriptions=None,
+          memory=None, system=None) -> GroupContext:
     """Protect the question, direct parents and the whole new batch before older context."""
     if not visit.current(conn):
         raise ContextChanged("focus")
-    rows, selected, fresh, protected = _sources(conn, visit, through, me)
+    rows, selected, fresh, protected, preferred = _sources(conn, visit, through, me)
     priority = sorted(selected, key=lambda e: (e.message_id != visit.anchor_id, not _direct(e, me), -e.seq))
     grants = []
     header = memory_header(conn, visit.policy, priority, grants)
-    system = "\n\n".join(load_prompt(name) for name in
-                         ("groups/interests", "persona/voice", "groups/dialog", "groups/grounding"))
-    available = min(6000, settings.MAX_CONTEXT_TOKENS - count(system) - count(encoded(tools))
-                    - min(1024, settings.MAIN_LLM_MAX_TOKENS) - 128)
+    if system is None:
+        system = build_acting_prompt("groups/dialog", "groups/grounding")
+    if memory is None:
+        memory = daily_memory()
+    budget = (settings.MAX_CONTEXT_TOKENS - count(system) - count(encoded(tools))
+              - min(1024, settings.MAIN_LLM_MAX_TOKENS) - 128)
+    available = min(6000, budget)
     if limit is not None:
         available = min(available, limit)
+    memory_cost = count(encoded({"private_memory": memory})) if memory else 0
     length = 1200
     # Own receipts and service rows give context but cannot start another decision.
     fresh = tuple(e for e in fresh if e.candidate)
@@ -222,7 +231,14 @@ def build(conn, visit: Visit, through: int, me, *, tools=(), limit=None, descrip
     new = {e.message_id for e in fresh}
     while selected:
         messages, labels = _render(visit, rows, selected, new, header, descriptions or {}, length, me)
-        if sum(count(m["content"]) + 10 for m in messages) <= available:
+        cost = sum(count(m["content"]) + 10 for m in messages)
+        if cost <= available and (cost + memory_cost <= budget
+                                  or all(e.message_id in protected for e in selected)):
+            # Keep the current batch and direct reply chain addressable even on a busy day.
+            if memory:
+                packet = json.loads(messages[0]["content"])
+                room = budget - cost + count(messages[0]["content"])
+                messages[0]["content"] = encoded(with_memory(packet, memory, room))
             return GroupContext(visit, through, tuple(selected), labels,
                                 [{"role": "system", "content": system}, *messages],
                                 fresh, tuple(_media(selected)), tuple(grants))
@@ -230,7 +246,8 @@ def build(conn, visit: Visit, through: int, me, *, tools=(), limit=None, descrip
             header["summaries"].pop(0)
         elif len(header["people"]) > 6:
             header["people"].popitem()
-        elif victim := next((e for e in selected if e.message_id not in protected), None):
+        elif victim := min((e for e in selected if e.message_id not in protected),
+                           key=lambda e: e.message_id in preferred, default=None):
             selected.remove(victim)
         elif length > 96:
             length = max(96, length//2)
@@ -244,7 +261,7 @@ async def _fetch_parents(controller, visit, through):
     with closing(db.get_conn()) as conn, conn:
         if not visit.current(conn) or visit.seen_seq:
             return
-        rows, selected, _, _ = _sources(conn, visit, through, controller.bot.me)
+        rows, selected, _, _, _ = _sources(conn, visit, through, controller.bot.me)
         known = {e.message_id for e in [*rows, *selected]}
         missing = list(dict.fromkeys(e.parent_id for e in reversed(selected) if e.parent_id and
                        int(e.parent_id) >= visit.policy.first_message and e.parent_id not in known and
@@ -308,12 +325,14 @@ async def prepare(controller, visit, through, *, tools=()) -> GroupContext:
     """Resolve missing parents once, then optionally inspect a bounded selected subset."""
     if not visit.seen_seq:
         await _fetch_parents(controller, visit, through)
+    snapshot = {"system": build_acting_prompt("groups/dialog", "groups/grounding"),
+                "memory": daily_memory()}
     with closing(db.get_conn()) as conn:
         if callable(tools):
             # Reserve space for all possible labels and one repair hint before choosing media.
-            draft = build(conn, visit, through, controller.bot.me)
+            draft = build(conn, visit, through, controller.bot.me, **snapshot)
             tools = [*tools(draft), load_prompt("groups/refresh")]
-        context = build(conn, visit, through, controller.bot.me, tools=tools)
+        context = build(conn, visit, through, controller.bot.me, tools=tools, **snapshot)
     descriptions = {}
     if visit.policy.permits("media") and visit.policy.permits("main"):
         try:
@@ -325,5 +344,6 @@ async def prepare(controller, visit, through, *, tools=()) -> GroupContext:
             pass
     if descriptions:
         with closing(db.get_conn()) as conn:
-            return build(conn, visit, through, controller.bot.me, tools=tools, descriptions=descriptions)
+            return build(conn, visit, through, controller.bot.me, tools=tools, descriptions=descriptions,
+                         **snapshot)
     return context

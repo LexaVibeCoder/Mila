@@ -215,7 +215,7 @@ async def test_pipeline_retries_unknown_alias_then_routes_known_alias(database, 
 @pytest.mark.asyncio
 async def test_proactive_peek_then_enter_dialog_routes_real_chat(database, monkeypatch):
     db.ensure_chat_exists("10001", "Алекс")
-    db.add_chunk("10001", "user-1", "alpha")
+    db.add_chunk("10001", "user-1", "alpha-previous-line")
     enter_rest()
     calls = []
 
@@ -237,7 +237,8 @@ async def test_proactive_peek_then_enter_dialog_routes_real_chat(database, monke
     monkeypatch.setattr(ThinkPipeline, "main_llm", property(lambda self: FakeLLM()))
     monkeypatch.setattr(pipeline_module, "get_needs_tracker", lambda: tracker)
     monkeypatch.setattr(persona, "get_needs_tracker", lambda: tracker)
-    monkeypatch.setattr(persona, "get_today_diary_context", lambda: "")
+    monkeypatch.setattr(persona, "get_today_diary_context", lambda: "alpha-diary")
+    monkeypatch.setattr(pipeline_module, "get_journal_context", lambda: "alpha-journal")
     monkeypatch.setattr(pipeline_module, "_max_iterations", lambda: 4)
     pipeline = ThinkPipeline(None, None, "proactive", "proactive")
     monkeypatch.setattr(pipeline, "_attach_media", lambda messages, *a, **k: messages)
@@ -251,6 +252,11 @@ async def test_proactive_peek_then_enter_dialog_routes_real_chat(database, monke
     assert events[-1] == {"kind": "reply_bubbles", "texts": ["hello"]}
     assert turn.resolve_target() == "10001"
     assert get_presence()["focus_chat_id"] == "10001"
+    for call in calls:
+        assert json.loads(call["messages"][0]["content"])["private_memory"] == {
+            "diary": "alpha-diary", "journal": "alpha-journal"}
+        assert "alpha-previous-line" not in call["system_prompt"]
+    assert [m["role"] for m in calls[1]["messages"] if "alpha-previous-line" in m["content"]] == ["user"]
     assert "Диалог: чат алекс с Алекс." in calls[-1]["system_prompt"]
     assert "10001" not in json.dumps(calls, ensure_ascii=False)
 
@@ -317,6 +323,10 @@ async def test_notification_and_switch_use_focused_history_and_peer(database, mo
     first = json.dumps(calls[0], ensure_ascii=False)
     second = json.dumps(calls[1], ensure_ascii=False)
     assert "alpha history" in first and "beta notification" in first
+    notice = calls[0]["messages"][-1]
+    assert notice["role"] == "user"
+    assert json.loads(notice["content"])["notification"]["text"] == "beta notification"
+    assert "beta notification" not in calls[0]["system_prompt"]
     assert "beta history" not in first
     assert "gamma history" in second and "chosen reason" in second
     assert "alpha history" not in second and "beta notification" not in second

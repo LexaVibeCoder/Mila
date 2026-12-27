@@ -3,22 +3,21 @@ core/sleep/processes.py — Parallel sleep reflection processes.
 """
 
 import asyncio
+import hashlib
 import json
 import os
 import re
 import shutil
+import stat
 import uuid
+from contextlib import closing
+from datetime import datetime, timezone
 from typing import List, Dict, Any, Optional, Tuple
 
 from config import settings, get_night_llm_api_key
 from core.llm.alerts import report_llm_failure
 from core.llm.client import LLMClient, LLMRequestError
-from core.db import get_conn as get_mila_conn
-from core.diary.manager import get_diary_markdown, get_diary_entry_count
-from core.memory.eternal import (
-    get_all_chunks_markdown, get_chunks_metadata, get_all_active_chunks,
-    add_chunk, update_chunk, deactivate_chunk
-)
+from core.memory.eternal import get_all_active_chunks
 from core.context.buffer import (
     get_context, peek_oldest_messages_by_tokens, compress_messages_into_summary,
     format_created_at_local,
@@ -36,9 +35,7 @@ from core.sleep.state import (
     update_staged_payload,
 )
 from core.sleep.tools import (
-    get_diary_analysis_tools, get_diary_analysis_tool_names,
-    get_dialog_summarization_tools, get_dialog_summarization_tool_names,
-    get_user_fact_extraction_tools, get_user_fact_extraction_tool_names,
+    get_diary_analysis_tools, get_dialog_summarization_tools, get_user_fact_extraction_tools,
     get_verification_tools, get_verification_tool_names
 )
 
@@ -69,7 +66,92 @@ def _quarantine_dir(session_id: str) -> str:
     return os.path.join(str(settings.MEDIA_DIR), "quarantine", token)
 
 
-def snapshot_media_for_quarantine(session_id: str, chunk_ids: List[str]) -> List[Dict]:
+def _media_identity(path):
+    """Stable identity across a same-filesystem move (never follow file symlinks)."""
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        raise OSError("Media path is not a regular file")
+    return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns]
+
+
+def _quarantine_file(qdir, path):
+    # The per-call row number and basename are not unique: independent
+    # summaries in the same night each restart the numbering from zero.
+    key = hashlib.sha256(os.fsencode(os.path.realpath(path))).hexdigest()
+    destination = os.path.join(qdir, key)
+    original, held = _media_identity(path), _media_identity(destination)
+    if original is not None and held is not None and original != held:
+        raise OSError("The original media path was reused during this sleep")
+    return {"path": path, "quarantine": destination,
+            "identity": original if original is not None else held}
+
+
+def _sync_directory(path, *, ancestors=False):
+    if os.name != "posix":
+        return
+    directory = os.path.dirname(os.path.abspath(path))
+    while True:
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        parent = os.path.dirname(directory)
+        if not ancestors or parent == directory:
+            break
+        directory = parent
+
+
+def _transfer_media(file, *, restoring):
+    """A no-clobber, recoverable transfer. A crash may leave two hardlinks,
+    never zero. Moving between filesystems fails closed instead of copying
+    then risking deletion of the only original.
+    """
+    src, dst = (file.get("quarantine"), file.get("path")) if restoring else (
+        file.get("path"), file.get("quarantine"))
+    if not src or not dst:
+        raise ValueError("Incomplete media transfer record")
+    source, target = _media_identity(src), _media_identity(dst)
+    # Legacy undo payloads have no recorded stat identity. Honor their
+    # recorded paths, but never overwrite an occupied destination.
+    if "identity" in file:
+        expected = file["identity"]
+        if expected is None:
+            # Optional WAV twin or pre-existing missing media. A newly
+            # arrived file is not part of this snapshot.
+            if _media_identity(file["quarantine"]) is not None:
+                raise OSError("Unowned media found in quarantine")
+            return False
+    else:
+        expected = source if source is not None else target
+        if expected is None:
+            return False
+    if target is not None and target != expected:
+        raise OSError("Media destination holds different bytes; preserving both")
+    if source is not None and source != expected:
+        raise OSError("Media original changed since snapshot")
+    if source is None:
+        if target != expected:
+            raise OSError("Both copies of snapshotted media are missing")
+        return False
+
+    if target is None:
+        os.makedirs(os.path.dirname(os.path.abspath(dst)), mode=0o700, exist_ok=True)
+        os.link(src, dst, follow_symlinks=False)  # EEXIST does not overwrite.
+    # Durable link first. If interrupted before unlink, the next restore
+    # sees both paths point to the same inode and removes only its old link.
+    _sync_directory(dst, ancestors=True)
+    if _media_identity(src) != expected or _media_identity(dst) != expected:
+        raise OSError("Media changed during transfer; preserving available copies")
+    os.unlink(src)
+    _sync_directory(src)
+    return True
+
+
+def snapshot_media_for_quarantine(session_id: str, chunk_ids: List[str], *, strict=False, versions=None) -> List[Dict]:
     """Precompute quarantine moves + DB refs for media of summarized messages.
 
     Must run BEFORE ``detach_media_by_chunk_ids`` and before the files move
@@ -79,99 +161,156 @@ def snapshot_media_for_quarantine(session_id: str, chunk_ids: List[str]) -> List
     ids = [c for c in (chunk_ids or []) if c]
     if not ids:
         return []
-    from core.db import get_media_paths_for_chunks, get_media_log_rows_for_paths
+    from core import db
 
+    # Read the original revision, its actual attachment and the journal refs
+    # in the same snapshot. A later edit invalidates this exact attachment.
+    with closing(db.get_conn()) as conn, conn:
+        conn.execute("BEGIN")
+        ph = ",".join("?" for _ in ids)
+        rows = conn.execute(f"SELECT chunk_id,chat_id,kind,media_path FROM private_chunks "
+                            f"WHERE chunk_id IN ({ph}) AND COALESCE(media_path,'') <> ''", ids).fetchall()
+        qdir = _quarantine_dir(session_id)
+        entries = []
+        for row in rows:
+            cid, chat, kind, path = row
+            revision = _source_revision(conn, chat, cid)
+            if revision is None or (versions is not None and versions.get(cid) != revision):
+                raise ValueError("Attachment belongs to a changed original")
+            files = [_quarantine_file(qdir, path)]
+            twin = os.path.splitext(path)[0] + ".wav"
+            if twin != path:
+                files.append(_quarantine_file(qdir, twin))
+            entry_paths = [f["path"] for f in files]
+            logs = conn.execute(
+                f"SELECT media_id,file_path FROM media_logs WHERE chat_id=? "
+                f"AND file_path IN ({','.join('?' for _ in entry_paths)})",
+                [chat, *entry_paths],
+            ).fetchall()
+            entries.append({"chunk_id":cid, "chat_id":chat, "kind":kind,
+                            "revision":revision, "media_path":path, "files":files,
+                            "media_logs":[dict(log) for log in logs]})
+        return entries
+
+
+def _source_revision(conn, chat_id, chunk_id):
+    # The original-message subsystem supplies the canonical revision. Keep a
+    # fallback for the pre-migration standalone data (revision 0).
     try:
-        rows = get_media_paths_for_chunks(ids)
-    except Exception as e:
-        print(f"  [Sleep] media snapshot failed: {e}")
-        return []
-    if not rows:
-        return []
+        from core.memory.originals import source_revision
+    except ImportError:
+        from core.sleep.night_batch import _has_table
+        if _has_table(conn, "private_original_state"):
+            row = conn.execute("SELECT coalesce(s.revision,0) FROM private_chunks c "
+                               "LEFT JOIN private_original_state s USING(chunk_id) WHERE "
+                               "c.chat_id=? AND c.chunk_id=? AND coalesce(s.deleted,0)=0",
+                               (str(chat_id), chunk_id)).fetchone()
+        else:
+            row = conn.execute("SELECT 0 FROM private_chunks WHERE chat_id=? AND chunk_id=?",
+                               (str(chat_id), chunk_id)).fetchone()
+        return row[0] if row is not None else None
+    return source_revision(conn, chat_id, chunk_id)
 
-    all_paths: List[str] = []
-    for row in rows:
-        path = row.get("media_path") or ""
-        if not path:
-            continue
-        all_paths.append(path)
-        twin = os.path.splitext(path)[0] + ".wav"
-        if twin != path:
-            all_paths.append(twin)
-    try:
-        media_logs = get_media_log_rows_for_paths(all_paths)
-    except Exception:
-        media_logs = []
 
-    qdir = _quarantine_dir(session_id)
-    entries: List[Dict] = []
-    for idx, row in enumerate(rows):
-        path = row.get("media_path") or ""
-        if not path:
-            continue
-        files = [{
-            "path": path,
-            "quarantine": os.path.join(qdir, f"{idx}_{os.path.basename(path)}"),
-        }]
-        twin = os.path.splitext(path)[0] + ".wav"
-        if twin != path:
-            # Converted twin belongs to the same audio and dies with it.
-            files.append({
-                "path": twin,
-                "quarantine": os.path.join(qdir, f"{idx}_{os.path.basename(twin)}"),
-            })
-        entry_paths = {f["path"] for f in files}
-        entries.append({
-            "chunk_id": row.get("chunk_id"),
-            "media_path": path,
-            "files": files,
-            "media_logs": [
-                {"media_id": m.get("media_id"), "file_path": m.get("file_path")}
-                for m in media_logs
-                if (m.get("file_path") or "") in entry_paths
-            ],
-        })
-    return entries
+def _media_source_current(conn, chat, entry):
+    cid, old_path = entry.get("chunk_id"), entry.get("media_path")
+    row = conn.execute("SELECT media_path,kind FROM private_chunks WHERE chat_id=? AND chunk_id=?",
+                       (chat, cid)).fetchone()
+    return (row is not None
+            and _source_revision(conn, chat, cid) == entry.get("revision", 0)
+            and ("kind" not in entry or entry["kind"] == row["kind"])
+            and row["media_path"] in (None, "", old_path))
+
+
+def _detach_current_media(entries, *, strict):
+    """Check ownership and detach under the same canonical writer lock used
+    by edits/deletions. Do not remove a file still referenced by another
+    original (e.g. a later message containing the same cached attachment).
+    """
+    from core import db
+    with closing(db.get_conn()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        for entry in entries:
+            if not _media_source_current(conn, entry["chat_id"], entry):
+                raise ValueError("Attachment changed before detachment")
+            conn.execute("UPDATE chunks SET media_path=NULL WHERE chunk_id=?", (entry["chunk_id"],))
+        live_paths = set()
+        for row in conn.execute("SELECT DISTINCT media_path FROM chunks WHERE COALESCE(media_path,'')<>''"):
+            path = row["media_path"]
+            live_paths.add(os.path.realpath(path))
+            live_paths.add(os.path.realpath(os.path.splitext(path)[0] + ".wav"))
+        movable = []
+        for entry in entries:
+            files = [f for f in entry["files"] if os.path.realpath(f["path"]) not in live_paths]
+            movable.append({"files":files})
+            for row in entry.get("media_logs", []):
+                if os.path.realpath(row["file_path"]) not in live_paths:
+                    conn.execute("UPDATE media_logs SET file_path=NULL,detached_at=? "
+                                 "WHERE media_id=? AND file_path=?",
+                                 (datetime.now(timezone.utc).isoformat(), row["media_id"], row["file_path"]))
+        moved, failed = move_media_to_quarantine(movable)
+        if failed and strict:
+            raise OSError("Some source media could not be quarantined")
+        return len(entries), moved, failed
+
+
+def restore_current_media(chat_id, entries):
+    """Restore only still-current original attachments and their logged paths.
+
+    Hold the canonical write lock through both the file operation and the ref
+    update; checking revision then opening another DB transaction would
+    resurrect media if an edit landed in between. Stale quarantined bytes are
+    left untouched here: the entire rollback may still have a current source
+    sharing the same file. A successful rollback purges unclaimed leftovers.
+    """
+    from core import db
+    with closing(db.get_conn()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        current = [entry for entry in entries if _media_source_current(conn, chat_id, entry)]
+        restored, failed = restore_media_from_quarantine(current)
+        refs = 0
+        if not failed:
+            for entry in current:
+                refs += conn.execute(
+                    "UPDATE chunks SET media_path=? WHERE chunk_id=? AND COALESCE(media_path,'')=''",
+                    (entry["media_path"], entry["chunk_id"])).rowcount
+                for row in entry.get("media_logs", []):
+                    refs += conn.execute(
+                        "UPDATE media_logs SET file_path=?,detached_at=NULL WHERE media_id=? AND file_path IS NULL",
+                        (row["file_path"],row["media_id"])).rowcount
+        # A known-current attachment with an unreturned held copy prevents
+        # final cleanup. Withdrawn originals alone do not block recovery.
+        if any(os.path.lexists(f["quarantine"]) for entry in current for f in entry.get("files", [])
+               if f.get("quarantine")):
+            failed += 1
+        return restored, failed, refs
 
 
 def move_media_to_quarantine(entries: List[Dict]) -> Tuple[int, int]:
-    """Move snapped files into ``data/media/quarantine/{session_id}/``.
-
-    Bytes are never unlinked before commit (S13). Returns ``(moved, failed)``.
-    """
-    moved = failed = 0
-    for entry in entries or []:
-        for f in entry.get("files") or []:
-            src, dst = f.get("path"), f.get("quarantine")
-            if not src or not dst or not os.path.isfile(src):
-                continue
-            try:
-                # m4: quarantine holds user media — keep it owner-only.
-                os.makedirs(os.path.dirname(dst), mode=0o700, exist_ok=True)
-                os.replace(src, dst)
-                moved += 1
-            except OSError as e:
-                failed += 1
-                print(f"  [Sleep] media quarantine failed for {src}: {e}")
-    return moved, failed
+    """Move snapped files into the session's quarantine without clobbering."""
+    return _transfer_media_entries(entries, restoring=False)
 
 
 def restore_media_from_quarantine(entries: List[Dict]) -> Tuple[int, int]:
-    """Move quarantined files back to their original paths (rollback, S13)."""
-    restored = failed = 0
+    """Restore only the recorded bytes; failures stay pending for recovery."""
+    return _transfer_media_entries(entries, restoring=True)
+
+
+def _transfer_media_entries(entries, *, restoring):
+    moved = failed = 0
+    visited = set()
     for entry in entries or []:
-        for f in entry.get("files") or []:
-            src, dst = f.get("quarantine"), f.get("path")
-            if not src or not dst or not os.path.isfile(src):
+        for record in entry.get("files") or []:
+            pair = (record.get("path"), record.get("quarantine"))
+            if pair in visited:
                 continue
+            visited.add(pair)
             try:
-                os.makedirs(os.path.dirname(dst), exist_ok=True)
-                os.replace(src, dst)
-                restored += 1
-            except OSError as e:
+                moved += int(_transfer_media(record, restoring=restoring))
+            except (OSError, ValueError) as exc:
                 failed += 1
-                print(f"  [Rollback] media restore failed for {dst}: {e}")
-    return restored, failed
+                print(f"  [Sleep] Media transfer deferred ({type(exc).__name__}): {exc}")
+    return moved, failed
 
 
 def purge_media_quarantine(session_id: str) -> int:
@@ -304,7 +443,7 @@ def resolve_fact_user_id(
 
 
 class StagingExecutor:
-    """Stage verified facts and dialog summaries; diary analysis uses its existing path."""
+    """Trusted commit/staging helper. The generation and verification models cannot call it."""
     def __init__(
         self,
         session_id: str,
@@ -341,17 +480,17 @@ class StagingExecutor:
                 "content": f"Error parsing tool call: {e}"
             }
 
-        allowed = {"diary_analysis": {"add_memory_chunk", "update_memory_chunk", "delete_memory_chunk", "approve_changes", "reject_changes"},
+        allowed = {"diary_analysis": {"add_memory_chunk", "update_memory_chunk", "delete_memory_chunk"},
                    "dialog_summarization": {"save_dialog_summary", "skip_dialog"},
                    "user_fact_extraction": {"add_user_fact", "skip_user_fact_extraction"}}
         if name not in allowed.get(self.process_type, ()):
             return {"role": "system", "content": "ERROR: tool does not belong to this process"}
         if name == "add_memory_chunk":
-            return await self._stage_add_chunk(arguments)
+            return await self._stage_eternal(name, arguments)
         elif name == "update_memory_chunk":
-            return await self._stage_update_chunk(arguments)
+            return await self._stage_eternal(name, arguments)
         elif name == "delete_memory_chunk":
-            return await self._stage_delete_chunk(arguments)
+            return await self._stage_eternal(name, arguments)
 
         elif name == "save_dialog_summary":
             from core.sleep.night_batch import summary_versions
@@ -380,128 +519,20 @@ class StagingExecutor:
                 "content": f"Fact extraction skipped: {arguments.get('reason', 'No reason')}"
             }
 
-        elif name == "approve_changes":
-            return {
-                "role": "system",
-                "content": f"✅ Changes approved. Notes: {arguments.get('notes', '')}",
-                "_approved": True
-            }
-        elif name == "reject_changes":
-            return {
-                "role": "system",
-                "content": f"❌ Changes rejected. Reason: {arguments.get('reason', '')}. "
-                           f"Hint: {arguments.get('correction_hint', '')}",
-                "_rejected": True,
-                "_reason": arguments.get('reason', ''),
-                "_hint": arguments.get('correction_hint', '')
-            }
-
-        return {
-            "role": "system",
-            "content": f"Unknown tool: {name}"
-        }
-
     def _stage_batch(self, payload):
         sid = stage_operation(session_id=self.session_id, operation_type="publish", target_table="verified_reflection",
                               target_id=str(uuid.uuid4()), payload=payload)
         self.staged_ids.append(sid)
         return {"role": "system", "content": "Staged for commit"}
 
-    async def _stage_add_chunk(self, args: Dict) -> Dict:
-        # S16: pre-generate the id and stage the undo record first. A crash
-        # between staging and insert then leaves a no-op rollback instead of an
-        # untracked chunk.
-        chunk_id = str(uuid.uuid4())
-        payload = {
-            "chunk_id": chunk_id,
-            "title": args["title"],
-            "content_md": args["content_md"],
-            "importance": args.get("importance", 0.5),
-        }
-        sid = stage_operation(
-            session_id=self.session_id,
-            operation_type="insert",
-            target_table="mila_memory_chunks",
-            target_id=chunk_id,
-            payload=payload,
-        )
-        self.staged_ids.append(sid)
-
-        chunk_id = add_chunk(
-            title=args["title"],
-            content_md=args["content_md"],
-            importance=args.get("importance", 0.5),
-            chunk_id=chunk_id,
-        )
-
-        return {
-            "role": "system",
-            "content": f"✅ Added memory chunk '{args['title']}' (id: {chunk_id[:8]}...)"
-        }
-
-    async def _stage_update_chunk(self, args: Dict) -> Dict:
-        chunk_id = args["chunk_id"]
-        success = update_chunk(
-            chunk_id=chunk_id,
-            title=args.get("title"),
-            content_md=args.get("content_md"),
-            importance=args.get("importance")
-        )
-
-        if success:
-            sid = stage_operation(
-                session_id=self.session_id,
-                operation_type="update",
-                target_table="mila_memory_chunks",
-                target_id=chunk_id,
-                payload={
-                    "chunk_id": chunk_id,
-                    "title": args.get("title"),
-                    "content_md": args.get("content_md"),
-                    "importance": args.get("importance")
-                }
-            )
-            self.staged_ids.append(sid)
-            return {
-                "role": "system",
-                "content": f"✅ Updated memory chunk {chunk_id[:8]}..."
-            }
-        else:
-            return {
-                "role": "system",
-                "content": f"❌ Chunk {chunk_id[:8]}... not found or inactive"
-            }
-
-    async def _stage_delete_chunk(self, args: Dict) -> Dict:
-        chunk_id = args["chunk_id"]
-
-        from core.memory.eternal import get_chunk
-        chunk = get_chunk(chunk_id)
-        if not chunk:
-            return {
-                "role": "system",
-                "content": f"❌ Chunk {chunk_id[:8]}... not found"
-            }
-
-        deactivate_chunk(chunk_id)
-
-        sid = stage_operation(
-            session_id=self.session_id,
-            operation_type="delete",
-            target_table="mila_memory_chunks",
-            target_id=chunk_id,
-            payload={
-                "chunk_id": chunk_id,
-                "title": chunk.get("title"),
-                "reason": args.get("reason", "")
-            }
-        )
-        self.staged_ids.append(sid)
-
-        return {
-            "role": "system",
-            "content": f"✅ Deactivated memory chunk {chunk_id[:8]}... Reason: {args.get('reason', '')}"
-        }
+    async def _stage_eternal(self, name, args):
+        from core.sleep.night_batch import eternal_changes
+        chunks = {r["chunk_id"]: r for r in get_all_active_chunks()}
+        try:
+            changes = eternal_changes([(name, args)], chunks)
+        except ValueError as exc:
+            return {"role": "system", "content": f"ERROR: {exc}"}
+        return self._stage_batch({"kind": "eternal", "changes": changes})
 
     async def _commit_context_summary(self, args: Dict, *, snapshot=None) -> Dict:
         chat_id = str(args.get("chat_id") or "").strip()
@@ -573,7 +604,8 @@ class StagingExecutor:
         # detaching anything, so rollback can undo a partially applied step.
         chunk_ids = [str(m.get("source_chunk_id") or "") for m in to_remove]
         chunk_ids = [c for c in chunk_ids if c]
-        media_entries = snapshot_media_for_quarantine(self.session_id, chunk_ids)
+        media_entries = snapshot_media_for_quarantine(self.session_id, chunk_ids, strict=snapshot is not None,
+                                                    versions=args.get("versions"))
         if media_entries:
             payload["media"] = media_entries
             self._persist_payload(sid, payload)
@@ -602,13 +634,12 @@ class StagingExecutor:
 
         if media_entries:
             try:
-                from core.db import detach_media_by_chunk_ids
-                detached = detach_media_by_chunk_ids(
-                    [e["chunk_id"] for e in media_entries if e.get("chunk_id")])
-                moved, failed = move_media_to_quarantine(media_entries)
+                detached, moved, failed = _detach_current_media(media_entries, strict=snapshot is not None)
                 print(f"  [Sleep] media quarantined for {chat_id[:12]}...: "
-                      f"{len(detached)} chunk(s), {moved} file(s) moved, {failed} failed")
+                      f"{detached} chunk(s), {moved} file(s) moved, {failed} failed")
             except Exception as e:
+                if snapshot is not None:
+                    raise
                 print(f"  [Sleep] media detach failed for {chat_id[:12]}...: {e}")
 
         if message_count and messages_removed != message_count:
@@ -727,217 +758,24 @@ async def _verified(session, process, label, writer, reviewer, tools, instructio
     return False, last
 
 
-async def process_diary_analysis(session_id: str) -> Tuple[bool, str]:
-    print("\n" + "="*60)
-    print("  PROCESS 1: Diary Analysis")
-    print("="*60)
-
-    from core.diary.reorganization import reorganize_diary
-
-    await reorganize_diary(session_id)
-    llm = _create_night_llm()
-    verifier = _create_verifier_llm()
-    executor = StagingExecutor(session_id, "diary_analysis")
-
-    diary_md = get_diary_markdown()
-    diary_count = get_diary_entry_count()
-
-    if diary_count == 0:
-        print("[DiaryAnalysis] No diary entries to analyze")
+async def process_diary_analysis(session_id):
+    from core.diary.manager import snapshot_diary_entries
+    from core.sleep import night_batch as batch
+    rows = snapshot_diary_entries()
+    stage_operation(session_id, "snapshot", "verified_reflection", payload={"kind":"diary_clock","digest":batch.digest(rows)})
+    if not rows:
         return True, "No diary entries"
-
-    eternal_memory_md = get_all_chunks_markdown()
-    chunks_metadata = get_chunks_metadata()
-
-    metadata_str = json.dumps(chunks_metadata, ensure_ascii=False, indent=2) if chunks_metadata else "[]"
-
-    system_prompt = f"""You are Mila's night reflection system (Process 1: Diary Analysis).
-
-Your task is to analyze today's diary entries and decide what should be added to Mila's eternal memory.
-
-## Current Eternal Memory
-
-{eternal_memory_md}
-
-## Metadata of Existing Chunks
-
-{metadata_str}
-
-## Today's Diary
-
-{diary_md}
-
-## Instructions
-
-1. Read the diary carefully.
-2. Compare with existing eternal memory.
-3. Identify events that are GENUINELY IMPORTANT enough for eternal memory:
-   - Serious personality changes
-   - Extremely important realizations
-   - Events that will influence future behavior
-   - NOT: everyday events, minor conversations, routine
-4. Use the available tools to:
-   - Add a new chunk for genuinely new important events
-   - Update an existing chunk if it needs revision
-   - Delete a chunk if it's no longer relevant
-5. You MUST call at least one tool. If you don't, the iteration will be retried.
-6. Be selective. Not every diary entry needs to be in eternal memory.
-"""
-
-    generation_messages = [{"role": "user", "content": "Analyze today's diary and update eternal memory as needed."}]
-    tools = get_diary_analysis_tools()
-    tool_names = get_diary_analysis_tool_names()
-
-    generation_success = False
-    verification_result = None
-
-    for gen_iter in range(MAX_GENERATION_ITERATIONS):
-        print(f"  [Gen] Iteration {gen_iter + 1}/{MAX_GENERATION_ITERATIONS}")
-
-        try:
-            response = await _night_request(
-                llm, "Ночной анализ дневника", final_attempt=gen_iter + 1 == MAX_GENERATION_ITERATIONS,
-                messages=generation_messages,
-                system_prompt=system_prompt,
-                tools=tools,
-                tool_choice=_get_night_tool_choice(),
-                max_tokens=4096,
-                temperature=0.3
-            )
-        except Exception as e:
-            print(f"  [Gen] Error: {e}")
-            if gen_iter < MAX_GENERATION_ITERATIONS - 1:
-                continue
-            return False, f"Generation error: {e}"
-
-        tool_calls = response.get("tool_calls")
-        if not tool_calls:
-            print(f"  [Gen] No tools called (iteration {gen_iter + 1})")
-            if gen_iter < MAX_GENERATION_ITERATIONS - 1:
-                generation_messages.append({
-                    "role": "system",
-                    "content": "ERROR: You didn't call any tools. You MUST call at least one tool. "
-                               "Re-analyze the diary and make changes to eternal memory."
-                })
-                continue
-            else:
-                return False, "No tools called after all iterations"
-
-        all_results = []
-        for tc in tool_calls:
-            result = await executor.execute_tool_call(tc)
-            all_results.append(result)
-
-        for result in all_results:
-            generation_messages.append(result)
-
-        generation_messages.append({
-            "role": "user",
-            "content": "Analysis complete. Now verify the changes."
-        })
-
-        generation_success = True
-        break
-
-    if not generation_success:
-        return False, "Generation phase failed"
-
-    set_process_status(session_id, "diary_analysis", "verifying")
-
-    gen_tool_calls = tool_calls
-
-    verify_prompt = f"""You are the verification system for Mila's diary analysis.
-
-Check the following changes that were made to Mila's eternal memory:
-
-## Changes Made
-{json.dumps([{"tool": tc.function.name, "args": json.loads(tc.function.arguments)} for tc in gen_tool_calls] if gen_tool_calls and hasattr(gen_tool_calls[0], 'function') else [], ensure_ascii=False, indent=2)}
-
-## Verification Criteria
-1. Are the changes relevant to Mila's own life experience?
-2. Are they genuinely important enough for eternal memory?
-3. Are the titles and content well-formed in Markdown?
-4. Would any of these changes cause contradictions or confusion?
-
-If everything looks correct, call approve_changes.
-If there are issues, call reject_changes with a detailed explanation.
-"""
-
-    for verify_iter in range(MAX_VERIFICATION_RETRIES):
-        print(f"  [Verify] Iteration {verify_iter + 1}/{MAX_VERIFICATION_RETRIES}")
-
-        try:
-            response = await _night_request(
-                verifier, "Проверка ночного анализа дневника", final_attempt=verify_iter + 1 == MAX_VERIFICATION_RETRIES,
-                messages=[{"role": "user", "content": "Verify the changes made to eternal memory."}],
-                system_prompt=verify_prompt,
-                tools=get_verification_tools(),
-                tool_choice=_get_night_tool_choice(),
-                max_tokens=2048,
-                temperature=0.1
-            )
-        except Exception as e:
-            print(f"  [Verify] Error: {e}")
-            if verify_iter < MAX_VERIFICATION_RETRIES - 1:
-                continue
-            return False, f"Verification error: {e}"
-
-        tool_calls = response.get("tool_calls")
-        if not tool_calls:
-            if verify_iter < MAX_VERIFICATION_RETRIES - 1:
-                continue
-            return False, "Verifier didn't call any tool"
-
-        for tc in tool_calls:
-            result = await executor.execute_tool_call(tc)
-            if result.get("_approved"):
-                print("  ✅ Verification: APPROVED")
-                return True, "Diary analysis changes verified and approved"
-            elif result.get("_rejected"):
-                print(f"  ❌ Verification: REJECTED - {result.get('_reason', '')}")
-                if verify_iter < MAX_VERIFICATION_RETRIES - 1:
-                    generation_messages.append({
-                        "role": "system",
-                        "content": f"Verification rejected. Reason: {result.get('_reason', '')}. "
-                                   f"Hint: {result.get('_hint', '')}. Please re-analyze and make corrected changes."
-                    })
-                    return await _retry_generation(llm, generation_messages, system_prompt, tools,
-                                                   executor, MAX_GENERATION_ITERATIONS, session_id, "diary_analysis")
-                else:
-                    return False, f"Verification rejected: {result.get('_reason', '')}"
-
-    return False, "Verification phase failed"
-
-
-async def _retry_generation(llm, messages, system_prompt, tools, executor, max_iter, session_id, process_type):
-    set_process_status(session_id, process_type, "running")
-    for gen_iter in range(max_iter):
-        print(f"  [Re-gen] Iteration {gen_iter + 1}/{max_iter}")
-
-        try:
-            response = await _night_request(
-                llm, "Повторная ночная генерация", final_attempt=gen_iter + 1 == max_iter,
-                messages=messages,
-                system_prompt=system_prompt,
-                tools=tools,
-                tool_choice=_get_night_tool_choice(),
-                max_tokens=4096,
-                temperature=0.3
-            )
-        except Exception as e:
-            print(f"  [Re-gen] Error: {e}")
-            continue
-
-        tool_calls = response.get("tool_calls")
-        if not tool_calls:
-            continue
-
-        for tc in tool_calls:
-            await executor.execute_tool_call(tc)
-
-        return True, "Changes re-generated after verification rejection"
-
-    return False, "Retry generation failed"
+    chunks = {c["chunk_id"]: c for c in get_all_active_chunks()}
+    tools = get_diary_analysis_tools() + [{"type":"function", "function":{"name":"skip_diary",
+             "description":"Nothing worth keeping in eternal memory.", "parameters":{"type":"object","properties":{}}}}]
+    async def prepare(parsed):
+        if parsed == [("skip_diary",{})]:
+            return None
+        return {"kind":"eternal","changes":batch.eternal_changes(parsed,chunks)}
+    return await _verified(session_id, "diary_analysis", "Ночной анализ дневника",
+        _create_night_llm(), _create_verifier_llm(), tools,
+        "Only propose lasting important realizations from the diary. Prefer skip_diary to speculative changes.",
+        {"diary":rows,"current_eternal":list(chunks.values())}, prepare)
 
 
 def _whole_rows(rows, render, budget):

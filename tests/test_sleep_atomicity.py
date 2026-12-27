@@ -461,48 +461,28 @@ async def test_crash_after_sql_fact_insert_never_leaves_visible_fact(sleep_env, 
     assert env.memory_count("alpha fact") == 1
 
 
-async def test_crash_between_chunk_stage_and_insert_leaves_no_orphan(
-        sleep_env, monkeypatch):
+async def test_crash_between_chunk_stage_and_insert_leaves_no_orphan(sleep_env):
     env = sleep_env
-
-    def crash(**kwargs):  # noqa: ARG001
-        raise RuntimeError("simulated crash before chunk insert")
-
-    monkeypatch.setattr(sp, "add_chunk", crash)
-    session = env.begin_sleep()
-    executor = sp.StagingExecutor(session, "diary_analysis")
-
-    with pytest.raises(RuntimeError):
-        await executor.execute_tool_call(env.call(
-            "add_memory_chunk", title="alpha title", content_md="alpha body",
-            importance=0.6))
-
-    # The undo record is in place, but no chunk row exists yet.
-    staged = [r for r in env.staging(session) if r["target_table"] == "mila_memory_chunks"]
-    assert len(staged) == 1
-    assert _chunk_ids(env) == []
-
-    await sm.rollback_all(session)
-    assert env.staging(session) == []
-    assert _chunk_ids(env) == []
-
-
-async def test_staged_chunk_id_is_the_inserted_row_and_rollback_removes_it(sleep_env):
-    env = sleep_env
-    session = env.begin_sleep()
-    executor = sp.StagingExecutor(session, "diary_analysis")
-
+    sid = env.begin_sleep()
+    executor = sp.StagingExecutor(sid, "diary_analysis")
     await executor.execute_tool_call(env.call(
         "add_memory_chunk", title="alpha title", content_md="alpha body", importance=0.6))
+    staged = [r for r in env.staging(sid) if r["target_table"]=="verified_reflection"]
+    assert len(staged) == 1 and not _chunk_ids(env)
+    assert await sm.recover_from_crash()
+    assert not env.staging(sid) and not _chunk_ids(env)
 
-    staged = [r for r in env.staging(session) if r["target_table"] == "mila_memory_chunks"]
-    assert len(staged) == 1
-    chunk_id = staged[0]["target_id"]
-    # The id the undo record points at is the id of the row that exists: no duplicates.
-    assert _chunk_ids(env) == [chunk_id]
 
-    await sm.rollback_all(session)
-    assert _chunk_ids(env) == []
+async def test_staged_chunk_id_is_only_visible_after_commit(sleep_env):
+    env = sleep_env
+    sid = env.begin_sleep()
+    executor = sp.StagingExecutor(sid, "diary_analysis")
+    await executor.execute_tool_call(env.call(
+        "add_memory_chunk", title="alpha title", content_md="alpha body", importance=0.6))
+    cid = json.loads(env.staging(sid)[0]["payload"])["changes"][0]["chunk_id"]
+    assert not _chunk_ids(env)
+    assert await sm.commit_all(sid)
+    assert _chunk_ids(env) == [cid]
 
 
 # ---------------------------------------------------------------------------

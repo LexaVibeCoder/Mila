@@ -28,7 +28,7 @@ from core.diary.manager import (
 )
 from core.context.buffer import delete_entry, delete_summary_matching, restore_messages
 from core.sleep.processes import (
-    run_all_processes, restore_media_from_quarantine, purge_media_quarantine,
+    run_all_processes, restore_current_media, purge_media_quarantine,
 )
 from core.needs.tracker import get_tracker as get_needs_tracker
 
@@ -254,30 +254,14 @@ async def _rollback_context_summary(payload: dict) -> list:
 
     media_entries = payload.get("media") or []
     if media_entries:
-        restored = failed = 0
         try:
-            restored, failed = restore_media_from_quarantine(media_entries)
-        except Exception as e:
-            failures.append(f"media files for {chat_id[:12]}: {e}")
-            failed = len(media_entries)
-            print(f"[Rollback] media file restore failed for {chat_id[:12]}...: {e}")
-
-        chunk_media = [
-            {"chunk_id": e.get("chunk_id"), "media_path": e.get("media_path")}
-            for e in media_entries
-        ]
-        media_rows = [r for e in media_entries for r in (e.get("media_logs") or [])]
-        refs = 0
-        try:
-            from core.db import restore_detached_media
-            refs = restore_detached_media(chunk_media, media_rows)
-        except Exception as e:
-            failures.append(f"media refs for {chat_id[:12]}: {e}")
-            print(f"[Rollback] media refs restore failed for {chat_id[:12]}...: {e}")
-        print(f"[Rollback] media for {chat_id[:12]}...: {restored} file(s) back, "
-              f"{failed} failed, {refs} DB ref(s) restored")
-        if failed:
-            failures.append(f"{failed} media file(s) not restored for {chat_id[:12]}")
+            restored, failed, refs = restore_current_media(chat_id, media_entries)
+            print(f"[Rollback] media for {chat_id[:12]}...: {restored} file(s) back, "
+                  f"{failed} failed, {refs} DB ref(s) restored")
+            if failed:
+                failures.append(f"{failed} media file(s) not restored for {chat_id[:12]}")
+        except Exception as exc:
+            failures.append(f"media restore for {chat_id[:12]}: {exc}")
 
     if payload.get("marker"):
         try:
@@ -367,8 +351,6 @@ async def rollback_all(session_id: str = None, *, require_current: bool = False)
     rolled_back_faiss_ids: list[int] = []
     failures: list[str] = []
 
-    media_leftovers = False
-
     # B1: undo the ops that use their *own* connections first — the context
     # buffer (media refs go through a second mila.db connection) and the diary
     # snapshot (context_buffer.db). Holding the outer mila.db write transaction
@@ -397,13 +379,6 @@ async def rollback_all(session_id: str = None, *, require_current: bool = False)
             failures.append(f"op {op['id']} ({op['target_table']}): {e}")
             print(f"[Rollback] Error processing op {op['id']}: {e}")
 
-        finally:
-            # M1: leftovers must be known even when the undo above raised.
-            for entry in payload.get("media") or []:
-                for f in entry.get("files") or []:
-                    if f.get("quarantine") and os.path.exists(f["quarantine"]):
-                        media_leftovers = True
-
     conn = get_conn()
     try:
         for op in reversed(outer_ops):
@@ -420,7 +395,7 @@ async def rollback_all(session_id: str = None, *, require_current: bool = False)
                             (target_id,)
                         )
                     elif op_type == "update":
-                        print(f"[Rollback] Update on {target_id[:8]}... — cannot auto-revert, needs review")
+                        failures.append(f"legacy Eternal update {target_id[:8]} has no recoverable previous version")
                     elif op_type == "delete":
                         conn.execute(
                             "UPDATE mila_memory_chunks SET is_active=1 WHERE chunk_id=?",
@@ -498,11 +473,11 @@ async def rollback_all(session_id: str = None, *, require_current: bool = False)
     except Exception as e:
         print(f"[Rollback] summary log marking failed: {e}")
 
-    if failures or media_leftovers:
+    if failures:
         # M1: an incomplete undo must stay retryable. Keep the staging rows,
         # keep the quarantined bytes, and park the state in sleep_error so
         # recovery runs rollback again instead of pretending the night is over.
-        reason = "; ".join(failures) if failures else "media left in quarantine"
+        reason = "; ".join(failures)
         print(f"\n[Rollback] ❌ INCOMPLETE for session {session_id[:8]}...: {reason}")
         print("[Rollback] Staging rows kept, quarantine kept — recovery will retry")
         try:
@@ -552,9 +527,13 @@ async def commit_all(session_id: str) -> bool:
     diary_snapshot = snapshot_diary_entries()
     # All generators and reviewers have now finished. Apply only their approved
     # context replacements with a durable undo log (the context DB is separate).
+    from core.sleep.night_batch import digest
     from core.sleep.processes import StagingExecutor
     verified = [json.loads(op["payload"]) for op in get_staged_operations(session_id)
                 if op["target_table"]=="verified_reflection"]
+    if any(p["kind"]=="diary_clock" and p["digest"] != digest(diary_snapshot) for p in verified):
+        print("[Commit] Diary changed after review; keeping the originals")
+        return False
     try:
         for p in verified:
             if p["kind"] == "summary":

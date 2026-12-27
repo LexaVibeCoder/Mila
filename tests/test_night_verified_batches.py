@@ -6,6 +6,7 @@ import pytest
 
 from core import db
 from core.context import buffer
+from core.memory import eternal
 from core.sleep import manager, night_batch, processes, state
 
 
@@ -23,6 +24,32 @@ def seed(env):
 
 def response(*calls):
     return {"tool_calls":list(calls)}
+
+
+async def test_reject_then_rejected_or_broken_replacement_keeps_entire_eternal_record(sleep_env, monkeypatch):
+    env=sleep_env
+    cid=eternal.add_chunk("old","old text",.8)
+    original=eternal.get_chunk(cid)
+    env.add_diary("evidence")
+    sid=env.begin_sleep()
+    calls=[]
+    async def request(client,label,**kw):
+        calls.append(label)
+        assert eternal.get_chunk(cid)==original and eternal.get_chunk_count()==1
+        if label.startswith("Проверка"):
+            assert "evidence" in str(kw["messages"])
+            assert "proposal" in str(kw["messages"])
+            if len(calls)==2:
+                return response(env.call("reject_changes",reason="unsupported"))
+            raise RuntimeError("no second verdict")
+        return response(env.call("update_memory_chunk",chunk_id=cid,content_md="new text"),
+                        env.call("add_memory_chunk",title="extra",content_md="new addition"))
+    models(monkeypatch,request)
+    assert not (await processes.process_diary_analysis(sid))[0]
+    assert len(calls)>=4
+    assert await manager.recover_from_crash()
+    assert eternal.get_chunk(cid)==original and eternal.get_chunk_count()==1
+    assert not env.staging(sid) and env.diary_count()==1
 
 
 @pytest.mark.parametrize("kind",["facts","summary"])
@@ -121,6 +148,48 @@ async def test_private_fact_source_cas_and_index_queue(sleep_env,monkeypatch,rac
         assert (await processes.process_user_fact_extraction(sid))[0]
         assert await manager.commit_all(sid)
         assert env.memory_count("approved fact")==1
+
+
+async def test_eternal_replacement_is_atomic_and_restores_every_field(sleep_env,monkeypatch):
+    env=sleep_env; cid=eternal.add_chunk("alpha","text",.2); original=eternal.get_chunk(cid)
+    second=eternal.add_chunk("beta","keep",.8); previous=eternal.get_chunk(second)
+    env.add_diary("entry"); sid=env.begin_sleep()
+    async def request(client,label,**kw):
+        if label.startswith("Проверка"):
+            return response(env.call("approve_changes"))
+        return response(env.call("update_memory_chunk",chunk_id=cid,content_md="new",title="new title",importance=.7),
+                        env.call("delete_memory_chunk",chunk_id=second,reason="updated"),
+                        env.call("add_memory_chunk",title="replacement",content_md="body"))
+    models(monkeypatch,request)
+    assert (await processes.process_diary_analysis(sid))[0]
+    direct=night_batch._apply_eternal
+    def crash(conn,payload):
+        direct(conn,payload)
+        raise RuntimeError("fail before marking applied")
+    with monkeypatch.context() as mp:
+        mp.setattr(night_batch,"_apply_eternal",crash)
+        assert not await manager.commit_all(sid)
+    assert await manager.recover_from_crash()
+    assert eternal.get_chunk(cid)==original and eternal.get_chunk(second)==previous
+    assert eternal.get_chunk_count()==2 and state.get_state()==state.SleepState.AWAKE and env.diary_count()==1
+    sid=env.begin_sleep()
+    assert (await processes.process_diary_analysis(sid))[0]
+    assert await manager.commit_all(sid)
+    assert eternal.get_chunk(cid)["version"]==original["version"]+1
+    assert not eternal.get_chunk(second)["is_active"] and eternal.get_chunk_count()==2
+
+
+async def test_late_diary_change_does_not_archive_or_publish(sleep_env,monkeypatch):
+    env=sleep_env; env.add_diary("prior"); sid=env.begin_sleep()
+    async def request(client,label,**kw):
+        return response(env.call("approve_changes") if label.startswith("Проверка")
+                        else env.call("add_memory_chunk",title="title",content_md="body"))
+    models(monkeypatch,request)
+    assert (await processes.process_diary_analysis(sid))[0]
+    env.add_diary("late")
+    assert not await manager.commit_all(sid)
+    assert await manager.recover_from_crash()
+    assert not eternal.get_chunk_count() and env.diary_count()==2
 
 
 async def test_error_returning_from_successful_commit_cannot_undo_durable_writes(sleep_env, monkeypatch):

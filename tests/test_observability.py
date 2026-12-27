@@ -161,8 +161,11 @@ async def test_night_retries_only_report_terminal_failure(sleep_env, monkeypatch
     report = AsyncMock()
     monkeypatch.setattr(processes, "report_llm_failure", report)
     llm = SimpleNamespace(generate=AsyncMock(side_effect=[LLMRequestError(503), last_response]))
-    executor = SimpleNamespace(execute_tool_call=AsyncMock())
-    ok, _ = await processes._retry_generation(llm, [], "alpha", [], executor, 2, session, "diary_analysis")
+    monkeypatch.setattr(processes,"MAX_GENERATION_ITERATIONS",2)
+    if recovers:
+        last_response["tool_calls"] = [sleep_env.call("skip_diary")]
+    ok, _ = await processes._verified(session, "diary_analysis","alpha",llm,object(),
+        [{"function":{"name":"skip_diary"}}],"instructions",[],AsyncMock(return_value=None))
     assert ok == recovers
     assert report.await_count == (0 if recovers else 1)
 

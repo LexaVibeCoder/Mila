@@ -29,9 +29,10 @@ def _seed_photo(env):
     photo.write_bytes(b"alpha-photo-bytes")
     twin.write_bytes(b"alpha-wav-bytes")
 
-    chunk_id = mila_db.add_chunk(CHAT, USER, "[photo]", kind="photo", media_path=str(photo))
+    chunk_id = mila_db.add_chunk(CHAT, USER, "[photo placeholder]", kind="photo", media_path=str(photo))
     media_id = mila_db.log_media(CHAT, USER, str(photo), "alpha description")
-    env.seed_messages(11)
+    ids = [mila_db.add_chunk(CHAT, USER, f"alpha message {i}") for i in range(11)]
+    env.seed_messages(11, source_chunk_ids=ids)
     buffer.push_message(CHAT, "[photo placeholder]", source_chunk_id=chunk_id)
     return chunk_id, str(photo), str(twin), media_id
 
@@ -134,14 +135,14 @@ async def test_mixed_rollback_restores_media_and_undoes_later_ops_quickly(sleep_
     await sp.StagingExecutor(session, "diary_analysis").execute_tool_call(env.call(
         "add_memory_chunk", title="alpha title", content_md="alpha body", importance=0.6))
 
-    # Facts are staged; the existing diary path writes a new Eternal chunk.
+    # Cross-store media is quarantined; SQL-only proposals are not yet visible.
     assert env.messages() == []
     assert not os.path.exists(photo)
     assert env.memory_count("alpha fact") == 0
     assert mila_db.get_user_info("user-2") is None
-    assert len(_chunk_rows(env)) == 1
+    assert not _chunk_rows(env)
     kinds = {r["target_table"] for r in env.staging(session)}
-    assert {"mila_memory_chunks", "verified_reflection"} <= kinds
+    assert "verified_reflection" in kinds
     assert any(k.startswith("context_buffer") for k in kinds)
 
     started = time.monotonic()
@@ -205,3 +206,135 @@ async def test_failed_rollback_keeps_staging_and_quarantine_then_retry_completes
     assert open(twin, "rb").read() == b"alpha-wav-bytes"
     assert _chunk_media_path(chunk_id) == photo
     assert _media_log_path(env, media_id) == photo
+
+
+async def test_two_different_media_with_same_basename_interrupted_night(sleep_env, monkeypatch):
+    """No basename-based collisions across independently committed summaries."""
+    from core.sleep import state
+
+    env = sleep_env
+    sid = env.begin_sleep()
+    expected = []
+    for chat in ["100", "200"]:
+        mila_db.ensure_chat_exists(chat, chat)
+        path = env.media_dir / chat / "same.jpg"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        data = chat.encode()
+        path.write_bytes(data)
+        expected.append((path, data))
+        cid = mila_db.add_chunk(chat, env.user_id, "alpha message 0", kind="photo", media_path=str(path))
+        assert cid
+        ids = [cid] + [mila_db.add_chunk(chat, env.user_id, f"alpha message {i}") for i in range(1,12)]
+        rows = env.seed_messages(12, chat_id=chat, source_chunk_ids=ids)
+        state.stage_operation(sid, "publish", "verified_reflection", payload={
+            "kind": "summary", "chat_id": chat, "summary_text": "Отобранное резюме",
+            "rows": rows, "versions": {i: 0 for i in ids},
+        })
+    observations = []
+    def interrupt(*args):
+        observations.append([p.exists() for p, _ in expected])
+        raise RuntimeError("simulated power loss after preparations")
+    monkeypatch.setattr(sm, "mark_staged_applied", interrupt)
+    assert not await sm.commit_all(sid)
+    assert observations == [[False, False]]
+    assert await sm.recover_from_crash()
+    assert [p.read_bytes() if p.exists() else None for p, _ in expected] == [d for _, d in expected]
+
+
+async def test_media_recovery_never_overwrites_a_new_file(sleep_env):
+    from pathlib import Path
+
+    env = sleep_env
+    chunk_id, photo, twin, _ = _seed_photo(env)
+    session = env.begin_sleep()
+    await env.stage_summary(session, claimed=12)
+    Path(photo).write_bytes(b"fresh attachment at the reused path")
+    await sm.rollback_all(session)
+    assert get_state() == SleepState.SLEEP_ERROR
+    assert Path(photo).read_bytes() == b"fresh attachment at the reused path"
+    held = env.media_dir / "quarantine" / session
+    assert [p.read_bytes() for p in held.iterdir() if p.is_file()] == [b"alpha-photo-bytes"]
+    # The user or receiving subsystem can keep the new file at a new path,
+    # after which recovery restores the exact former attachment.
+    Path(photo).rename(Path(photo).with_suffix(".fresh.jpg"))
+    await sm.rollback_all(session)
+    assert get_state() == SleepState.AWAKE
+    assert Path(photo).read_bytes() == b"alpha-photo-bytes"
+    assert Path(twin).read_bytes() == b"alpha-wav-bytes"
+
+
+async def test_media_recovery_when_crash_follows_durable_link(sleep_env, monkeypatch):
+    from pathlib import Path
+
+    env = sleep_env
+    _, photo, twin, _ = _seed_photo(env)
+    session = env.begin_sleep()
+    real_unlink = os.unlink
+    with monkeypatch.context() as mp:
+        def crash(path, *args, **kwargs):
+            if str(path) == photo:
+                raise OSError("interruption between link and unlink")
+            return real_unlink(path, *args, **kwargs)
+        mp.setattr(os, "unlink", crash)
+        # Trusted legacy helper exercises the real media operation.
+        await env.stage_summary(session, claimed=12)
+    assert Path(photo).read_bytes() == b"alpha-photo-bytes"
+    held = env.media_dir / "quarantine" / session
+    assert any(p.is_file() and os.path.samefile(photo, p) for p in held.iterdir())
+    await sm.rollback_all(session)
+    assert get_state() == SleepState.AWAKE
+    assert Path(photo).read_bytes() == b"alpha-photo-bytes"
+    assert Path(twin).read_bytes() == b"alpha-wav-bytes"
+    assert not held.exists()
+
+
+async def test_staged_attachment_edited_before_recovery_is_not_restored(sleep_env, monkeypatch):
+    from pathlib import Path
+    from core.sleep import state
+
+    env = sleep_env
+    cid, photo, twin, media_id = _seed_photo(env)
+    session = env.begin_sleep()
+    state.stage_operation(session, "publish", "verified_reflection", payload={
+        "kind": "summary", "chat_id": env.chat_id, "summary_text": "Отобранное резюме",
+        "rows": env.messages(), "versions": {r["source_chunk_id"]:0 for r in env.messages()},
+    })
+    def interrupt(*args):
+        assert not Path(photo).exists() and not Path(twin).exists()
+        # Simulate the canonical original mutation transaction (P0.5).
+        conn = mila_db.get_conn()
+        with conn:
+            conn.execute("UPDATE chunks SET content='edited',kind='text',media_path=NULL WHERE chunk_id=?", (cid,))
+            conn.execute("CREATE TABLE IF NOT EXISTS private_original_state ("
+                         "chat_id TEXT,telegram_message_id TEXT,chunk_id TEXT UNIQUE,revision INTEGER,deleted INTEGER)")
+            conn.execute("INSERT INTO private_original_state VALUES(?,?,?,?,?)", (env.chat_id,"1",cid,1,0))
+        conn.close()
+        raise RuntimeError("interrupted after original edit")
+    monkeypatch.setattr(sm, "mark_staged_applied", interrupt)
+    assert not await sm.commit_all(session)
+    assert await sm.recover_from_crash()
+    assert get_state() == SleepState.AWAKE
+    assert _chunk_media_path(cid) is None
+    assert _media_log_path(env, media_id) is None
+    assert not Path(photo).exists() and not Path(twin).exists()
+
+
+async def test_shared_attachment_with_a_late_live_original_survives_commit(sleep_env):
+    from pathlib import Path
+    from core.sleep import state
+
+    env = sleep_env
+    cid, photo, twin, _ = _seed_photo(env)
+    session = env.begin_sleep()
+    state.stage_operation(session,"publish","verified_reflection",payload={
+        "kind":"summary","chat_id":env.chat_id,"summary_text":"Отобранное резюме",
+        "rows":env.messages(),"versions":{r["source_chunk_id"]:0 for r in env.messages()},
+    })
+    late = mila_db.add_chunk(env.chat_id,env.user_id,"late photo",kind="photo",media_path=photo)
+    buffer.push_message(env.chat_id,"late photo",source_chunk_id=late,kind="photo")
+    assert await sm.commit_all(session)
+    assert _chunk_media_path(late) == photo
+    assert _chunk_media_path(cid) is None
+    assert Path(photo).read_bytes() == b"alpha-photo-bytes"
+    assert Path(twin).read_bytes() == b"alpha-wav-bytes"
+    assert [r["content"] for r in env.messages()] == ["late photo"]

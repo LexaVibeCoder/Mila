@@ -2,6 +2,7 @@
 import hashlib
 import json
 import math
+import uuid
 from contextlib import closing
 from datetime import datetime, timezone
 
@@ -121,9 +122,33 @@ def _apply_facts(conn, payload):
         _merge_twin(conn, mid)
 
 
+def _apply_eternal(conn, payload):
+    for change in payload["changes"]:
+        kind, cid = change["kind"], change["chunk_id"]
+        now = datetime.now(timezone.utc).isoformat()
+        if kind == "add":
+            conn.execute(
+                "INSERT INTO mila_memory_chunks(chunk_id,title,content_md,importance,created_at,updated_at,version,is_active) "
+                "VALUES(?,?,?,?,?,?,1,1)", (cid, change["title"], change["content_md"], change["importance"], now, now))
+        else:
+            current = conn.execute("SELECT * FROM mila_memory_chunks WHERE chunk_id=? AND is_active=1", (cid,)).fetchone()
+            if current is None or digest(dict(current)) != change["expected"]:
+                raise ValueError("Eternal record changed after reflection")
+            if kind == "update":
+                conn.execute("UPDATE mila_memory_chunks SET title=?,content_md=?,importance=?,version=version+1,updated_at=? "
+                             "WHERE chunk_id=?", (change.get("title", current["title"]), change["content_md"],
+                                                 change.get("importance", current["importance"]), now, cid))
+            elif kind == "delete":
+                conn.execute("UPDATE mila_memory_chunks SET is_active=0,version=version+1,updated_at=? WHERE chunk_id=?", (now, cid))
+            else:
+                raise ValueError("Unexpected Eternal change")
+
+
 def publish(conn, row):
     p = json.loads(row["payload"])
-    if p["kind"] == "facts":
+    if p["kind"] == "eternal":
+        _apply_eternal(conn, p)
+    elif p["kind"] == "facts":
         _apply_facts(conn, p)
     elif p["kind"] == "summary":
         from core.llm.summary_guard import add_period_prefix
@@ -131,7 +156,7 @@ def publish(conn, row):
                            "VALUES(?,?,?,?,?)", (row["session_id"],p["chat_id"], add_period_prefix(p["summary_text"],p["rows"]),
                                                  len(p["rows"]), datetime.now(timezone.utc).isoformat()))
         refs(conn,"summary_log",cur.lastrowid,p["chat_id"],p["versions"])
-    else:
+    elif p["kind"] != "diary_clock":
         raise ValueError("Unknown night batch")
     conn.execute("UPDATE sleep_transaction_staging SET payload='{}' WHERE id=?", (row["id"],))
 
@@ -148,3 +173,28 @@ def text_arg(args, key):
     if not isinstance(value, str) or not value.strip():
         raise ValueError("Missing or invalid " + key)
     return value.strip()
+
+
+def eternal_changes(parsed, chunks):
+    changes, targets = [], set()
+    for name, args in parsed:
+        if name == "add_memory_chunk":
+            data = dict(kind="add", chunk_id=str(uuid.uuid4()), title=text_arg(args, "title"),
+                        content_md=text_arg(args, "content_md"), importance=importance(args))
+        else:
+            cid = text_arg(args, "chunk_id")
+            if cid not in chunks or cid in targets:
+                raise ValueError("Unknown or repeated Eternal target")
+            targets.add(cid)
+            if name == "update_memory_chunk":
+                data = dict(kind="update", chunk_id=cid, expected=digest(chunks[cid]), content_md=text_arg(args, "content_md"))
+                if "title" in args:
+                    data["title"] = text_arg(args, "title")
+                if "importance" in args:
+                    data["importance"] = importance(args)
+            elif name == "delete_memory_chunk":
+                data = dict(kind="delete", chunk_id=cid, expected=digest(chunks[cid]))
+            else:
+                raise ValueError("Unexpected Eternal proposal")
+        changes.append(data)
+    return changes

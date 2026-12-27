@@ -54,7 +54,7 @@ with patch.dict(os.environ, _DUMMY_ENV, clear=True):
     from config import Settings
 
 for name in tuple(os.environ):
-    if name.upper() in Settings.model_fields:
+    if name.upper() in Settings.model_fields or name.upper() == "CONTEXT_MAX_TOKENS":
         os.environ.pop(name)
 os.environ.update(_DUMMY_ENV)
 

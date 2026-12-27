@@ -134,7 +134,7 @@ async def test_dashboard_latency_uses_valid_durations_in_retention_window(tmp_pa
 
 async def test_daytime_failure_delivered_after_telegram_recovers(sleep_env, monkeypatch):
     sleep_env.seed_messages(5)
-    monkeypatch.setattr(config.settings, "CONTEXT_MAX_TOKENS", 1)
+    monkeypatch.setattr(config.settings, "MAX_CONTEXT_TOKENS", 1)
     bot = SimpleNamespace(_ensure_summarizer=AsyncMock(), summarizer_llm=SimpleNamespace(
         generate=AsyncMock(side_effect=RuntimeError("private provider body"))))
     await MilaUserbot._compress_context(bot, "chat-1")

@@ -66,7 +66,7 @@ CREATE TABLE [chat_{chat_id}] (
 
 ```python
 total = get_total_message_tokens(chat_id)
-if total > settings.CONTEXT_MAX_TOKENS:                 # 40000
+if total > context_limit():                            # 40000 by default
     oldest = peek_oldest_messages_by_tokens(chat_id, 5000)   # без удаления
     summary = await summarizer.generate(...)                  # 2–3 предложения, Russian only
     summary = add_period_prefix(summary, oldest)              # [YYYY-MM-DD — YYYY-MM-DD]
@@ -144,7 +144,7 @@ if total > settings.CONTEXT_MAX_TOKENS:                 # 40000
 | Параметр | По умолч. | Описание |
 |----------|-----------|----------|
 | `CONTEXT_DB_PATH` | `data/context_buffer.db` | Путь к БД |
-| `CONTEXT_MAX_TOKENS` | `40000` | Бюджет истории и порог дневного сжатия сообщений |
+| `MAX_CONTEXT_TOKENS` | `40000` | Единый бюджет запроса, истории и порога дневного сжатия (учитывается меньший runtime-предел); итоговый запрос также резервирует инструкции, инструменты и ответ |
 | `CONTEXT_SUMMARIZE_CHUNK_TOKENS` | `5000` | Сколько сжимать за раз |
 | `CONTEXT_MAX_MESSAGES` | `40` | Legacy; fallback-лимит `get_context` |
 | `CONTEXT_SUMMARIZE_CHUNK` | `20` | Legacy, не используется |

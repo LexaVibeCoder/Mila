@@ -17,6 +17,7 @@ from core.llm.summary_guard import (
     SUMMARY_LANGUAGE_RULES, SUMMARY_STYLE_RULES, add_period_prefix, contains_cjk
 )
 from core.llm.embeddings import EmbeddingClient
+from core.llm.turn_memory import context_limit
 from core.memory.indexer import get_indexer
 from core.memory.message_archive import backfill_archive, order_context_messages
 from core.pipeline import ThinkPipeline
@@ -313,7 +314,7 @@ class MilaUserbot:
         Summaries are excluded from the limit (they're already compressed).
         """
         total_message_tokens = get_total_message_tokens(chat_id)
-        max_tokens = settings.CONTEXT_MAX_TOKENS
+        max_tokens = context_limit()
         chunk_tokens = settings.CONTEXT_SUMMARIZE_CHUNK_TOKENS
 
         if total_message_tokens <= max_tokens:
@@ -399,7 +400,7 @@ class MilaUserbot:
 
     def _build_histories(self, chat_id: str) -> tuple[list[dict], list[dict]]:
         """Render the token-limited history, retaining media IDs only internally."""
-        snapshot = get_context_within_token_limit(chat_id, settings.CONTEXT_MAX_TOKENS, True)
+        snapshot = get_context_within_token_limit(chat_id, context_limit(), True)
         context_entries = order_context_messages(chat_id, snapshot)
         agent_internal = build_dialog_history(context_entries)
         if hasattr(snapshot,"sources"):

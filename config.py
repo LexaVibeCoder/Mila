@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 from urllib.parse import urlparse, urlunparse
-from pydantic import field_validator
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from dotenv import load_dotenv
 from core.media_models import EnvironmentAnalyzer
@@ -126,7 +126,11 @@ class Settings(BaseSettings):
     DAILY_REPORTS: str = "data/daily reports"
 
     # Pipeline
-    MAX_CONTEXT_TOKENS: int = 40000  # Full conversational request, including reply reserve
+    # One budget; accept the former history/summary limit as a legacy input.
+    MAX_CONTEXT_TOKENS: int = Field(
+        default=40000,
+        validation_alias=AliasChoices("MAX_CONTEXT_TOKENS", "CONTEXT_MAX_TOKENS"),
+    )  # Full conversational request, including reply reserve
     MAX_STM_MESSAGES: int = 30
     SIMILARITY_THRESHOLD_IMAGE: float = 0.85
     MAIN_LLM_THOUGHT_SENTENCES: int = 3
@@ -139,7 +143,6 @@ class Settings(BaseSettings):
 
     # Context buffer
     CONTEXT_DB_PATH: str = "data/context_buffer.db"
-    CONTEXT_MAX_TOKENS: int = 40000  # History selection and daytime summarization threshold
     CONTEXT_SUMMARIZE_CHUNK_TOKENS: int = 5000  # How many tokens worth of oldest messages to compress at once
     CONTEXT_MAX_MESSAGES: int = 40  # Legacy — kept for backward compat, but token limit takes precedence
     CONTEXT_SUMMARIZE_CHUNK: int = 20  # Legacy

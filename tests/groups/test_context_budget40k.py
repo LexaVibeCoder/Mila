@@ -9,7 +9,7 @@ import pytest
 
 def test_conversation_context_defaults():
     assert settings.MAX_CONTEXT_TOKENS == 40000
-    assert settings.CONTEXT_MAX_TOKENS == 40000
+    assert "CONTEXT_MAX_TOKENS" not in type(settings).model_fields
 
 def test_private_history_is_bounded_even_without_daily_memory(monkeypatch):
     monkeypatch.delitem(registry.ENCODINGS, 'cl100k_base', raising=False)

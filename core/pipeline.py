@@ -548,8 +548,7 @@ class ThinkPipeline:
             llm = self.main_llm
             temperature = llm.default_temperature
             max_tokens = 2048
-            history_limit = min(settings.CONTEXT_MAX_TOKENS,
-                                context_budget(main_system_prompt, tool_definitions, max_tokens))
+            history_limit = context_budget(main_system_prompt, tool_definitions, max_tokens)
             turn_messages = trim_private_history(messages, memory, removable, history_limit)
             tool_choice = choice if tool_definitions else "none"
             request = {

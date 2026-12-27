@@ -286,6 +286,5 @@ Pipeline сохраняет последние 200 ходов в `LOG_DIR/pipeli
 | `MAX_AGE_MESSAGES` | 10 | `core/media_context.py` | Возраст нативного вложения в сообщениях |
 | `JOURNAL_MAX_LINES` | 60 | `core/action_journal.py` | Сколько строк журнала попадает в промпт |
 | `SEND_TEXT_LIMIT` | 200 | `core/action_journal.py` | Максимум текста `send_message` в журнале |
-| `CONTEXT_MAX_TOKENS` | 40000 | `config.py` | Лимит токенов сообщений в буфере |
-| `MAX_CONTEXT_TOKENS` | 40000 | `config.py` | Общий бюджет запроса, включая system, инструменты и резерв ответа; меньший явно заданный runtime-лимит также соблюдается |
+| `MAX_CONTEXT_TOKENS` | 40000 | `config.py` | Один бюджет запроса, выборки истории и дневного сжатия; запрос включает system, инструменты и резерв ответа. Меньший явно заданный runtime-лимит соблюдается |
 | `MAIN_LLM_MAX_TOKENS` | 2048 | `config.py` | Дефолт; пайплайн явно просит 2048 |

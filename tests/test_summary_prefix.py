@@ -332,7 +332,7 @@ async def test_daytime_compress_stores_prefixed_summary(sleep_env, utc_local, mo
         async def _ensure_summarizer(self):
             return None
 
-    monkeypatch.setattr(settings, "CONTEXT_MAX_TOKENS", 10)
+    monkeypatch.setattr(settings, "MAX_CONTEXT_TOKENS", 10)
     monkeypatch.setattr(settings, "CONTEXT_SUMMARIZE_CHUNK_TOKENS", 10)
 
     await bot_module.MilaUserbot._compress_context(FakeBot(), CHAT)

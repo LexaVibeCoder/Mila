@@ -9,6 +9,7 @@ from contextlib import closing
 from pathlib import Path
 
 from config import settings
+from core.llm.turn_memory import context_limit
 from core.media_models import MediaAnalyzer, analyzer_api_key
 from core import db
 from core.llm.client import LLMClient, LLMRequestError
@@ -463,7 +464,7 @@ class MediaContext:
                 row["position_in_album"] = number
         by_chunk = {row["chunk_id"]: row for rows in groups.values() for row in rows}
         fresh_keys = {by_chunk[chunk]["media_key"] for chunk in fresh & by_chunk.keys()}
-        history_budget = min(settings.CONTEXT_MAX_TOKENS, 12000)
+        history_budget = min(context_limit(), 12000)
         history_descriptions = {}
         for msg in reversed(messages):
             saved = descriptions.get(msg.get("_chunk_id"))

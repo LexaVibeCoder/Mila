@@ -4,6 +4,7 @@ import math
 import random
 import openai
 from typing import List, Dict, Any, Optional
+from urllib.parse import urlsplit
 from config import settings, normalize_api_base
 from core.llm import chatgpt
 from core.llm.chatgpt_auth import ChatGPTError
@@ -27,11 +28,12 @@ class LLMRequestError(RuntimeError):
 
 
 def _is_openrouter(api_base: Optional[str]) -> bool:
-    return "openrouter.ai" in (api_base or "").lower()
+    return urlsplit(api_base or "").hostname == "openrouter.ai"
 
 
 def _reasoning_kwargs(api_base: Optional[str], reasoning_effort: Optional[str],
-                      extra_body: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+                      extra_body: Optional[Dict[str, Any]], *,
+                      model: Optional[str] = None) -> Dict[str, Any]:
     """Build request kwargs for reasoning/extra-body options.
 
     OpenAI-compatible servers (OpenAI, LM Studio, Ollama, llama.cpp) take a
@@ -52,6 +54,22 @@ def _reasoning_kwargs(api_base: Optional[str], reasoning_effort: Optional[str],
             body["reasoning"] = reasoning
         else:
             out["reasoning_effort"] = effort
+
+    # Muse Ember cannot disable reasoning. The ordinary role default "none"
+    # causes OpenRouter HTTP 400 for this exact model. Normalize only this
+    # provider/model combination, before sending the first request. Keep
+    # higher explicitly chosen efforts and an explicit token budget.
+    if _is_openrouter(api_base) and model == "meta/muse-ember-1.1":
+        body = body or {}
+        existing = body.get("reasoning")
+        reasoning = dict(existing) if isinstance(existing, dict) else {}
+        selected = reasoning.get("effort")
+        if selected == "none":
+            reasoning["effort"] = "minimal"
+        elif not selected and not reasoning.get("max_tokens"):
+            reasoning["effort"] = "minimal"
+        reasoning["enabled"] = True
+        body["reasoning"] = reasoning
 
     if body:
         out["extra_body"] = body
@@ -141,6 +159,21 @@ class LLMClient:
             self.default_presence_penalty = presence_penalty
         print(f"[LLMClient] Reconfigured: model={self.model}, temp={self.default_temperature}")
 
+    def _reasoning_options(self) -> dict:
+        return _reasoning_kwargs(self.api_base, self.default_reasoning_effort,
+                                 self.default_extra_body, model=self.model)
+
+    @property
+    def effective_reasoning_effort(self) -> Optional[str]:
+        """The outgoing effort, including model-specific transport requirements."""
+        if self.provider == "chatgpt":
+            return self.default_reasoning_effort
+        options = self._reasoning_options()
+        reasoning = options.get("extra_body", {}).get("reasoning")
+        if isinstance(reasoning, dict):
+            return reasoning.get("effort")
+        return options.get("reasoning_effort")
+
     async def _subscription(self, messages, tools, choice, **options):
         from Mila_observatory.runtime import runtime_config
 
@@ -223,9 +256,7 @@ class LLMClient:
         if self.default_presence_penalty is not None:
             kwargs["presence_penalty"] = self.default_presence_penalty
 
-        kwargs.update(_reasoning_kwargs(
-            self.api_base, self.default_reasoning_effort, self.default_extra_body
-        ))
+        kwargs.update(self._reasoning_options())
 
         if tools:
             kwargs["tools"] = tools

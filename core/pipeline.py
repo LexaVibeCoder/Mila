@@ -587,7 +587,7 @@ class ThinkPipeline:
                 "active_chat_id": active_chat,
                 "max_tokens": max_tokens,
                 "temperature": temperature,
-                "reasoning_effort": getattr(llm, "default_reasoning_effort", None),
+                "reasoning_effort": getattr(llm, "effective_reasoning_effort", getattr(llm, "default_reasoning_effort", None)),
                 "tool_choice": tool_choice,
                 "tools": [
                     (tool.get("function") or {}).get("name") or tool.get("type", "unknown")

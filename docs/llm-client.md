@@ -64,9 +64,9 @@ result = await client.generate(
 ### Think effort / reasoning
 
 `reasoning_effort` — строка (`none`, `minimal`, `low`, `medium`, `high`,
-`xhigh`, `max`); пустое/`None` — параметр не отправляется.
+`xhigh`, `max`); пустое/`None` — обычно параметр не отправляется.
 
-- **OpenRouter** (`api_base` содержит `openrouter.ai`): SDK не принимает
+- **OpenRouter** (хост `api_base` — `openrouter.ai`): SDK не принимает
   `reasoning_effort` верхнего уровня, поэтому значение уходит как
   `extra_body={"reasoning": {"effort": ...}}`; существующий `extra_body`
   мержится.
@@ -77,6 +77,13 @@ result = await client.generate(
 - `reasoning_effort="none"` отправляется явно: это важно для моделей, которые
   размышляют по умолчанию (gpt-5.x), но может не поддерживаться некоторыми
   не-reasoning моделями.
+- **Muse Ember 1.1** (`meta/muse-ember-1.1` на `openrouter.ai`): reasoning
+  обязателен. Для `none` (или отсутствующего значения без явного бюджета)
+  клиент отправляет `reasoning={"effort": "minimal", "enabled": true}`.
+  Явно выбранный ненулевой уровень сохраняется; настройка остальных моделей
+  не меняется. Нормализация применяется и в изолированных групповых запросах,
+  без передачи дополнительных параметров личного клиента. Рассуждение может
+  расходовать токены ответа; полностью отключить его у этой модели нельзя.
 - Ответное reasoning возвращается в ключе `reasoning`, но в историю
   пайплайна не добавляется.
 

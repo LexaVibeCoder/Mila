@@ -147,3 +147,39 @@ async def test_journal_uses_only_the_current_semantic_request(plan, runtime, mon
     transport(monkeypatch, lambda _: [])
     await models.complete(messages, tools, Mock())
     capture.assert_called_once_with(messages, tools, model="alpha", reasoning_effort=None)
+
+
+@pytest.mark.parametrize("night,structured,effort,expected", [
+    (False, False, "none", "minimal"), (False, True, "high", "high"),
+    (True, True, "none", "minimal"),
+])
+async def test_muse_group_api_uses_mandatory_reasoning_without_private_extra_body(
+    runtime, monkeypatch, night, structured, effort, expected,
+):
+    monkeypatch.setattr(settings, "LLM_API_KEY", "synthetic")
+    monkeypatch.setattr("config.get_night_llm_api_key", lambda: "synthetic")
+    model = "meta/muse-ember-1.1"
+    prefix = "night_llm" if night else "llm"
+    runtime.update({"provider": "api", "model": model, "api_base": "https://openrouter.ai/api/v1",
+                    "reasoning_effort": effort, "extra_body": {"private": "canary"}}, prefix=prefix)
+    messages = [{"role": "system", "content": "task"}, {"role": "user", "content": "example"}]
+    tools = []
+    capture = Mock()
+    monkeypatch.setattr(audit, "request", capture)
+    requests = []
+
+    def serve(request):
+        body = json.loads(request.content)
+        requests.append(body)
+        if body.get("reasoning", {}).get("effort") in (None, "none"):
+            return httpx.Response(400, json={"error": {"message": "reasoning required"}})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(serve)) as client:
+        await models.complete(messages, tools, Mock(), limit=50, client=client, night=night, structured=structured)
+    assert len(requests) == 1
+    assert requests[0]["reasoning"] == {"effort": expected, "enabled": True}
+    assert "private" not in requests[0] and requests[0]["max_tokens"] == 50
+    if not night and not structured:
+        capture.assert_called_once_with(messages, tools, model=model, max_tokens=50,
+                                        temperature=settings.MAIN_LLM_TEMPERATURE, reasoning_effort=expected)

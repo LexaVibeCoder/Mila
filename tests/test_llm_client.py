@@ -1,6 +1,7 @@
 """Request options and retry behavior for LLMClient."""
 
 import asyncio
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -161,3 +162,98 @@ async def test_audio_fallback_is_recorded_in_attempts(monkeypatch):
     assert attempts[1]["audio_stripped"] is True
     fallback = create.await_args_list[1].kwargs["messages"]
     assert fallback[0]["content"] == [{"type": "text", "text": "alpha"}]
+
+
+@pytest.mark.parametrize("effort,expected,extra", [
+    ("none", "minimal", {}), ("none", "minimal", {"other": 123, "reasoning": {"enabled": False, "exclude": True}}),
+    ("high", "high", {"other": 123, "reasoning": {"enabled": False, "exclude": True}}),
+])
+async def test_muse_main_client_through_runtime_uses_required_reasoning(effort, expected, extra, monkeypatch):
+    """Use actual Model Playground → runtime manager → OpenAI SDK HTTP path."""
+    from Mila_observatory import llm_manager as module
+    from Mila_observatory.llm_manager import LLMManager
+
+    requests = []
+    model = "meta/muse-ember-1.1"
+
+    def serve(request):
+        assert request.url.host == "openrouter.ai"
+        assert request.url.path == "/api/v1/chat/completions"
+        body = json.loads(request.content)
+        requests.append(body)
+        reasoning = body.get("reasoning", {})
+        # Simulates the previously reproduced provider restriction, not a live call.
+        if reasoning.get("effort") in (None, "none") or reasoning.get("enabled") is False:
+            return httpx.Response(400, json={"error": {"message": "reasoning required"}})
+        return httpx.Response(200, json={"id": "synthetic", "model": model, "choices": [
+            {"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"},
+        ]})
+
+    original = openai.AsyncOpenAI
+    monkeypatch.setattr(openai, "AsyncOpenAI", lambda **kw: original(
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(serve)), **kw))
+    section = {"provider": "api", "model": model, "api_base": "https://openrouter.ai/api/v1",
+               "reasoning_effort": effort, "extra_body": extra}
+    monkeypatch.setattr(module, "runtime_config", SimpleNamespace(
+        get=lambda name, default=None: section if name == "llm" else default))
+    monkeypatch.setattr(LLMManager, "_instance", None)
+    manager = LLMManager()
+    initial = manager._main_client.client
+    result = await manager.test_query("synthetic")
+    assert manager._main_client.effective_reasoning_effort == expected
+    await manager._main_client.client.close()
+    await initial.close()
+    assert result["success"] is True
+    assert len(requests) == 1
+    assert requests[0]["reasoning"] == {**extra.get("reasoning", {}), "enabled": True, "effort": expected}
+    assert requests[0].get("other") == extra.get("other") and requests[0]["max_tokens"] == 500
+    assert section["reasoning_effort"] == effort
+    assert not extra or extra["reasoning"]["enabled"] is False
+
+
+@pytest.mark.parametrize("model,base,effort,extra,expected", [
+    ("meta/muse-ember-1.1", "https://openrouter.ai/api/v1", None, None,
+     {"extra_body": {"reasoning": {"effort": "minimal", "enabled": True}}}),
+    ("meta/muse-ember-1.1", "https://openrouter.ai/api/v1", None,
+     {"reasoning": {"effort": "high", "exclude": True}},
+     {"extra_body": {"reasoning": {"effort": "high", "exclude": True, "enabled": True}}}),
+    ("meta/muse-ember-1.1", "https://openrouter.ai/api/v1", None,
+     {"reasoning": {"max_tokens": 256, "enabled": True}},
+     {"extra_body": {"reasoning": {"max_tokens": 256, "enabled": True}}}),
+    ("deepseek/test", "https://openrouter.ai/api/v1", "none", None,
+     {"extra_body": {"reasoning": {"effort": "none"}}}),
+    ("meta/muse-ember-1.1", "https://openrouter.ai.example.invalid/v1", "none", None,
+     {"reasoning_effort": "none"}),
+    ("meta/muse-ember-1.1", "https://api.example.invalid/v1", "none", None,
+     {"reasoning_effort": "none"}),
+])
+def test_model_specific_reasoning_options(model, base, effort, extra, expected):
+    assert _reasoning_kwargs(base, effort, extra, model=model) == expected
+
+
+async def test_other_muse_http400_remains_terminal(monkeypatch):
+    client = LLMClient(model="meta/muse-ember-1.1", api_base="https://openrouter.ai/api/v1",
+                       reasoning_effort="none")
+    request = httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions")
+    failure = openai.APIStatusError("other private diagnostic", body=None,
+                                    response=httpx.Response(400, request=request))
+    create = AsyncMock(side_effect=failure)
+    monkeypatch.setattr(client.client.chat.completions, "create", create)
+    async with client.client:
+        with pytest.raises(LLMRequestError, match="HTTP 400"):
+            await client.generate([{"role": "user", "content": "test"}])
+    create.assert_awaited_once()
+    assert create.await_args.kwargs["extra_body"]["reasoning"] == {"effort": "minimal", "enabled": True}
+
+
+async def test_switching_model_does_not_keep_muse_reasoning():
+    client = LLMClient(model="meta/muse-ember-1.1", api_base="https://openrouter.ai/api/v1",
+                       reasoning_effort="none")
+    async with client.client:
+        assert client.effective_reasoning_effort == "minimal"
+        assert client.default_reasoning_effort == "none"
+        client.reconfigure(model="deepseek/test", reasoning_effort="none")
+        assert client.effective_reasoning_effort == "none"
+        assert client._reasoning_options() == {"extra_body": {"reasoning": {"effort": "none"}}}
+        client.reconfigure(model="meta/muse-ember-1.1", provider="chatgpt")
+        assert client.effective_reasoning_effort == "none"

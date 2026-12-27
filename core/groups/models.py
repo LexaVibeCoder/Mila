@@ -8,6 +8,7 @@ import httpx
 from config import normalize_api_base, settings
 from core.groups import audit
 from core.groups.budget import CallDenied
+from core.llm.client import _reasoning_kwargs
 
 QUIET_STOP = "<|no_reply|>"
 
@@ -71,12 +72,10 @@ async def complete(messages: list, tools: list, usage, *, limit=512, client=None
             quiet = load_prompt("groups/quiet").replace("{stop}", QUIET_STOP)
             system = {**messages[0], "content": messages[0]["content"] + "\n\n" + quiet}
             payload.update(stop=[QUIET_STOP], messages=[system, *messages[1:]])
-    effort = config.get("reasoning_effort")
-    if effort:
-        if "openrouter.ai" in base:
-            payload["reasoning"] = {"effort": effort}
-        else:
-            payload["reasoning_effort"] = effort
+    options = _reasoning_kwargs(base, config.get("reasoning_effort"), None, model=payload["model"])
+    payload.update(options.pop("extra_body", {}))
+    payload.update(options)
+    effort = payload.get("reasoning", {}).get("effort", payload.get("reasoning_effort"))
 
     if not night and analyzer is None and not structured:
         audit.request(payload["messages"], tools, model=payload["model"], max_tokens=payload["max_tokens"],

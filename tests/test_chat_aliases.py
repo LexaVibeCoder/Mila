@@ -204,7 +204,6 @@ async def test_pipeline_retries_unknown_alias_then_routes_known_alias(database, 
     monkeypatch.setattr(pipeline_module, "_max_iterations", lambda: 3)
     pipeline = ThinkPipeline(None, None, "user-1", "10001")
     monkeypatch.setattr(pipeline, "_attach_media", lambda messages, *a, **k: messages)
-    monkeypatch.setattr(pipeline, "_current_tool_defs", lambda **kwargs: [])
     events = [event async for event in pipeline._run_stream("alpha", [], None)]
     assert events[-1]["kind"] == "reply_tool"
     assert events[-1]["action"]["chat_id"] == "10001"

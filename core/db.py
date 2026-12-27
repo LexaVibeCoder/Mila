@@ -67,6 +67,10 @@ def init_db():
         alias TEXT PRIMARY KEY,
         chat_id TEXT NOT NULL UNIQUE
     );
+    CREATE TABLE IF NOT EXISTS private_contact_boundary (
+        chat_id TEXT PRIMARY KEY REFERENCES chats(chat_id) ON DELETE CASCADE,
+        message_id INTEGER NOT NULL, stopped INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS chat_mutes (
         chat_id TEXT PRIMARY KEY REFERENCES chats(chat_id) ON DELETE CASCADE,
         muted_until REAL NOT NULL
@@ -1234,6 +1238,16 @@ def get_all_chat_ids_from_chunks() -> list[str]:
         conn.close()
 
 
+def is_private_recipient(chat_id: str) -> bool:
+    """Positive recipient grant: a missing, removed or reclassified peer cannot receive."""
+    conn = get_conn()
+    try:
+        return bool(conn.execute("SELECT 1 FROM chats WHERE chat_id=? AND chat_kind='private'",
+                                 (str(chat_id),)).fetchone())
+    finally:
+        conn.close()
+
+
 def get_available_chats() -> list[dict]:
     """Return unmuted chats with resolvable aliases, including empty chats."""
     conn = get_conn()
@@ -1242,7 +1256,10 @@ def get_available_chats() -> list[dict]:
             "SELECT c.chat_id, c.chat_name, a.alias FROM chats c "
             "JOIN chat_aliases a ON a.chat_id=c.chat_id "
             "LEFT JOIN chat_mutes m ON m.chat_id=c.chat_id AND m.muted_until>? "
-            "WHERE m.chat_id IS NULL AND c.chat_kind='private' ORDER BY a.alias",
+            "WHERE m.chat_id IS NULL AND c.chat_kind='private' AND NOT EXISTS "
+            "(SELECT 1 FROM private_contact_boundary b WHERE b.chat_id=c.chat_id AND b.stopped=1) "
+            "AND NOT EXISTS (SELECT 1 FROM users u WHERE u.user_id=c.chat_id AND u.relationship_type='blocked') "
+            "ORDER BY a.alias",
             (time.time(),),
         ).fetchall()
         return [dict(row) for row in rows]
@@ -1289,7 +1306,10 @@ def get_chats_by_last_activity(limit: int = 20) -> list[dict]:
         cur = conn.execute(
             "SELECT c.chat_id, MAX(c.time_start) AS last_at, COUNT(*) AS cnt "
             "FROM private_chunks c LEFT JOIN chat_mutes m ON m.chat_id=c.chat_id AND m.muted_until>? "
-            "WHERE m.chat_id IS NULL GROUP BY c.chat_id ORDER BY last_at ASC",
+            "WHERE m.chat_id IS NULL AND NOT EXISTS (SELECT 1 FROM private_contact_boundary b "
+            "WHERE b.chat_id=c.chat_id AND b.stopped=1) "
+            "AND NOT EXISTS (SELECT 1 FROM users u WHERE u.user_id=c.chat_id AND u.relationship_type='blocked') "
+            "GROUP BY c.chat_id ORDER BY last_at ASC",
             (time.time(),),
         )
         rows = [dict(r) for r in cur.fetchall()]

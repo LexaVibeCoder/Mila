@@ -12,7 +12,7 @@ import logging
 import mimetypes
 import os
 from dataclasses import dataclass
-from typing import Callable, Optional
+from typing import Awaitable, Callable, Optional
 
 from pytdbot import types
 
@@ -219,11 +219,14 @@ async def normalize_message(client, message: types.Message) -> NormalizedMessage
 
 async def send_text(
     client, chat_id: int, text: str, *, disable_web_page_preview: bool = False,
+    before_retry: Callable[[], Awaitable[bool]] | None = None,
 ) -> types.Message:
     """Return the Telegram message confirmed by TDLib, raising on failure."""
     import random
     last_error: Exception | None = None
     for attempt in range(3):
+        if attempt and before_retry is not None and not await before_retry():
+            raise RuntimeError("interrupted")
         res = await client.sendTextMessage(
             chat_id=chat_id, text=text, disable_web_page_preview=disable_web_page_preview,
         )

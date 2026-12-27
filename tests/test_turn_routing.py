@@ -34,6 +34,8 @@ DIALOG_A = {
 def routing_database(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "mila.db"))
     db.init_db()
+    for peer, name in (("10001", "Alpha"), ("20002", "Beta"), ("30003", "Gamma")):
+        db.ensure_chat_exists(peer, name)
 
 
 class _FakeLLM:
@@ -159,7 +161,7 @@ async def test_delivery_records_only_to_target(monkeypatch):
     sent = []
     recorded = []
 
-    async def fake_send_text(client, chat_id, text):
+    async def fake_send_text(client, chat_id, text, **kwargs):
         sent.append((str(chat_id), text))
 
     async def fake_send_typing(client, chat_id):
@@ -380,7 +382,7 @@ async def test_queue_turn_sends_to_presence_focus(monkeypatch):
     ))
     monkeypatch.setattr("core.sleep.manager.is_sleeping", lambda: False)
 
-    async def fake_send_text(client, chat_id, text):
+    async def fake_send_text(client, chat_id, text, **kwargs):
         bot.sent.append((str(chat_id), text))
 
     async def fake_send_typing(client, chat_id):
@@ -429,7 +431,7 @@ async def test_queue_interrupts_only_focus_or_notification(monkeypatch, incoming
         apply_action_effect=lambda *a: None))
     monkeypatch.setattr("core.sleep.manager.is_sleeping", lambda: False)
 
-    async def send(client, chat_id, text):
+    async def send(client, chat_id, text, **kwargs):
         bot.sent.append((str(chat_id), text))
 
     async def typing(client, chat_id):
@@ -546,7 +548,7 @@ async def test_presence_change_during_typing_delay_blocks_first_bubble(monkeypat
     async def typing(client, chat_id):
         presence.update(focus_chat_id="20002", updated_at="new")
 
-    async def send(client, chat_id, text):
+    async def send(client, chat_id, text, **kwargs):
         bot.sent.append(text)
 
     monkeypatch.setattr(delivery, "send_typing", typing)

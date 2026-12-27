@@ -186,7 +186,7 @@ async def _run_proactive_turn_locked(bot, trace: dict, details: dict) -> dict:
         from core.presence import get_presence
         presence_snapshot = get_presence()
     except Exception:
-        presence_snapshot = {"state": "rest", "focus_chat_id": None}
+        return {"success": False, "error": "presence unavailable"}
     if presence_snapshot.get("focus_topic_id") is not None:
         return {"success": False, "error": "group dialog active"}
     turn = TurnContext(
@@ -212,7 +212,7 @@ async def _run_proactive_turn_locked(bot, trace: dict, details: dict) -> dict:
     def interrupted(target=""):
         from core.presence import get_presence
         current = get_presence()
-        if any(current.get(k) != turn.presence.get(k) for k in ("state", "focus_chat_id", "updated_at")):
+        if any(current.get(k) != turn.presence.get(k) for k in ("state", "focus_chat_id", "focus_topic_id", "generation", "updated_at")):
             return True
         coordinator = getattr(bot, "messages", None)
         return bool(target and getattr(coordinator, "_revisions", {}).get(target, 0) > revisions.get(target, 0))

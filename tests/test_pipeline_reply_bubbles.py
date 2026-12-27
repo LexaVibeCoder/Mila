@@ -60,8 +60,6 @@ def make_pipeline(monkeypatch):
         pipeline = ThinkPipeline(None, None, "user-1", "chat-1")
         monkeypatch.setattr(pipeline, "_attach_media",
                             lambda messages, media, default_chat_id=None: messages)
-        monkeypatch.setattr(pipeline, "_current_tool_defs",
-                            lambda include_proactive=False, state=None: [])
         return pipeline, fake
 
     return build
@@ -112,7 +110,7 @@ def test_only_full_leading_timestamps_are_metadata():
 @pytest.mark.parametrize("body, expected", [("alpha", ["alpha"]), ("", [])])
 async def test_note_strips_copied_time_before_reply(make_pipeline, monkeypatch, body, expected):
     text = f"(2030-01-02 09:00) {body}"
-    pipeline, fake = make_pipeline([_tool("send_message", json.dumps({"text": text}), "call-1")])
+    pipeline, fake = make_pipeline([_tool("send_message", json.dumps({"chat_alias": "alpha", "text": text}), "call-1")])
     monkeypatch.setattr(pipeline, "_execute_single_action", AsyncMock(return_value={
         "type": "send_message", "status": "ready", "chat_id": "chat-1",
         "text": text,
@@ -225,7 +223,7 @@ async def test_invalid_tool_args_prompt_correction_without_delivering_draft(
 ):
     pipeline, fake = make_pipeline([
         _tool("write_diary", arguments, "call-1"),
-        _tool("write_diary", '{"text":"alpha entry"}', "call-2"),
+        _tool("write_diary", '{"entry":"alpha entry"}', "call-2"),
         _reply("alpha reply"),
     ])
     execute = AsyncMock(return_value={"type": "write_diary", "status": "written", "entry_id": 1})
@@ -234,7 +232,7 @@ async def test_invalid_tool_args_prompt_correction_without_delivering_draft(
     result = await pipeline.process_message("hi", [], [], sandbox=True)
 
     execute.assert_awaited_once()
-    assert execute.await_args.args[0]["params"] == {"text": "alpha entry"}
+    assert execute.await_args.args[0]["params"] == {"entry": "alpha entry"}
     assert result["actions"][0]["status"] == "error"
     assert result["reply_texts"] == ["alpha reply"]
     assert any("write_diary не выполнен" in m["content"]
@@ -354,6 +352,12 @@ async def test_trace_records_context_sent_on_each_iteration(make_pipeline, monke
         _tool("enter_dialog", '{"chat_alias":"beta","note":"alpha note"}', "call-2"),
         _reply("beta reply"),
     ])
+    monkeypatch.setattr(pipeline_module, "_get_presence_state", lambda: dict(turn.presence))
+    # Synthetic trace exercises a search before the switch; advertise that tool
+    # explicitly instead of executing a model call outside its actual contract.
+    real_defs = pipeline._current_tool_defs
+    monkeypatch.setattr(pipeline, "_current_tool_defs",
+                        lambda **kw: real_defs(state="dialog", include_proactive=False))
     monkeypatch.setattr(pipeline, "_build_notification_block", lambda *a, **k: notifications)
     monkeypatch.setattr(pipeline_module, "build_main_llm_system_prompt",
                         lambda *a, presence, **k: "alpha prompt\n" + presence["state"])
@@ -415,6 +419,7 @@ async def test_dialog_switch_message_matches_second_request_and_log(make_pipelin
     ])
     history = [{"role": "user", "content": "alpha trigger"}]
     turn = TurnContext("turn-1", "chat-1", "user-1", {"state": "rest"})
+    monkeypatch.setattr(pipeline_module, "_get_presence_state", lambda: dict(turn.presence))
     monkeypatch.setattr(pipeline, "_build_notification_block", lambda *a, **k: "alpha notification")
     monkeypatch.setattr(pipeline, "_execute_single_action", AsyncMock(return_value={
         "type": "enter_dialog", "status": "switched", "chat_id": "chat-1",

@@ -338,8 +338,17 @@ async def deliver_messages(
     if not is_chat_target(target) or is_group_chat(target):
         return DeliveryResult(ok=False, target=target, error="invalid target")
 
+    from core.contact_boundary import permitted as contact_permitted
+    from core.tools.executor import note_allowed
+
+    async def permitted(index):
+        if before_bubble is not None and not await before_bubble(index):
+            return False
+        return (contact_permitted(target) and
+                (via != "send_message_brush_off" or note_allowed()))
+
     async with chat_activity(target):
-        return await _deliver(client, target, cleans, my_user_id, indexer, via, full_response, before_bubble)
+        return await _deliver(client, target, cleans, my_user_id, indexer, via, full_response, permitted)
 
 
 async def _deliver(client, target, cleans, my_user_id, indexer, via, full_response, before_bubble):
@@ -360,9 +369,11 @@ async def _deliver(client, target, cleans, my_user_id, indexer, via, full_respon
 
     sent = 0
     sent_texts: list[str] = []
+    interrupted = False
     for i, clean in enumerate(cleans):
         if i > 0:
             if before_bubble is not None and not await before_bubble(i):
+                interrupted = True
                 break
             try:
                 await send_typing(client, int(target))
@@ -370,15 +381,24 @@ async def _deliver(client, target, cleans, my_user_id, indexer, via, full_respon
                 pass
             await asyncio.sleep(random.uniform(0.3, 1.0))
         if before_bubble is not None and not await before_bubble(i):
-            return DeliveryResult(ok=False, target=target, sent=sent, error="interrupted")
+            interrupted = True
+            break
         try:
-            message = await send_text(client, int(target), clean)
+            message = await send_text(client, int(target), clean,
+                                      before_retry=lambda: before_bubble(i))
         except Exception as e:
             print(f"[Send Error] {target}: {e}")
             return DeliveryResult(ok=False, target=target, sent=sent,
                                   error=str(e))
 
         sent += 1
+        if sent == 1:
+            # Preparing a reply does not change needs. A real accepted bubble does.
+            try:
+                from core.needs.tracker import get_tracker
+                get_tracker().apply_action_effect("send_message")
+            except Exception:
+                pass  # The message has already been accepted; never retry the send.
         sent_text = getattr(message, "text", None) or clean
         sent_texts.append(sent_text)
         # The message is already delivered: record it in the SAME chat.
@@ -414,4 +434,4 @@ async def _deliver(client, target, cleans, my_user_id, indexer, via, full_respon
         except Exception as e:
             print(f"[Delivery] journal write failed for {target}: {e}")
 
-    return DeliveryResult(ok=True, target=target, sent=sent)
+    return DeliveryResult(ok=not interrupted, target=target, sent=sent, error="interrupted" if interrupted else None)

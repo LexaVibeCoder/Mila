@@ -4,8 +4,8 @@ from __future__ import annotations
 import asyncio
 
 from core import db, presence
+from core.contact_boundary import permitted as contact_permitted
 from core.delivery import deliver_messages
-from core.groups.attention import awake
 from core.groups.queue import focus_snapshot
 from core.groups.tokens import encoded, shorten
 from core.llm.persona import load_prompt
@@ -22,8 +22,8 @@ async def choose(bot, client, chat_id, user_id, text, snapshot, interrupted) -> 
     expected = (snapshot["focus_chat_id"], snapshot["focus_topic_id"], snapshot["generation"])
 
     def valid():
-        return (focus_snapshot() == expected and not interrupted() and awake()
-                and db.get_chat_mute_until(chat_id) is None)
+        return (focus_snapshot() == expected and not interrupted()
+                and contact_permitted(chat_id))
 
     tools = notification_tools(alias, writable=True)
     if not tools or not valid():

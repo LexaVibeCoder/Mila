@@ -115,6 +115,15 @@ class MessageCoordinate:
 
     async def handle(self, client, message: types.Message):
         notif = await normalize_event(client, message)
+        # Apply an explicit stop before waiting on a delivery already typing.
+        from core import contact_boundary
+        directive = contact_boundary.private_request(message, notif)
+        if directive is not None:
+            from core.groups.forgetting import private_contact
+            if not private_contact(notif.user_id, getattr(message, "date", 0)):
+                return
+            ensure_chat_exists(notif.chat_id, notif.chat_name)
+            contact_boundary.record(notif.chat_id, notif.message_id, directive)
         async with chat_activity(notif.chat_id):
             self._capture(client, message, notif)
 
@@ -144,7 +153,8 @@ class MessageCoordinate:
         )
         if chunk_id and notif.file_id:
             register_media(notif, chunk_id)
-        muted = get_chat_mute_until(chat_id) is not None
+        from core.contact_boundary import stopped
+        muted = get_chat_mute_until(chat_id) is not None or stopped(chat_id)
         if sleeping:
             try:
                 push_message(chat_id, placeholder, source_chunk_id=chunk_id,
@@ -334,7 +344,8 @@ class MessageCoordinate:
         """
         event = self._events[chat_id]
 
-        if self._pending.get(chat_id) and get_chat_mute_until(chat_id) is not None:
+        from core.contact_boundary import stopped
+        if self._pending.get(chat_id) and (get_chat_mute_until(chat_id) is not None or stopped(chat_id)):
             self.discard_muted_batch(chat_id)
             return False
 
@@ -429,7 +440,7 @@ class MessageCoordinate:
             try:
                 presence_snapshot = get_presence()
             except Exception:
-                presence_snapshot = {"state": "rest"}
+                return False  # Cannot authorize a turn without its focus.
             if presence_snapshot.get("focus_topic_id") is not None:
                 return False
             turn = TurnContext(

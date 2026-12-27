@@ -121,7 +121,7 @@ async def test_delivery_journals_only_send_message(database, monkeypatch):
     import core.delivery as delivery
     from unittest.mock import AsyncMock
 
-    async def fake_send_text(client, chat_id, text):
+    async def fake_send_text(client, chat_id, text, **kwargs):
         return None
 
     async def fake_send_typing(client, chat_id):

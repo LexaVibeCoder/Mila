@@ -97,14 +97,15 @@ def test_revoke_initiative_and_reject_bad_evidence(originals, database, allowed)
     assert not community.valid(database, group)
 
 
-async def test_unquoted_addressed_stop_revokes_current_topic(invitation, enabled, database, bot, telegram, forum):
+@pytest.mark.parametrize("phrase", ["Мила, не вмешивайся", "Мила, пожалуйста, не надо вмешиваться"])
+async def test_unquoted_addressed_stop_revokes_current_topic(invitation, enabled, database, bot, telegram, forum, phrase):
     visit = focus.enter(bot.groups, bot.groups.notices.take())
     event = GroupEvent(enabled.key, "9", "101", int(time.time()), "Мила, не вмешивайся", quoted=True)
     with database:
         assert not community.observe(database, event, bot.me)
     assert visit.current()
     msg = telegram(10)
-    msg.content.text.text = "Мила, не вмешивайся"
+    msg.content.text.text = phrase
     await bot.groups.resolve(forum, msg)
     assert not visit.current()
     assert not enabled.current()

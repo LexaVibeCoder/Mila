@@ -11,6 +11,7 @@ from typing import Literal
 
 from pydantic import Field
 
+from core.contact_boundary import do_not_contact
 from core.events import ConversationKey
 from core.groups import analysis, audience
 from core.groups.policy import policy_for
@@ -20,7 +21,6 @@ from core.local_time import local_zone
 DAY = 86400
 WINDOW = 14 * DAY
 STALE = 30 * DAY
-STOP = re.compile(r"(?i)\b(не (вмешивайся|отвечай|пиши|влезай|участвуй)|перестань (писать|отвечать)|помолчи)\b")
 
 
 class Norm(analysis.Strict):
@@ -75,8 +75,16 @@ def observe(conn, event, me):
                  (event.key.chat_id, _day(event.received), event.author_id, event.received))
     addressed = (attention.mentions_account(event, me) or event.parent_author == str(me.id)
                  or re.match(r"(?i)^\s*мила\b", event.text or ""))
+    text = event.text or ""
+    if attention.mentions_account(event, me) and text.startswith("@"):
+        # A reply to Mila addressing @someone_else is not a request for Mila.
+        names = getattr(me, "usernames", None)
+        aliases = getattr(names, "active_usernames", ()) or (getattr(names, "editable_username", ""),)
+        prefix = re.match(r"^@(\w+)[, !]+", text)
+        if prefix and prefix[1].casefold() in {name.casefold() for name in aliases if name}:
+            text = text[prefix.end():]
     if (not addressed or event.quoted or event.forwarded or event.automatic or
-            not STOP.search(event.text or "") or not audience.member(conn, event.key.chat_id, event.author_id)):
+            not do_not_contact(text, group=True) or not audience.member(conn, event.key.chat_id, event.author_id)):
         initiative.remember(conn, event)
         return False
     conn.execute("INSERT OR REPLACE INTO group_boundaries VALUES(?,?,?)", (*event.key.ids, time.time()))

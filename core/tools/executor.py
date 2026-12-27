@@ -8,6 +8,38 @@ from core.local_time import local_iso, now_local
 _MUTED_CHAT_ERROR = "Для этого чата действует мут. Выбери другой чат или дождись окончания мута."
 
 
+def note_allowed() -> bool:
+    from Mila_observatory.runtime import runtime_config
+    return runtime_config.get("tools", {}).get("send_message", True) is True
+
+
+def private_action_error(name, args, tools):
+    """Validate only the narrow JSON schema dialect advertised by this client."""
+    fn = next((t["function"] for t in tools if t.get("function", {}).get("name") == name), None)
+    if fn is None:
+        return "Тул сейчас недоступен."
+    schema = fn["parameters"]
+    props = schema.get("properties", {})
+    if not isinstance(args, dict) or set(args) - props.keys() or set(schema.get("required", ())) - args.keys():
+        return "Аргументы не соответствуют схеме инструмента."
+
+    def valid(value, rule):
+        kind = rule["type"]
+        if kind == "string":
+            return (isinstance(value, str) and len(value) <= rule.get("maxLength", 4096)
+                    and ("enum" not in rule or value in rule["enum"]))
+        if kind == "integer":
+            return type(value) is int and rule.get("minimum", -2**31) <= value <= rule.get("maximum", 2**31-1)
+        if kind == "array":
+            return isinstance(value, list) and all(valid(v, rule["items"]) for v in value)
+        return False
+
+    for key, value in args.items():
+        if not valid(value, props[key]) or (isinstance(value, str) and key != "note" and not value.strip()):
+            return "Аргументы не соответствуют схеме инструмента."
+    return None
+
+
 def get_tool_definitions(presence_state: str = "rest",
                          include_proactive: bool = False) -> List[Dict]:
     """Direct tools for the current state only.
@@ -28,23 +60,16 @@ def get_tool_definitions(presence_state: str = "rest",
     try:
         from Mila_observatory.runtime import runtime_config
         tools_enabled = runtime_config.get("tools", {})
-        search_enabled = tools_enabled.get("search_memory", True)
-        send_enabled = tools_enabled.get("send_message", True)
-        diary_enabled = tools_enabled.get("write_diary", True)
-        diary_update_enabled = tools_enabled.get("update_diary", True)
-        presence_enabled = tools_enabled.get("presence", True)
-        peek_enabled = tools_enabled.get("peek_recent", True)
-        inspect_enabled = tools_enabled.get("inspect_media", True)
-        mute_enabled = tools_enabled.get("mute_chat", True)
+        search_enabled = tools_enabled.get("search_memory", True) is True
+        send_enabled = tools_enabled.get("send_message", True) is True
+        diary_enabled = tools_enabled.get("write_diary", True) is True
+        diary_update_enabled = tools_enabled.get("update_diary", True) is True
+        presence_enabled = tools_enabled.get("presence", True) is True
+        peek_enabled = tools_enabled.get("peek_recent", True) is True
+        inspect_enabled = tools_enabled.get("inspect_media", True) is True
+        mute_enabled = tools_enabled.get("mute_chat", True) is True
     except ImportError:
-        search_enabled = True
-        send_enabled = True
-        diary_enabled = True
-        diary_update_enabled = True
-        presence_enabled = True
-        peek_enabled = True
-        inspect_enabled = True
-        mute_enabled = True
+        return []  # A configuration error does not grant model actions.
 
     state = presence_state or "rest"
     defs: List[Dict] = []
@@ -214,7 +239,7 @@ def get_tool_definitions(presence_state: str = "rest",
                         "type": "object",
                         "properties": {
                             "duration_minutes": {
-                                "type": "integer",
+                                "type": "integer", "minimum": 1, "maximum": 720,
                                 "description": "Minutes of sleep, e.g. 480",
                             },
                             "note": {"type": "string", "description": "Optional note"},
@@ -297,7 +322,7 @@ def get_tool_definitions(presence_state: str = "rest",
                     "type": "object",
                     "properties": {
                         "duration_minutes": {
-                            "type": "integer",
+                            "type": "integer", "minimum": 1, "maximum": 720,
                             "description": "Minutes of sleep, e.g. 480",
                         },
                         "note": {"type": "string", "description": "Optional note"},
@@ -328,7 +353,7 @@ def get_tool_definitions(presence_state: str = "rest",
                     "type": "object",
                     "properties": {
                         "limit_per_chat": {
-                            "type": "integer",
+                            "type": "integer", "minimum": 1,
                             "description": (
                                 f"Сколько последних сообщений взять из каждого чата "
                                 f"(по умолчанию {_default_peek}, ты можешь поставить своё)"
@@ -414,12 +439,15 @@ class ToolExecutor:
     async def execute_action(self, action: Dict) -> Dict:
         action_type = action.get("action_type", "")
         params = action.get("params", {})
+        self._offered_targets = action.get("_offered_targets")
         if not self.sandbox:
             from core.db import is_group_chat
             if is_group_chat(self.chat_id):
                 return {"type": action_type, "status": "error", "error": "Group grant required"}
 
         if action_type == "send_message":
+            if not note_allowed():
+                return {"type": action_type, "status": "error", "error": "Тул сейчас недоступен."}
             return await self._handle_send_message(params)
         elif action_type == "mute_chat":
             return self._handle_mute_chat(params)
@@ -468,9 +496,9 @@ class ToolExecutor:
         chat_id, error = self._resolve_target(params, allow_default=True)
         if error:
             return {"type": "send_message", "status": "error", "error": error}
-        from core.db import get_chat_mute_until
-        if get_chat_mute_until(chat_id) is not None:
-            return {"type": "send_message", "status": "error", "error": _MUTED_CHAT_ERROR}
+        from core.contact_boundary import permitted
+        if not permitted(chat_id):
+            return {"type": "send_message", "status": "error", "error": "Контакт сейчас недоступен."}
         return {
             "type": "send_message",
             "text": text,
@@ -511,7 +539,9 @@ class ToolExecutor:
         if supplied:
             raw = params.get("chat_alias") if "chat_alias" in params else params.get("chat_id")
             chat_id = resolve_chat_alias(raw) if isinstance(raw, str) else None
-            if not chat_id:
+            offered = getattr(self, "_offered_targets", None)
+            if (not chat_id or (offered is not None and
+                    offered.get(raw.strip().casefold()) != str(chat_id))):
                 return None, "Неизвестный или пустой алиас чата. Выбери алиас из уведомления или списка чатов."
             return chat_id, None
         if allow_default and self.chat_id not in (None, "", "proactive", "system"):
@@ -915,13 +945,14 @@ class ToolExecutor:
             return {"type": "enter_dialog", "status": "ignored"}
 
         from core.presence import enter_dialog
-        from core.db import get_chat_display_name, get_chat_mute_until
+        from core.db import get_chat_display_name
         chat_id, error = self._resolve_target(params)
         if error:
             return {"type": "enter_dialog", "status": "error",
                     "error": error}
-        if get_chat_mute_until(chat_id) is not None:
-            return {"type": "enter_dialog", "status": "error", "error": _MUTED_CHAT_ERROR}
+        from core.contact_boundary import permitted
+        if not permitted(chat_id):
+            return {"type": "enter_dialog", "status": "error", "error": "Контакт сейчас недоступен."}
         try:
             user_name = get_chat_display_name(chat_id)
         except Exception:
@@ -1046,8 +1077,8 @@ class ToolExecutor:
         if not isinstance(wanted, list):
             return {"type": "peek_recent_chats", "status": "error", "error": "chat_aliases должен быть списком."}
         if wanted:
-            from core.db import get_chat_mute_until, resolve_chat_alias
-            resolved = [resolve_chat_alias(x) if isinstance(x, str) else None for x in wanted]
+            from core.db import get_chat_mute_until
+            resolved = [self._resolve_target({"chat_alias": x})[0] for x in wanted]
             if not all(resolved):
                 return {"type": "peek_recent_chats", "status": "error",
                         "error": "Неизвестный алиас чата. Выбери алиасы из списка чатов."}
@@ -1152,7 +1183,7 @@ def notification_tools(alias: str, *, writable: bool) -> list[dict]:
          "note", flags.get("presence", True)),
         ("send_message", "Одна короткая записка без входа", "text", writable and flags.get("send_message", True)),
     ):
-        if enabled:
+        if enabled is True:
             result.append({"type": "function", "function": {
                 "name": name, "description": description,
                 "parameters": {

@@ -31,7 +31,7 @@ from core.pipeline_logs import PIPELINE_LOG_LIMIT, pipeline_log_files
 from core.action_journal import get_journal_context
 from core.delivery import TurnContext
 from core.llm.client import LLMClient, LLMRequestError
-from core.tools.executor import ToolExecutor, get_tool_definitions
+from core.tools.executor import ToolExecutor, get_tool_definitions, private_action_error
 from core.llm.persona import build_main_llm_system_prompt
 from core.llm.embeddings import EmbeddingClient
 from core.media import build_multimodal_parts, describe_message_content
@@ -97,7 +97,7 @@ def _get_presence_state() -> dict:
         from core.presence import get_presence
         return get_presence()
     except Exception:
-        return {"state": "rest", "focus_chat_id": None,
+        return {"_unavailable": True, "state": "rest", "focus_chat_id": None,
                 "focus_user_name": None, "note": "", "updated_at": None}
 
 
@@ -462,6 +462,7 @@ class ThinkPipeline:
                     media, default_chat_id=req_chat,
                 ))
 
+        offered_targets = {}
         if sandbox:
             # The sandbox has exactly one chat; showing real aliases would only
             # tempt Mila to write into chats that do not exist here.
@@ -470,9 +471,11 @@ class ThinkPipeline:
         else:
             try:
                 from core.db import get_available_chats
+                available = get_available_chats()
+                offered_targets = {c["alias"].casefold(): str(c["chat_id"]) for c in available}
                 chat_alias_lines = {
                     c["chat_id"]: f"- {c.get('chat_name') or 'Без имени'}: {c['alias']}"
-                    for c in get_available_chats()
+                    for c in available
                 }
             except Exception:
                 chat_alias_lines = {}
@@ -665,6 +668,27 @@ class ThinkPipeline:
 
             for action in actions:
                 name = action["action_type"]
+                # A model response is not a grant. Recheck both the offer and
+                # current settings at dispatch, after the awaited model call.
+                if not sandbox:
+                    from core.groups.attention import awake
+                    if not awake():
+                        yield {"kind": "silence", "reason": "sleep state changed"}
+                        return
+                if "error" not in action:
+                    live_defs = self._current_tool_defs(
+                        include_proactive=bool(enable_peek and proactive_block), state=state)
+                    error = (private_action_error(name, action["params"], tool_definitions)
+                             or private_action_error(name, action["params"], live_defs))
+                    if error:
+                        action["error"] = error
+                    elif not sandbox and turn is not None:
+                        # Keep using the frozen identity, never substitute a new focus.
+                        current = _get_presence_state()
+                        if current.get("_unavailable") or any(current.get(k) != presence.get(k) for k in
+                               ("state", "focus_chat_id", "focus_topic_id", "generation", "updated_at")):
+                            yield {"kind": "silence", "reason": "stale focus"}
+                            return
                 if "error" in action:
                     error = action["error"]
                     messages.append({"role": "system", "content": (
@@ -724,12 +748,15 @@ class ThinkPipeline:
                     if sandbox:
                         action_kwargs["sandbox"] = True
                         action_kwargs["sandbox_context"] = sandbox_context
+                    if not sandbox:
+                        # Resolver checks this server-side snapshot, never model-provided IDs.
+                        action["_offered_targets"] = offered_targets
                     executed = await self._execute_single_action(action, **action_kwargs)
                 atype = executed.get("type")
                 status = executed.get("status")
                 diary_action = atype in ("write_diary", "update_diary")
                 action_succeeded = status in ("written", "updated") if diary_action else status != "error"
-                if action_succeeded and not sandbox:
+                if action_succeeded and not sandbox and atype != "send_message":
                     get_needs_tracker().apply_action_effect(action.get("action_type"))
                 if turn is not None and status in ("switched", "muted") and executed.get("presence"):
                     turn.set_presence(executed["presence"])
@@ -822,7 +849,7 @@ class ThinkPipeline:
                             f"Decide in the new state now.{reason_line}"
                         )})
                     print("  [Presence switched → re-calling]")
-                    continue
+                    break  # Sibling calls were issued against the previous focus.
 
                 if atype == "send_message" and status == "ready":
                     if (executed.get("text") or "").strip():
@@ -1051,8 +1078,6 @@ class ThinkPipeline:
                     reply_chat_id = (turn.resolve_target() if turn is not None
                                      else req_chat) or ""
                     reply_via = "bubbles"
-                    if not sandbox:
-                        get_needs_tracker().apply_action_effect("send_message")
                     yield {"type": "reply", "texts": reply_texts, "text": reply_text,
                            "via": "bubbles"}
                     break
@@ -1072,7 +1097,7 @@ class ThinkPipeline:
                     break
                 elif kind == "silence":
                     silence_reason = step.get("reason", "")
-                    if not sandbox:
+                    if not sandbox and silence_reason not in ("stale focus", "sleep state changed"):
                         get_needs_tracker().apply_action_effect("silence")
                     yield {"type": "silence", "reason": silence_reason}
                     break

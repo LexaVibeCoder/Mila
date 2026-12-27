@@ -114,13 +114,13 @@ runtime_config.json (значение не null)  →  побеждает  →  
 | `MEDIA_DIR` | `data/media` | Локальный кэш медиа |
 | `MAX_MEDIA_MB` | `20` | Лимит скачивания одного файла |
 | `DAILY_REPORTS` | `data/daily reports` | Относительно корня проекта. Путь с пробелом нужно квотировать |
-| `MAX_CONTEXT_TOKENS` | `10000` | Сидирует `pipeline.max_context_tokens` |
+| `MAX_CONTEXT_TOKENS` | `40000` | Общий бюджет разговорного запроса (system + сообщения + инструменты + резерв ответа); сидирует `pipeline.max_context_tokens`. Для модели с меньшим окном явно уменьши этот лимит. |
 | `MAX_STM_MESSAGES` | `30` | Лимит `get_context()` по умолчанию |
 | `SIMILARITY_THRESHOLD_IMAGE` | `0.85` | Legacy |
 | `MAIN_LLM_THOUGHT_SENTENCES` | `3` | Legacy |
 | `LOG_DIR` | `logs` | Pipeline- и diary-логи. Относительно корня проекта |
 | `CONTEXT_DB_PATH` | `data/context_buffer.db` | |
-| `CONTEXT_MAX_TOKENS` | `30000` | Общий бюджет реплик и сводок в выборке. Дневное сжатие считает только реплики |
+| `CONTEXT_MAX_TOKENS` | `40000` | Общий бюджет реплик и сводок в выборке. Дневное сжатие считает только реплики |
 | `CONTEXT_SUMMARIZE_CHUNK_TOKENS` | `5000` | Сколько сжимать за раз |
 | `CONTEXT_MAX_MESSAGES` | `40` | Legacy |
 | `CONTEXT_SUMMARIZE_CHUNK` | `20` | Legacy |
@@ -233,7 +233,7 @@ OpenRouter с `/v1` не меняется.
     }
   },
   "pipeline": {
-    "max_context_tokens": 10000,
+    "max_context_tokens": 40000,
     "max_think_iterations": 7,
     "decay_lambda": 0.01,
     "forget_threshold": 0.3,

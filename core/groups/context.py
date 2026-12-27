@@ -21,7 +21,7 @@ from core.groups.liquid import CONVERSATION_GAP
 from core.groups.normalize import normalize, provisional_key
 from core.groups.tokens import count, encoded, shorten
 from core.llm.persona import build_acting_prompt, daily_memory, load_prompt
-from core.llm.turn_memory import with_memory
+from core.llm.turn_memory import context_budget, with_memory
 from core.local_time import local_zone
 from core.media import encode_media_part
 from core.media_context import FAMILY, FIRST_VIEW_TIMEOUT, LIMITS, MAX_AGE_MESSAGES, _get_analyzer
@@ -215,9 +215,8 @@ def build(conn, visit: Visit, through: int, me, *, tools=(), limit=None, descrip
         system = build_acting_prompt("groups/dialog", "groups/grounding")
     if memory is None:
         memory = daily_memory()
-    budget = (settings.MAX_CONTEXT_TOKENS - count(system) - count(encoded(tools))
-              - min(1024, settings.MAIN_LLM_MAX_TOKENS) - 128)
-    available = min(6000, budget)
+    budget = context_budget(system, tools, min(1024, settings.MAIN_LLM_MAX_TOKENS))
+    available = budget
     if limit is not None:
         available = min(available, limit)
     memory_cost = count(encoded({"private_memory": memory})) if memory else 0

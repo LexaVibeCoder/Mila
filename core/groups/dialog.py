@@ -7,11 +7,11 @@ import time
 import uuid
 from contextlib import closing
 
-from config import settings
 from core import db, delivery
 from core.groups import archive, attention, audience, budget, community, context, focus, inbox, recall, roster, turns
 from core.groups.tokens import count, encoded
 from core.llm.persona import load_prompt
+from core.llm.turn_memory import context_limit, message_cost
 from core.tools.executor import group_reply_tools, group_search_tools, group_visit_tools, single_action
 from core.needs.tracker import get_tracker
 
@@ -127,13 +127,21 @@ class Dialog:
                 return "forbidden_tool", {}
             tools = [t for t in tools if t["function"]["name"] != "search_memory"]
             hits = await self.recall.find(audience.Audience(data.visit.policy), args["source"], args["query"])
-            while hits and count(encoded(messages)) + count(encoded(tools)) + count(encoded(hits)) + 1400 > settings.MAX_CONTEXT_TOKENS:
+            def recall_packet():
+                return {"role": "user", "content": encoded({"recall": [row for _, _, row in hits]})}
+            def fits(extra):
+                return (sum(message_cost(m) for m in messages) + message_cost(extra)
+                        + count(encoded(tools)) + 1400 <= context_limit())
+            while hits and not fits(recall_packet()):
                 hits.pop()
+            packet = recall_packet()
+            if not fits(packet):
+                return "overload", {}
             data.lookups.extend((kind, key) for kind, key, _ in hits)
             with closing(db.get_conn()) as conn:
                 if not data.valid(conn) or not group_search_tools():
                     return "cancelled", {}
-            messages.append({"role": "user", "content": encoded({"recall": [row for _, _, row in hits]})})
+            messages.append(packet)
             answer = await budget.call(data.visit.policy, "main", request)
             choice, args = single_action(answer, tools)
         if choice == "unknown_ref":
@@ -143,7 +151,11 @@ class Dialog:
             tools = group_reply_tools(data.labels)
             if not tools:
                 return "forbidden_tool", {}
-            messages.append({"role": "user", "content": load_prompt("groups/refresh")})
+            repair = {"role": "user", "content": load_prompt("groups/refresh")}
+            if (sum(message_cost(m) for m in messages) + message_cost(repair)
+                    + count(encoded(tools)) + 1400 > context_limit()):
+                return "overload", {}
+            messages.append(repair)
             retry = await budget.call(data.visit.policy, "main", request)
             choice, args = single_action(retry, tools)
             if choice != "reply_in_group":

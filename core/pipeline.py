@@ -33,7 +33,7 @@ from core.delivery import TurnContext
 from core.llm.client import LLMClient, LLMRequestError
 from core.tools.executor import ToolExecutor, get_tool_definitions, private_action_error
 from core.llm.persona import build_main_llm_system_prompt, build_acting_prompt
-from core.llm.turn_memory import notice_messages, trim_private_history
+from core.llm.turn_memory import ContextBudgetExceeded, context_budget, notice_messages, trim_private_history
 from core.llm.embeddings import EmbeddingClient
 from core.media import build_multimodal_parts, describe_message_content
 from core.media_context import MEDIA_REJECTION, MediaContext
@@ -222,7 +222,10 @@ class ThinkPipeline:
         from core.tools.executor import single_action
 
         system = build_acting_prompt("groups/notice", "groups/grounding")
-        messages = notice_messages(system, preview, tools)
+        try:
+            messages = notice_messages(system, preview, tools)
+        except ContextBudgetExceeded:
+            return "overload", {}
 
         async def request(usage):
             return await turns.complete(notice.primary.policy, notice.attempts, messages, tools, usage)
@@ -534,7 +537,6 @@ class ThinkPipeline:
             memory = {}
             main_system_prompt = build_main_llm_system_prompt(
                 subject_for(focus_chat), memory_out=memory, **prompt_kwargs)
-            turn_messages = trim_private_history(messages, memory, removable, settings.CONTEXT_MAX_TOKENS)
             if chat_alias_lines:
                 main_system_prompt += "\n\n## Доступные чаты и алиасы\n" + "\n".join(chat_alias_lines.values())
             # Peek is proactive-only: keep reactive turns clean.
@@ -546,6 +548,9 @@ class ThinkPipeline:
             llm = self.main_llm
             temperature = llm.default_temperature
             max_tokens = 2048
+            history_limit = min(settings.CONTEXT_MAX_TOKENS,
+                                context_budget(main_system_prompt, tool_definitions, max_tokens))
+            turn_messages = trim_private_history(messages, memory, removable, history_limit)
             tool_choice = choice if tool_definitions else "none"
             request = {
                 "iteration": iteration,

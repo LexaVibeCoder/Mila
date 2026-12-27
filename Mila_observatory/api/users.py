@@ -436,6 +436,9 @@ async def list_user_memories(
     try:
         cur = conn.cursor()
         conds = ["user_id = ?"]
+        from core.db import TEST_FACT_ORIGIN, is_test_user_id
+        if is_test_user_id(user_id):
+            conds.append(TEST_FACT_ORIGIN)
         params: list = [user_id]
         if search:
             conds.append("content LIKE ?")
@@ -472,6 +475,11 @@ async def list_user_memories(
 @router.post("/api/users/{user_id}/memories", response_model=MemoryItem)
 async def create_user_memory(user_id: str, req: UserMemoryCreateRequest):
     """Manually add a memory about a user (goes through the same pipeline as auto-extracted ones)."""
+    from core.db import is_test_user_id
+    if is_test_user_id(user_id):
+        # Test sessions are deliberately not Telegram peers. The shared
+        # memory entry point enforces a configured synthetic identity.
+        return await create_memory(MemoryCreateRequest(user_id=user_id, **req.model_dump()))
     async with chat_activity(user_id):
         with closing(get_mila_conn()) as conn:
             if not peer_exists(conn, user_id):

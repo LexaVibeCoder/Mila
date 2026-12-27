@@ -798,10 +798,19 @@ def get_or_create_memory(user_id: str, content: str, importance: float = 0.5,
         # Unicode rules. Serialize lookup + insert across both processes.
         conn.create_function("memory_key", 1, _memory_key, deterministic=True)
         conn.execute("BEGIN IMMEDIATE")
+        # A fresh manually confirmed test fact must never resolve to a legacy
+        # row linked to a real chat/message. Preserve the old row and insert a
+        # clean one if no independently confirmed test fact exists yet.
+        origin_scope = (
+            f" AND {TEST_FACT_ORIGIN}"
+            if is_test_user_id(user_id) and not source_chat_id and not source_message_id
+            else ""
+        )
         existing = conn.execute(
             "SELECT mem_id,private_origin FROM memories WHERE user_id=? AND memory_key(content)=? "
-            "AND fact_status='current' AND (private_origin=1 OR ?=0) "
-            "ORDER BY private_origin DESC,rowid LIMIT 1", (user_id, key, staged),
+            "AND fact_status='current' AND (private_origin=1 OR ?=0)"
+            + origin_scope + " ORDER BY private_origin DESC,rowid LIMIT 1",
+            (user_id, key, staged),
         ).fetchone()
         if existing:
             if not existing["private_origin"]:
@@ -1124,6 +1133,19 @@ _LIVE_MEMORY_SCOPE = (
 )
 
 
+def is_test_user_id(user_id: str | None) -> bool:
+    return user_id == "test-user" or str(user_id or "").startswith("test-user:")
+
+
+# A manually inserted synthetic fact must not refer back to a real conversation.
+# Applies before ranking/LIMIT: even source metadata must not reach Test Chat.
+TEST_FACT_ORIGIN = "COALESCE(source_chat_id, '') = '' AND COALESCE(source_message_id, '') = ''"
+
+
+def _per_user_fact_scope(user_id: str) -> str:
+    return "memories.user_id=?" + (f" AND {TEST_FACT_ORIGIN}" if is_test_user_id(user_id) else "")
+
+
 def search_memories_like(user_id: str | None, query: str,
                         limit: int = 5, *, shared: bool = False) -> list[dict]:
     """Keyword fallback when embeddings/FAISS are unavailable (M9)."""
@@ -1139,7 +1161,7 @@ def search_memories_like(user_id: str | None, query: str,
         scope_sql = _LIVE_MEMORY_SCOPE
         params: list = []
     elif user_id is not None:
-        scope_sql = "memories.user_id=?"
+        scope_sql = _per_user_fact_scope(user_id)
         params = [str(user_id)]
     else:
         scope_sql = "memories.user_id IS NULL"
@@ -1180,7 +1202,7 @@ def search_memories_by_faiss_ids(faiss_ids: list[int], user_id: str | None = Non
         scope = ""
         params = list(faiss_ids)
         if user_id is not None:
-            scope = " AND memories.user_id=?"
+            scope = " AND " + _per_user_fact_scope(user_id)
             params.append(str(user_id))
         elif shared:
             scope = f" AND {_LIVE_MEMORY_SCOPE}"

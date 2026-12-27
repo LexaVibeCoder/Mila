@@ -170,6 +170,9 @@ async def get_memory(mem_id: str):
     d = db_get_memory(mem_id)
     if not d or not d.get('private_origin', 1) or d.get('fact_status', 'current') != 'current':
         raise HTTPException(status_code=404, detail="Memory not found")
+    from core.db import is_test_user_id
+    if is_test_user_id(d.get("user_id")) and (d.get("source_chat_id") or d.get("source_message_id")):
+        raise HTTPException(status_code=404, detail="Memory not found")
     return _to_item(d)
 
 
@@ -208,6 +211,14 @@ async def create_memory(req: MemoryCreateRequest):
     """
     if not req.content.strip():
         raise HTTPException(status_code=422, detail="Memory content must not be empty")
+    from core.db import is_test_user_id
+    synthetic = is_test_user_id(req.user_id)
+    if synthetic and req.source_chat_id:
+        raise HTTPException(status_code=422, detail="A test fact cannot reference a Telegram chat")
+    if synthetic:
+        from core.test_chat.store import has_memory_identity
+        if not has_memory_identity(req.user_id):
+            raise HTTPException(status_code=404, detail="Тестовый собеседник не найден.")
     indexer = get_indexer()
     requested_id = str(uuid.uuid4())
     mem_id, indexed = await indexer.add_memory(
@@ -221,7 +232,8 @@ async def create_memory(req: MemoryCreateRequest):
     )
     if mem_id == requested_id:
         add_event("memory_create",
-                  f"Memory created: {req.content[:50]}... (indexed={indexed})")
+                  (f"Test memory created (indexed={indexed})" if synthetic else
+                   f"Memory created: {req.content[:50]}... (indexed={indexed})"))
     return await get_memory(mem_id)
 
 

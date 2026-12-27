@@ -76,7 +76,7 @@ async def create_test_session(req: TestChatSessionCreateRequest | None = None):
         user_name=req.user_name if req else None,
         state=req.state if req else None,
     )
-    add_event("test_chat_create", f"Test chat '{session['title']}' created")
+    add_event("test_chat_create", f"Test chat {session['session_id'][:8]}... created")
     return TestChatSession(**session)
 
 

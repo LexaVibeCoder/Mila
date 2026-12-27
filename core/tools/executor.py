@@ -663,8 +663,9 @@ class ToolExecutor:
             context = self._duplicate_context()
         else:
             context = "[Nothing found in memory]"
-        print(f"[ToolExecutor] Search fallback=true, source=sqlite: '{query}' "
-              f"→ {len(results)} new, {len(raw_results) - len(results)} skipped ({reason})")
+        if not self.sandbox:
+            print(f"[ToolExecutor] Search fallback=true, source=sqlite: '{query}' "
+                  f"→ {len(results)} new, {len(raw_results) - len(results)} skipped ({reason})")
         return {
             "type": "search_memory",
             "query": query,
@@ -730,7 +731,8 @@ class ToolExecutor:
                     except Exception as e:
                         # Reranker is optional (model may not be installed);
                         # FAISS order is still a valid answer.
-                        print(f"[ToolExecutor] Reranker unavailable ({e}); using FAISS order")
+                        if not self.sandbox:
+                            print(f"[ToolExecutor] Reranker unavailable ({e}); using FAISS order")
                         results = [
                             {
                                 "content": m.get("content", ""),
@@ -745,8 +747,9 @@ class ToolExecutor:
                 raw_count = len(results)
                 results = self._only_new(results)
                 if results:
-                    print(f"[ToolExecutor] Search: '{query}' → "
-                          f"{len(results)} new, {raw_count - len(results)} skipped")
+                    if not self.sandbox:
+                        print(f"[ToolExecutor] Search: '{query}' → "
+                              f"{len(results)} new, {raw_count - len(results)} skipped")
                     return {
                         "type": "search_memory",
                         "query": query,
@@ -756,8 +759,9 @@ class ToolExecutor:
                         "source": "faiss",
                         "fallback": False,
                     }
-                print(f"[ToolExecutor] Search: '{query}' → "
-                      f"all {raw_count} results already in context")
+                if not self.sandbox:
+                    print(f"[ToolExecutor] Search: '{query}' → "
+                          f"all {raw_count} results already in context")
                 return {
                     "type": "search_memory",
                     "query": query,
@@ -773,12 +777,14 @@ class ToolExecutor:
             return self._sqlite_fallback(query, "no FAISS results")
 
         except Exception as e:
-            print(f"[ToolExecutor] Search error: {e}")
-            return self._sqlite_fallback(query, str(e))
+            if not self.sandbox:
+                print(f"[ToolExecutor] Search error: {e}")
+            return self._sqlite_fallback(query, "semantic search unavailable" if self.sandbox else str(e))
 
     async def _handle_silence(self, params: Dict) -> Dict:
         reason = params.get("reason", "")
-        print(f"[ToolExecutor] Silence: {reason}")
+        if not self.sandbox:
+            print(f"[ToolExecutor] Silence: {reason}")
         return {
             "type": "silence",
             "reason": reason,

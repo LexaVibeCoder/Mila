@@ -390,6 +390,7 @@ class ThinkPipeline:
           {"kind": "reply_tool", "action": executed send_message dict}
           {"kind": "silence", "reason": str}
         """
+        sandbox = sandbox or sandbox_context is not None
         req_user = request_user_id or self.user_id
         req_chat = request_chat_id or self.chat_id
         # Snapshot presence once for the whole turn (see docstring).
@@ -402,7 +403,7 @@ class ThinkPipeline:
         # turn are appended at the bottom as they happen; they enter the
         # journal block only on the next turn.
         try:
-            journal_context = get_journal_context()
+            journal_context = "" if sandbox else get_journal_context()
         except Exception as e:
             print(f"[Pipeline] journal read failed: {e}")
             journal_context = ""
@@ -461,10 +462,11 @@ class ThinkPipeline:
                     media, default_chat_id=req_chat,
                 ))
 
-        if sandbox_context is not None:
+        if sandbox:
             # The sandbox has exactly one chat; showing real aliases would only
             # tempt Mila to write into chats that do not exist here.
-            chat_alias_lines = {sandbox_context.chat_id: f"- {sandbox_context.user_name}: {sandbox_context.alias}"}
+            chat_alias_lines = ({sandbox_context.chat_id: f"- {sandbox_context.user_name}: {sandbox_context.alias}"}
+                                if sandbox_context else {})
         else:
             try:
                 from core.db import get_available_chats
@@ -502,6 +504,7 @@ class ThinkPipeline:
                 include_portraits=not (sandbox or sandbox_context is not None),
             )
             if sandbox:
+                prompt_kwargs["include_live_needs"] = False
                 # Test sessions keep their own dialogue history and diary.
                 prompt_kwargs["session_incoming_count"] = session_incoming_count
                 prompt_kwargs["diary_context_override"] = (
@@ -607,10 +610,10 @@ class ThinkPipeline:
             content = (response.get("thoughts", "") or "")
             tool_calls = response.get("tool_calls", None)
 
-            preview = content[:120].replace("\n", " ")
-            print(f"  Content: {preview}..." if preview else "  Content: <empty>")
-            if tool_calls:
-                for tc in tool_calls:
+            if not sandbox:
+                preview = content[:120].replace("\n", " ")
+                print(f"  Content: {preview}..." if preview else "  Content: <empty>")
+                for tc in tool_calls or ():
                     print(f"  → {tc.function.name}()")
 
             yield {
@@ -972,6 +975,7 @@ class ThinkPipeline:
         via the turn context (dialog focus or explicit note target).
         The proactive caller can defer writing the trace until delivery ends.
         """
+        sandbox = sandbox or sandbox_context is not None
         total_start = time.monotonic()
         req_user = request_user_id or self.user_id
         req_chat = request_chat_id or self.chat_id
@@ -1086,7 +1090,8 @@ class ThinkPipeline:
             else:
                 error_code = "pipeline_error"
                 failure_traceback = traceback.format_exc()
-            print(f"[Pipeline Error] {error}")
+            if not sandbox:
+                print(f"[Pipeline Error] {error}")
 
         elapsed = time.monotonic() - total_start
         result = {

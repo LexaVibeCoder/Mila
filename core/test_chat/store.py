@@ -125,6 +125,17 @@ def _connect():
         "CREATE INDEX IF NOT EXISTS idx_test_chat_diary_session "
         "ON test_chat_diary(session_id, entry_number)"
     )
+    # Historic assistant output/debug/diary may contain material from the old
+    # global prompt. Do not copy, parse or delete it on upgrade. New writes
+    # carry the explicit isolated scope; old user-authored text stays usable.
+    for table in ("test_chat_messages", "test_chat_diary"):
+        if not any(r["name"] == "isolated" for r in conn.execute(f"PRAGMA table_info({table})")):
+            try:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN isolated INTEGER NOT NULL DEFAULT 0")
+            except sqlite3.OperationalError as exc:
+                # A concurrent first request can finish the same migration.
+                if "duplicate column name" not in str(exc):
+                    raise
     # Backfill names/identities for rows created before user_name existed.
     rows = conn.execute(
         "SELECT session_id, user_id, user_name FROM test_chat_sessions"
@@ -144,7 +155,7 @@ def _connect():
 
 def _row_to_message(row: sqlite3.Row) -> dict:
     debug = None
-    raw = row["debug_json"]
+    raw = row["debug_json"] if row["isolated"] else None
     if raw:
         try:
             debug = json.loads(raw)
@@ -163,7 +174,7 @@ def _row_to_message(row: sqlite3.Row) -> dict:
 def _row_to_session(row: sqlite3.Row) -> dict:
     data = dict(row)
     data["user_name"] = normalize_user_name(data.get("user_name"))
-    data["user_id"] = data.get("user_id") or user_id_for_name(data["user_name"])
+    data["user_id"] = user_id_for_name(data["user_name"])
     data["alias"] = alias_for_name(data["user_name"])
     data["state"] = normalize_state(data.get("state"))
     data["message_count"] = int(data.get("message_count") or 0)
@@ -214,10 +225,10 @@ def _session_select() -> str:
     return """
         SELECT s.*,
                (SELECT COUNT(*) FROM test_chat_messages m
-                 WHERE m.session_id = s.session_id) AS message_count,
+                 WHERE m.session_id = s.session_id AND (m.role = 'user' OR m.isolated = 1)) AS message_count,
                (SELECT m.content FROM test_chat_messages m
                  WHERE m.session_id = s.session_id
-                   AND m.kind IN ('text', 'bubble')
+                   AND (m.role = 'user' OR m.isolated = 1) AND m.kind IN ('text', 'bubble')
                  ORDER BY m.id DESC LIMIT 1) AS preview
           FROM test_chat_sessions s
     """
@@ -231,6 +242,20 @@ def list_sessions() -> list[dict]:
             " ORDER BY s.updated_at DESC, s.rowid DESC"
         ).fetchall()
         return [_row_to_session(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def has_memory_identity(user_id: str) -> bool:
+    """Only a currently configured synthetic interlocutor can add test facts.
+
+    Existing test facts may outlive their sessions, but an arbitrary profile
+    row (or stale stored user_id) does not by itself authorize a test write.
+    """
+    conn = _connect()
+    try:
+        return any(user_id_for_name(r["user_name"]) == user_id
+                   for r in conn.execute("SELECT user_name FROM test_chat_sessions"))
     finally:
         conn.close()
 
@@ -346,8 +371,8 @@ def append_message(session_id: str, role: str, content: str,
     try:
         cur = conn.execute(
             "INSERT INTO test_chat_messages "
-            "(session_id, role, kind, content, debug_json, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
+            "(session_id, role, kind, content, debug_json, created_at, isolated) "
+            "VALUES (?, ?, ?, ?, ?, ?, 1)",
             (str(session_id), role, kind, content or "", debug_json, ts),
         )
         conn.execute(
@@ -370,7 +395,7 @@ def get_messages(session_id: str, limit: int = 1000, before_id: int | None = Non
     conn = _connect()
     try:
         rows = conn.execute(
-            f"SELECT * FROM test_chat_messages WHERE session_id = ?{cursor_clause} "
+            f"SELECT * FROM test_chat_messages WHERE session_id = ?{cursor_clause} AND (role = 'user' OR isolated = 1) "
             "ORDER BY id DESC LIMIT ?",
             (*params, int(limit)),
         ).fetchall()
@@ -389,7 +414,7 @@ def build_history(session_id: str) -> list[dict]:
     try:
         rows = conn.execute(
             "SELECT role, content, created_at FROM test_chat_messages "
-            "WHERE session_id = ? AND kind IN ('text', 'bubble') "
+            "WHERE session_id = ? AND (role = 'user' OR isolated = 1) AND kind IN ('text', 'bubble') "
             "ORDER BY id ASC",
             (str(session_id),),
         ).fetchall()
@@ -424,8 +449,8 @@ def add_diary_entry(session_id: str, content_md: str,
         next_num = int(row["next_num"]) if row else 1
         cur = conn.execute(
             "INSERT INTO test_chat_diary "
-            "(session_id, entry_number, content_md, category, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
+            "(session_id, entry_number, content_md, category, created_at, updated_at, isolated) "
+            "VALUES (?, ?, ?, ?, ?, ?, 1)",
             (str(session_id), next_num, content_md, category, ts, ts),
         )
         conn.execute(
@@ -453,13 +478,13 @@ def update_diary_entry(session_id: str, entry_id: int, content_md: str,
                 category = "day_entries"
             cur = conn.execute(
                 "UPDATE test_chat_diary SET content_md = ?, category = ?, "
-                "updated_at = ? WHERE id = ? AND session_id = ?",
+                "updated_at = ? WHERE id = ? AND session_id = ? AND isolated = 1",
                 (content_md, category, _now(), int(entry_id), str(session_id)),
             )
         else:
             cur = conn.execute(
                 "UPDATE test_chat_diary SET content_md = ?, updated_at = ? "
-                "WHERE id = ? AND session_id = ?",
+                "WHERE id = ? AND session_id = ? AND isolated = 1",
                 (content_md, _now(), int(entry_id), str(session_id)),
             )
         conn.commit()
@@ -485,7 +510,7 @@ def get_diary_entries(session_id: str) -> list[dict]:
     conn = _connect()
     try:
         rows = conn.execute(
-            "SELECT * FROM test_chat_diary WHERE session_id = ? "
+            "SELECT * FROM test_chat_diary WHERE session_id = ? AND isolated = 1 "
             "ORDER BY entry_number ASC",
             (str(session_id),),
         ).fetchall()

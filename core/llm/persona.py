@@ -186,7 +186,8 @@ def build_main_llm_system_prompt(user_id: str, chat_id: str = None, my_user_id: 
                                  notification_user_id: str | None = None,
                                  diary_context_override: str | None = None,
                                  session_incoming_count: int | None = None,
-                                 include_portraits: bool = True) -> str:
+                                 include_portraits: bool = True,
+                                 include_live_needs: bool = True) -> str:
     """Assemble the system prompt for one turn.
 
     ``presence`` is the turn snapshot (see core.delivery.TurnContext). When
@@ -214,10 +215,11 @@ def build_main_llm_system_prompt(user_id: str, chat_id: str = None, my_user_id: 
         pass
 
     needs_summary = ""
-    try:
-        needs_summary = get_needs_tracker().get_needs_summary()
-    except Exception:
-        pass
+    if include_live_needs:
+        try:
+            needs_summary = get_needs_tracker().get_needs_summary()
+        except Exception:
+            pass
 
     effective_chat_id = chat_id if chat_id not in ("proactive", "system") else None
     header_name = (presence or {}).get("user_name") or user_name
@@ -298,7 +300,8 @@ def build_main_llm_system_prompt(user_id: str, chat_id: str = None, my_user_id: 
 
     # Internal state (fatigue/boredom/social need) belongs with the state
     # blocks, before the action journal.
-    parts.append(needs_block)
+    if include_live_needs:
+        parts.append(needs_block)
 
     if journal_context is None:
         try:

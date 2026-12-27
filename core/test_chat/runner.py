@@ -11,9 +11,9 @@ import uuid
 from weakref import WeakValueDictionary
 
 from core.local_time import now_local
-from core.db import get_bot_user_id
 from core.delivery import TurnContext
-from core.memory.indexer import get_indexer
+from core.llm.embeddings import EmbeddingClient
+from core.test_chat.vectors import test_fact_vectors
 from core.pipeline import ThinkPipeline
 from core.test_chat import store
 from core.test_chat.context import SandboxContext
@@ -97,13 +97,11 @@ async def run_turn(session_id: str, text: str) -> dict:
         )
 
         try:
-            indexer = get_indexer()
             pipeline = ThinkPipeline(
-                text_memory=indexer.vector,
-                embedding_client=indexer.embedder,
+                text_memory=test_fact_vectors,
+                embedding_client=EmbeddingClient(),
                 user_id=session["user_id"],
                 chat_id=session["chat_id"],
-                my_user_id=get_bot_user_id(),
             )
             presence = _presence(session)
             turn = TurnContext(

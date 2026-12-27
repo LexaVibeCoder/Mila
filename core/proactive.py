@@ -96,7 +96,7 @@ def build_proactive_block(chats: list[dict]) -> str:
         "Ты хочешь кому-то написать. Это твоё собственное желание после тишины, "
         "а не ответ на уведомление.",
         "",
-        "Доступные чаты (от старых к свежим, свежие внизу):",
+        "Доступные личные чаты (от старых к свежим, свежие внизу):",
     ]
     for ch in chats:
         cid = ch.get("chat_id", "?")
@@ -105,7 +105,7 @@ def build_proactive_block(chats: list[dict]) -> str:
         if not alias:
             continue
         rel = format_relative_ru(ch.get("last_at"))
-        lines.append(f"Чат «{name}» (алиас: {alias}) — последнее сообщение {rel}")
+        lines.append(f"Личка · {alias} ({name}) — последнее сообщение {rel}")
     lines += [
         "",
         "Как действовать:",

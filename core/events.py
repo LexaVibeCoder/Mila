@@ -97,7 +97,7 @@ class Notification:
         who = self.sender_name or "Unknown"
         alias = get_chat_alias(self.chat_id) or "неизвестный чат"
         return (
-            f"[уведомление] чат {alias} ({who}): "
+            f"[уведомление] Личка · {alias} ({who}): "
             f"{self.placeholder_text() or '(без текста)'}"
         )
 

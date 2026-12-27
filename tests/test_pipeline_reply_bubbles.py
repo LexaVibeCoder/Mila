@@ -193,7 +193,7 @@ async def test_incoming_text_only_has_user_role(state, make_pipeline):
     assert "part-2" not in request["system_prompt"]
     notice = request["messages"][-1]
     assert notice["role"] == "user"
-    assert json.loads(notice["content"])["notification"] == {"chat_alias": "peer", "text": text}
+    assert json.loads(notice["content"])["notification"] == {"chat_alias": "peer", "chat_label": "Личка · peer", "text": text}
 
 
 @pytest.mark.parametrize("state", ["dialog", "rest", "working"])

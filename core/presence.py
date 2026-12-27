@@ -354,7 +354,8 @@ def format_state_block(current_chat_id: str | None = None,
         alias = p.get("chat_alias") or p.get("focus_chat_alias")
         if not alias and p.get("focus_chat_id"):
             alias = get_chat_alias(p["focus_chat_id"])
-        lines.append(f"Ты в диалоге с {focus} (алиас чата: {alias or 'неизвестен'}).")
+        kind = "Группа" if p.get("focus_topic_id") is not None else "Личка"
+        lines.append(f"Ты в диалоге с {focus} ({kind} · {alias or 'неизвестен'}).")
     elif state == "working":
         extra = f" ({p['note']})" if p.get("note") else ""
         lines.append(f"Ты занята своим делом{extra}.")
@@ -372,8 +373,8 @@ def format_state_block(current_chat_id: str | None = None,
         if state == "dialog" and str(p.get("focus_chat_id")) != str(current_chat_id):
             lines.append(
                 f"Это уведомление не из твоего диалога: пишет {who} "
-                f"(алиас чата: {alias})."
+                f"(Личка · {alias})."
             )
         else:
-            lines.append(f"Уведомление от {who} (алиас чата: {alias}).")
+            lines.append(f"Уведомление от {who} (Личка · {alias}).")
     return "\n".join(lines)

@@ -1,2 +1,2 @@
 Сейчас: {now}.
-Диалог: чат {chat_alias} с {user_name}.
+Диалог: Личка · {chat_alias} с {user_name}.

@@ -33,7 +33,8 @@ async def choose(bot, client, chat_id, user_id, text, snapshot, interrupted) -> 
         return False
     peer = db.get_user_display_name(user_id)
     system = build_acting_prompt("groups/private_notice")
-    preview = {"chat_alias": alias, "author": peer, "relationship": private_relationship(user_id),
+    preview = {"chat_alias": alias, "chat_label": f"Личка · {alias}",
+               "author": peer, "relationship": private_relationship(user_id),
                "text": shorten(text, 700)}
     with closing(db.get_conn()) as conn:
         portrait = get_portrait(conn, user_id)

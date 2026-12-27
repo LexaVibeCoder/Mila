@@ -211,7 +211,9 @@ async def review(controller, *, now=None):
                 if (controller.stopped or not attention.awake() or activity()["state"] != "rest"
                         or not all(_valid(conn, policy, r, time.time()) for r in rows)):
                     return False
-            preview = {"chat_alias": notice.alias, "group": shorten(route.title, 100),
+                from core.groups.schema import group_label
+                label = group_label(conn, key.chat_id, route.title)
+            preview = {"chat_alias": notice.alias, "chat_label": label, "group": shorten(route.title, 100),
                        "topic": shorten(route.topic_name, 70), "reason": "morning",
                        "missed": [{"at": datetime.fromtimestamp(r["sent"], local_zone()).isoformat(timespec="minutes"),
                                    "reason": r["reason"]} for r in rows]}

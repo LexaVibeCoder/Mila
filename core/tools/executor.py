@@ -1157,7 +1157,7 @@ class ToolExecutor:
                 else:
                     body = "(пока пусто)"
                 last = local_iso(ch.get("last_at") or "")[:16].replace("T", " ")
-                header = f"Чат «{cname}» (алиас: {alias})"
+                header = f"Личка · {alias} ({cname})"
                 if last:
                     header += f" — последнее сообщение {last}:"
                 else:

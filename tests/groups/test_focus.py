@@ -84,6 +84,7 @@ async def test_reverse_notification(database, bot, invitation, monkeypatch, deci
         assert "line-7" not in str(messages) and "alpha" not in str(messages)
         assert "private-line" in str(messages)
         packet = json.loads(messages[-1]["content"])
+        assert packet["chat_label"] == "Личка · private-chat"
         assert packet["relationship"] == private.private_relationship("201")
         assert packet["portrait"] == "sender-card"
         alias = packet["chat_alias"]

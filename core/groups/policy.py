@@ -242,3 +242,31 @@ def policy_for(key: ConversationKey, *, conn: sqlite3.Connection | None = None,
     return Policy(key, mode, f"{version}:{row['version']}", muted,
                   frozenset(options.providers if defaults.external else ()), options,
                   defaults.decision_model, int(row['auto_first_message'] or 0))
+
+
+def known_group_topics(conn):
+    """Only bound routes under active configuration; callers recheck per-topic policy."""
+    defaults, _ = group_defaults()
+    if defaults.mode != "active" or not defaults.external:
+        return []
+    return conn.execute("""
+        SELECT c.chat_id,t.topic_id,t.name,a.alias,c.chat_kind,p.telegram_group_id FROM chats c
+        JOIN group_profiles p USING(chat_id) JOIN group_topics t USING(chat_id)
+        JOIN chat_aliases a USING(chat_id) JOIN group_access g USING(chat_id)
+        WHERE c.chat_kind IN ('basic_group','supergroup','forum') AND g.mode='active'
+        AND NOT EXISTS (SELECT 1 FROM group_profiles n WHERE n.migrated_from=c.chat_id)
+        ORDER BY a.alias,t.topic_id
+    """).fetchall()
+
+
+def visible_group_aliases() -> list[str]:
+    """Known, active, main-authorized groups for private orientation only."""
+    with closing(db.get_conn()) as conn:
+        aliases = set()
+        for row in known_group_topics(conn):
+            if row["alias"] in aliases:
+                continue
+            policy = policy_for(ConversationKey(row["chat_id"], row["topic_id"]), conn=conn)
+            if policy and policy.active and policy.permits("main"):
+                aliases.add(row["alias"])
+        return sorted(aliases)

@@ -17,6 +17,7 @@ from core.events import GroupEvent
 from core.groups import audience, bookmarks, budget, community, inbox, models, plans, roster
 from core.groups.attention import awake, mentions_account
 from core.groups.focus import Visit
+from core.groups.schema import group_label
 from core.groups.liquid import CONVERSATION_GAP
 from core.groups.normalize import normalize, provisional_key
 from core.groups.tokens import count, encoded, shorten
@@ -144,7 +145,8 @@ def memory_header(conn, policy, ordered, grants):
         raise ContextChanged("route")
     summaries = plans.brief(conn, policy, grants)
     kind, initiative = community.effective(conn, policy)
-    return {"group": shorten(profile[0] or "", 100), "topic": shorten(profile[1], 70),
+    return {"chat_label": group_label(conn, policy.key.chat_id, profile[0]),
+            "group": shorten(profile[0] or "", 100), "topic": shorten(profile[1], 70),
             "type": kind, "initiative": initiative,
             "people": _cards(conn, policy, ordered, grants),
             "summaries": summaries}

@@ -164,7 +164,7 @@ def test_proactive_prompt_shows_selected_chat_alias(database, monkeypatch):
     monkeypatch.setattr(persona, "get_today_diary_context", lambda: "")
     monkeypatch.setattr(persona, "get_needs_tracker", lambda: SimpleNamespace(get_needs_summary=lambda: ""))
     prompt = persona.build_main_llm_system_prompt("proactive", "proactive")
-    assert "Диалог: чат алекс с Алекс." in prompt
+    assert "Диалог: Личка · алекс с Алекс." in prompt
     assert "10001" not in prompt
 
 
@@ -257,7 +257,7 @@ async def test_proactive_peek_then_enter_dialog_routes_real_chat(database, monke
             "diary": "alpha-diary", "journal": "alpha-journal"}
         assert "alpha-previous-line" not in call["system_prompt"]
     assert [m["role"] for m in calls[1]["messages"] if "alpha-previous-line" in m["content"]] == ["user"]
-    assert "Диалог: чат алекс с Алекс." in calls[-1]["system_prompt"]
+    assert "Диалог: Личка · алекс с Алекс." in calls[-1]["system_prompt"]
     assert "10001" not in json.dumps(calls, ensure_ascii=False)
 
 

@@ -51,6 +51,7 @@ async def test_sleep_closes_visit_and_one_compact_wake_notice(invitation, bot, d
     assert await morning.review(bot.groups)
     assert not await morning.review(bot.groups)
     messages, tools, _ = answer.await_args.args
+    assert json.loads(messages[-1]["content"])["chat_label"] == "Группа · alpha"
     assert len(json.loads(messages[-1]["content"])["missed"]) == morning.PER_TOPIC
     assert "synthetic-marker" not in str(messages)
     assert [t["function"]["name"] for t in tools] == ["enter_dialog"]

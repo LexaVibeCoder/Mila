@@ -10,6 +10,7 @@ from datetime import datetime
 from core import db
 from core.groups import audience, bookmarks, inbox, initiative, liquid, turns
 from core.groups.queue import focus_snapshot
+from core.groups.schema import group_label
 from core.groups.tokens import shorten
 from core.local_time import local_zone, now_local
 from core.needs.tracker import get_tracker
@@ -35,6 +36,7 @@ def preview(controller, notice, occupation: dict):
     signal = notice.primary
     event, route = signal.event, signal.route
     with controller.stores.open(signal.policy) as conn:
+        label = group_label(conn if signal.policy.active else None, notice.key.chat_id, route.title)
         thread = {s.event.message_id for s in notice.signals}
         lines = [s.event for s in notice.signals]
         # A later direct mention can outrank earlier merged signals. Count the
@@ -85,7 +87,7 @@ def preview(controller, notice, occupation: dict):
     extras = tuple(line for line in tail if not any(s.event == line for s in notice.signals))
     displayed = tuple(sorted((event, *tail), key=lambda e: e.seq))
     return replace(notice, clarifications=extras, displayed=displayed), {
-        "occupation": occupation, "chat_alias": notice.alias,
+        "occupation": occupation, "chat_alias": notice.alias, "chat_label": label,
         "group": shorten(route.title or "", 100), "topic": shorten(route.topic_name or "", 80),
         "reason": signal.reason, "new_count": len(new_ids), "ongoing": ongoing,
         "closeness": relationships.get("caller", "unknown"), "initiative": can_initiate,

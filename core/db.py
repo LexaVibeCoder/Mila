@@ -404,34 +404,38 @@ def get_chat_alias(chat_id: str) -> Optional[str]:
         if existing:
             return existing["alias"]
         conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute(
-            "SELECT c.chat_name, a.alias FROM chats c "
-            "LEFT JOIN chat_aliases a ON a.chat_id=c.chat_id WHERE c.chat_id=?",
-            (str(chat_id),),
-        ).fetchone()
-        if not row:
-            conn.rollback()
-            return None
-        if row["alias"]:
-            conn.commit()
-            return row["alias"]
-        name = row["chat_name"] or ""
-        if name in ("Unknown", "Личный чат"):
-            name = ""
-        base = normalize_chat_alias(name)[:32].strip("-") or "чат"
-        if base.isdecimal():
-            base = f"чат-{base}"
-        alias = base
-        suffix = 2
-        while conn.execute("SELECT 1 FROM chat_aliases WHERE alias=?", (alias,)).fetchone():
-            alias = f"{base}-{suffix}"
-            suffix += 1
-        conn.execute("INSERT INTO chat_aliases (alias, chat_id) VALUES (?, ?)",
-                     (alias, str(chat_id)))
+        alias = ensure_chat_alias(conn, chat_id)
         conn.commit()
         return alias
     finally:
         conn.close()
+
+
+def ensure_chat_alias(conn, chat_id: str) -> Optional[str]:
+    """Allocate within the caller's write transaction, without committing it."""
+    row = conn.execute(
+        "SELECT c.chat_name, a.alias FROM chats c "
+        "LEFT JOIN chat_aliases a ON a.chat_id=c.chat_id WHERE c.chat_id=?",
+        (str(chat_id),),
+    ).fetchone()
+    if not row:
+        return None
+    if row["alias"]:
+        return row["alias"]
+    name = row["chat_name"] or ""
+    if name in ("Unknown", "Личный чат"):
+        name = ""
+    base = normalize_chat_alias(name)[:32].strip("-") or "чат"
+    if base.isdecimal():
+        base = f"чат-{base}"
+    alias = base
+    suffix = 2
+    while conn.execute("SELECT 1 FROM chat_aliases WHERE alias=?", (alias,)).fetchone():
+        alias = f"{base}-{suffix}"
+        suffix += 1
+    conn.execute("INSERT INTO chat_aliases (alias, chat_id) VALUES (?, ?)",
+                 (alias, str(chat_id)))
+    return alias
 
 
 def is_group_chat(chat_id: str) -> bool:
@@ -1259,7 +1263,7 @@ def is_private_recipient(chat_id: str) -> bool:
 
 
 def get_available_chats() -> list[dict]:
-    """Return unmuted chats with resolvable aliases, including empty chats."""
+    """Return only eligible private routing targets, including empty chats."""
     conn = get_conn()
     try:
         rows = conn.execute(

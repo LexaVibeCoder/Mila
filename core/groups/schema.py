@@ -107,6 +107,8 @@ def bind_route(conn: sqlite3.Connection, route: GroupRoute) -> None:
         ON CONFLICT(chat_id) DO UPDATE SET chat_name=excluded.chat_name,
             chat_kind=excluded.chat_kind
     """, (chat, route.kind, route.title))
+    from core.db import ensure_chat_alias
+    ensure_chat_alias(conn, chat)
     conn.execute("""
         INSERT INTO group_profiles(chat_id, telegram_group_id, member_count, migrated_from)
         VALUES(?,?,?,?) ON CONFLICT(chat_id) DO UPDATE SET
@@ -121,3 +123,11 @@ def bind_route(conn: sqlite3.Connection, route: GroupRoute) -> None:
         INSERT INTO group_topics(chat_id, topic_id, name) VALUES(?,?,?)
         ON CONFLICT(chat_id, topic_id) DO UPDATE SET name=excluded.name
     """, (chat, topic, route.topic_name))
+
+
+def group_label(conn, chat_id: str, title: str = "") -> str:
+    """Display identity, not a notification route. Shadow uses only its route title."""
+    from core.groups.tokens import shorten
+
+    row = conn.execute("SELECT alias FROM chat_aliases WHERE chat_id=?", (chat_id,)).fetchone() if conn is not None else None
+    return "Группа · " + (row[0] if row else shorten(title or "без названия", 100))

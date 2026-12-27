@@ -302,7 +302,7 @@ class ThinkPipeline:
         # Sandbox snapshots carry their own alias (no chats row exists).
         alias = (presence.get("chat_alias") or presence.get("focus_chat_alias")
                  or get_chat_alias(chat_id or self.chat_id) or "неизвестный чат")
-        return json.dumps({"notification": {"chat_alias": alias, "text": last}},
+        return json.dumps({"notification": {"chat_alias": alias, "chat_label": f"Личка · {alias}", "text": last}},
                           ensure_ascii=False)
 
     @staticmethod
@@ -488,7 +488,7 @@ class ThinkPipeline:
         if sandbox:
             # The sandbox has exactly one chat; showing real aliases would only
             # tempt Mila to write into chats that do not exist here.
-            chat_alias_lines = ({sandbox_context.chat_id: f"- {sandbox_context.user_name}: {sandbox_context.alias}"}
+            chat_alias_lines = ({sandbox_context.chat_id: f"- Личка · {sandbox_context.alias} ({sandbox_context.user_name})"}
                                 if sandbox_context else {})
         else:
             try:
@@ -496,7 +496,7 @@ class ThinkPipeline:
                 available = get_available_chats()
                 offered_targets = {c["alias"].casefold(): str(c["chat_id"]) for c in available}
                 chat_alias_lines = {
-                    c["chat_id"]: f"- {c.get('chat_name') or 'Без имени'}: {c['alias']}"
+                    c["chat_id"]: f"- Личка · {c['alias']} ({c.get('chat_name') or 'Без имени'})"
                     for c in available
                 }
             except Exception:
@@ -538,13 +538,24 @@ class ThinkPipeline:
             main_system_prompt = build_main_llm_system_prompt(
                 subject_for(focus_chat), memory_out=memory, **prompt_kwargs)
             if chat_alias_lines:
-                main_system_prompt += "\n\n## Доступные чаты и алиасы\n" + "\n".join(chat_alias_lines.values())
+                main_system_prompt += "\n\n## Доступные личные чаты и алиасы\n" + "\n".join(chat_alias_lines.values())
             # Peek is proactive-only: keep reactive turns clean.
             # After enter_dialog the turn becomes dialog and peek drops out.
             tool_definitions = self._current_tool_defs(
                 include_proactive=bool(enable_peek and proactive_block),
                 state=state)
 
+            if not (sandbox or sandbox_context is not None):
+                try:
+                    from core.groups.policy import visible_group_aliases
+                    groups = visible_group_aliases()
+                except Exception:
+                    groups = []
+                if groups:
+                    main_system_prompt += ("\n\n## Группы (только для ориентации)\n"
+                                           + "\n".join(f"- Группа · {alias}" for alias in groups)
+                                           + "\nГрупповые разговоры идут отдельно, через групповые уведомления и инициативу. "
+                                             "Эти алиасы не цели инструментов лички.")
             llm = self.main_llm
             temperature = llm.default_temperature
             max_tokens = 2048

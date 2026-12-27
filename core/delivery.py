@@ -273,7 +273,7 @@ async def _check_route(controller, plan):
 # These are local routing and history fields, never participant-facing addresses.
 _GROUP_PROTOCOL = re.compile(
     r"""\b(?:group_[0-9a-f]{12}|u[0-9a-f]{10})\b|"""
-    r"""["'](?:at|by|ref|to|reply_to|mentions_me|message_ref|chat_alias|text_follows|gap_before|tool_calls)["']\s*:""",
+    r"""["'](?:at|by|ref|to|reply_to|mentions_me|message_ref|chat_alias|chat_label|topic_alias|text_follows|gap_before|tool_calls)["']\s*:""",
     re.IGNORECASE,
 )
 # A model's stage direction is neither a public reply nor a valid empty turn.

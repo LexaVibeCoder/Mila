@@ -58,7 +58,7 @@ class GroupContext:
     def valid(self, conn):
         """Check exact displayed revisions, including their retained parents."""
         return (self.visit.current(conn)
-                and (self.visit.anchor_id or self.visit.seen_seq or community.effective(conn, self.visit.policy)[1])
+                and (self.visit.anchor_id or not self.visit.initial or community.effective(conn, self.visit.policy)[1])
                 and all(audience.permits_original(conn, self.visit.policy, e) for e in self.seen)
                 and all(audience.allowed(conn, audience.Audience(self.visit.policy), kind, item)
                         for kind, item in self.permissions))
@@ -81,7 +81,7 @@ def _sources(conn, visit, through, me):
     rows = [e for e in inbox.timeline(conn, visit.key, through=through)
             if int(e.message_id) >= visit.policy.first_message and audience.permits_original(conn, visit.policy, e)]
     by_id = {row.message_id: row for row in rows}
-    initial = not visit.seen_seq
+    initial = visit.initial
     anchor = by_id.get(visit.anchor_id) if initial else None
     if initial and visit.anchor_id and not anchor:
         raise ContextChanged("invitation")
@@ -177,7 +177,7 @@ def _render(visit, rows, selected, new, header, descriptions, length, me):
             item["reply_to"] = speaker(parent)
         if mentions_account(event, me):
             item["mentions_me"] = True
-        if not visit.seen_seq and event.message_id == visit.anchor_id:
+        if visit.initial and event.message_id == visit.anchor_id:
             item["invitation"] = True
         if prev is not None and (event.sent-prev.sent > CONVERSATION_GAP or
                 indexes.get(event.message_id, -2) != indexes.get(prev.message_id, -2)+1):
@@ -219,13 +219,20 @@ def build(conn, visit: Visit, through: int, me, *, tools=(), limit=None, descrip
     priority = sorted(selected, key=lambda e: (e.message_id != visit.anchor_id, not _direct(e, me), -e.seq))
     grants = []
     header = memory_header(conn, visit.policy, priority, grants)
-    if not visit.anchor_id and not visit.seen_seq:
+    independent_entry = not visit.anchor_id and visit.initial
+    if independent_entry:
         if not header['initiative']:
             raise ContextChanged('initiative withdrawn')
         header['entry'] = 'Ты сама открыла группу. Старые реплики — контекст, не новые обращения. Можно написать свою мысль или промолчать.'
+        if not selected:
+            header['entry'] += ' Доступных реплик пока нет; не выдумывай разговор или обращения.'
     if system is None:
         system = build_acting_prompt("groups/dialog", "groups/grounding")
-    if memory is None:
+    if independent_entry:
+        # A self-selected handoff has no private initiating turn or contents
+        # of its daily journal/diary in the new group's initial request.
+        memory = {}
+    elif memory is None:
         memory = daily_memory()
     budget = context_budget(system, tools, min(1024, settings.MAIN_LLM_MAX_TOKENS))
     available = budget
@@ -235,12 +242,12 @@ def build(conn, visit: Visit, through: int, me, *, tools=(), limit=None, descrip
     length = 1200
     # Own receipts and service rows give context but cannot start another decision.
     fresh = tuple(e for e in fresh if e.candidate)
-    if visit.seen_seq and not fresh:
+    if not visit.initial and not fresh:
         # A participant may have withdrawn the only new line during the route lookup.
         # Do not let the previously answered tail trigger another read or generation.
         raise ContextChanged("no new input")
     new = {e.message_id for e in fresh}
-    while selected:
+    while selected or independent_entry:
         messages, labels = _render(visit, rows, selected, new, header, descriptions or {}, length, me)
         cost = sum(count(m["content"]) + 10 for m in messages)
         if cost <= available and (cost + memory_cost <= budget
@@ -270,7 +277,7 @@ def build(conn, visit: Visit, through: int, me, *, tools=(), limit=None, descrip
 async def _fetch_parents(controller, visit, through):
     """One bounded lookup on entry. Backfilled originals cannot trigger a new turn."""
     with closing(db.get_conn()) as conn, conn:
-        if not visit.current(conn) or visit.seen_seq:
+        if not visit.current(conn) or not visit.initial:
             return
         rows, selected, _, _, _ = _sources(conn, visit, through, controller.bot.me)
         known = {e.message_id for e in [*rows, *selected]}
@@ -334,10 +341,10 @@ async def describe(controller, visit, event):
 
 async def prepare(controller, visit, through, *, tools=()) -> GroupContext:
     """Resolve missing parents once, then optionally inspect a bounded selected subset."""
-    if not visit.seen_seq and visit.anchor_id:
+    if visit.initial and visit.anchor_id:
         await _fetch_parents(controller, visit, through)
     snapshot = {"system": build_acting_prompt("groups/dialog", "groups/grounding"),
-                "memory": daily_memory()}
+                "memory": {} if visit.initial and not visit.anchor_id else daily_memory()}
     with closing(db.get_conn()) as conn:
         if callable(tools):
             # Reserve space for all possible labels and one repair hint before choosing media.

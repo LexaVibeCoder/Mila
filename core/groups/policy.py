@@ -317,7 +317,7 @@ def known_group_topics(conn):
     if defaults.mode != "active" or not defaults.external:
         return []
     return conn.execute("""
-        SELECT c.chat_id,t.topic_id,t.name,a.alias,c.chat_kind,p.telegram_group_id FROM chats c
+        SELECT c.chat_id,t.topic_id,t.name,a.alias,c.chat_kind,p.telegram_group_id,c.chat_name FROM chats c
         JOIN group_profiles p USING(chat_id) JOIN group_topics t USING(chat_id)
         JOIN chat_aliases a USING(chat_id) JOIN group_access g USING(chat_id)
         WHERE c.chat_kind IN ('basic_group','supergroup','forum') AND g.mode='active' AND g.removed_at IS NULL

@@ -104,9 +104,7 @@ def journal_id(turn_id):
     return uuid.uuid5(uuid.NAMESPACE_OID, "group-turn:" + turn_id).hex
 
 
-def record(signal, stage, reason, *, turn_id=None):
-    """Allow only known reason codes, even for an unexpected provider response."""
-    policy = signal.policy
+def _record(policy, trace_id, stage, reason, *, turn_id=None):
     if stage not in STAGES:
         return
     reason = reason if reason in CODES else "error"
@@ -118,11 +116,21 @@ def record(signal, stage, reason, *, turn_id=None):
                 SELECT ?,?,?,?,?,?,?,?,? WHERE EXISTS (
                     SELECT 1 FROM group_access WHERE chat_id=?
                 )
-            """, (trace(signal), time.time(), *policy.key.ids, policy.mode, policy.version,
+            """, (trace_id, time.time(), *policy.key.ids, policy.mode, policy.version,
                   stage, reason, key, policy.key.chat_id))
     except sqlite3.Error:
         # Diagnostics must not cause another attempt at an external action.
         return
+
+
+def record(signal, stage, reason, *, turn_id=None):
+    """Allow only known reason codes, even for an unexpected provider response."""
+    return _record(signal.policy, trace(signal), stage, reason, turn_id=turn_id)
+
+
+def record_selected(policy, stage, reason, *, turn_id):
+    """An independently opened empty topic has a turn, not an invented event."""
+    return _record(policy, journal_id(turn_id), stage, reason, turn_id=turn_id)
 
 
 def finish_waiting(conn, chat_id, *, reason="cancelled", topic_id=None):

@@ -295,6 +295,11 @@ async def test_own_outgoing_does_not_reopen_group(autonomous, bot, database, mon
         inbox.accept(database,GroupEvent(key,'9','101',int(time.time()),'forwarded',forwarded=True))
     assert not selection.selectable()
     with database:
+        inbox.accept(database,GroupEvent(key,'7','101',123,'edited old message',version=1))
+    assert not selection.selectable()  # a correction is not a new original
+    ended = database.execute('SELECT ended FROM group_visits WHERE generation=?',(visit.generation,)).fetchone()[0]
+    assert selection.entry_available(database, visit.policy, now=ended+selection.REENTRY_COOLDOWN)
+    with database:
         inbox.accept(database,GroupEvent(key,'10','101',int(time.time()),'new human'))
     assert selection.choose(selection.selectable(),'alpha').policy.key==key
 
@@ -360,3 +365,126 @@ async def test_mixed_group_and_private_actions_never_execute(autonomous, bot, da
     execute.assert_not_awaited()
     assert events[-1]=={'kind':'silence','reason':'conflicting group actions'}
     assert focus.active() is None
+
+
+@pytest.fixture
+def empty_allowed_group(enabled, database):
+    # Six Unicode/ZWJ/variation-selector glyphs; only the permanent alias
+    # is actionable, not a title or a normalization of a competing title.
+    key = ConversationKey('-20', '0')
+    route = GroupRoute(key, 'basic_group', '2020', '🦊 Кот 👩‍💻 ❤️ 🚀', '', True)
+    with database:
+        bind_route(database, route)
+    configure_group(key.chat_id, GroupOptions(mode='active', topics=['0'], providers=['main'], initiative=True))
+    return route
+
+
+async def test_active_private_dialog_can_handoff_to_empty_group(empty_allowed_group, bot, database, monkeypatch):
+    from core import presence
+    from core.groups import selection, roster
+    route = empty_allowed_group
+    # Similar displayed title stays a distinct exact permanent alias.
+    other = GroupRoute(ConversationKey('-21'), 'basic_group', '2021', '🐱 Кот ❤️')
+    with database:
+        bind_route(database, other)
+    assert db.get_chat_alias(route.key.chat_id) == 'кот'
+    assert db.get_chat_alias(other.key.chat_id) == 'кот-2'
+    assert selection.choose(selection.selectable(), route.title) is None
+    assert selection.choose(selection.selectable(), 'кот-2') is None  # not enabled
+    configure_group(other.key.chat_id, GroupOptions(mode='active', topics=['0'], providers=['main'], initiative=True))
+    choices = selection.selectable()
+    assert selection.choose(choices, 'кот').policy.key == route.key
+    assert selection.choose(choices, 'кот-2').policy.key == other.key
+    assert selection.choose(choices, 'Кот') is None  # no ambiguous title normalization
+    assert db.resolve_chat_alias('кот') is None                    # private resolver unchanged
+    db.ensure_chat_exists('201', 'Private Alice')
+    before = presence.enter_dialog('201', 'Private Alice')
+    monkeypatch.setattr(roster, 'resolve_route', AsyncMock(return_value=route))
+    calls = []
+    class FakeLLM:
+        default_temperature = .7
+        async def generate(self, **kwargs):
+            calls.append(kwargs)
+            tool = SimpleNamespace(function=SimpleNamespace(name='enter_group', arguments=json.dumps({'chat_alias':'кот'})))
+            return {'thoughts':'PRIVATE-CANARY', 'tool_calls':[tool], 'finish_reason':'tool_calls'}
+    monkeypatch.setattr(ThinkPipeline, 'main_llm', property(lambda self: FakeLLM()))
+    monkeypatch.setattr(persona, 'get_today_diary_context', lambda: '')
+    pipeline = ThinkPipeline(None, None, '201', '201')
+    pipeline.group_controller = bot.groups
+    monkeypatch.setattr(pipeline, '_attach_media', lambda messages, *a, **k: messages)
+    turn = TurnContext('private-switch','201','201',presence=before)
+    async with bot.messages.turn_lock:
+        events = [event async for event in pipeline._run_stream('PRIVATE-CANARY', [{'role':'user','content':'PRIVATE-CANARY'}], None, turn=turn)]
+    assert len(calls) == 1
+    assert any(t['function']['name']=='enter_group' for t in calls[0]['tools'])
+    assert 'Группа · кот' in calls[0]['system_prompt']
+    visit = focus.active()
+    assert visit and visit.key == route.key and visit.generation == before['generation']+1
+    assert turn.resolve_target() is None and turn.presence['focus_topic_id']=='0'
+    assert events[-1] == {'kind':'silence','reason':'group handoff'}
+    assert not any(e['kind'].startswith('reply') for e in events)
+    group = context.build(database, visit, 0, bot.me, memory={'journal':'PRIVATE-CANARY'})
+    packet = json.loads(group.messages[1]['content'])
+    assert 'Доступных реплик пока нет' in packet['entry']
+    assert group.new == group.seen == () and not group.labels
+    assert 'PRIVATE-CANARY' not in str(group.messages)
+
+
+async def test_empty_group_initial_turn_commits_once(empty_allowed_group, bot, database, monkeypatch):
+    from core.groups import selection, roster, freshness
+    from core.groups.queue import focus_snapshot
+    from core.delivery import TurnContext, _permitted
+    route = empty_allowed_group
+    choice = selection.choose(selection.selectable(),'кот')
+    assert choice and choice.through == 0
+    monkeypatch.setattr(roster,'resolve_route',AsyncMock(return_value=route))
+    monkeypatch.setattr(bot,'mark_group_read',AsyncMock(return_value=False))
+    async with bot.messages.turn_lock:
+        visit = await bot.groups.enter_selected(choice,focus_snapshot(),dict(bot.messages._revisions))
+    assert visit and visit.initial and visit.entry_seq == visit.seen_seq == 0
+    generate = AsyncMock(return_value=('silence',{}))
+    monkeypatch.setattr(bot.groups.dialog,'generate',generate)
+    assert await bot.groups.dialog.step() == 0
+    current = focus.active()
+    assert current and current.initial_done and not current.initial and current.seen_seq == 0
+    assert await bot.groups.dialog.step() is None
+    assert generate.await_count == 1
+    assert database.execute('SELECT count(*) FROM group_inbox WHERE chat_id=?',(route.key.chat_id,)).fetchone()[0]==0
+    assert database.execute("SELECT 1 FROM group_log WHERE chat_id=? AND stage='turn' AND reason='silence'",(route.key.chat_id,)).fetchone()
+    # The initial general message grant is not fabricated as a reply to a caller.
+    shown = generate.await_args.args[0]
+    plan = TurnContext.for_group(shown, route).group_plan('plain_text',{'text':'synthetic general message'})
+    assert plan and not plan.parent and _permitted(bot.groups,plan) and freshness.conflict(database,plan,bot.me) is None
+    focus.leave(current.generation,'enter_rest')
+    assert selection.choose(selection.selectable(),'кот') is None
+    ended = database.execute('SELECT ended FROM group_visits WHERE generation=?',(current.generation,)).fetchone()[0]
+    assert selection.entry_available(database, current.policy,now=ended+selection.REENTRY_COOLDOWN)
+
+
+async def test_private_switch_rechecks_focus_and_guard(empty_allowed_group, bot, database, monkeypatch):
+    from core import presence
+    from core.groups import selection, roster
+    from core.groups.queue import focus_snapshot
+    route = empty_allowed_group
+    choice = selection.choose(selection.selectable(),'кот')
+    db.ensure_chat_exists('201','Private Alice')
+    db.ensure_chat_exists('202','Private Bob')
+    presence.enter_dialog('201')
+    initial = focus_snapshot()
+    async def switched(*args):
+        presence.enter_dialog('202')
+        return route
+    monkeypatch.setattr(roster,'resolve_route',switched)
+    async with bot.messages.turn_lock:
+        assert await bot.groups.enter_selected(choice,initial,dict(bot.messages._revisions),from_private=True) is None
+    assert not focus.active() and focus_snapshot()[0]=='202'
+    allowed = {'ok': True}
+    before = focus_snapshot()
+    async def revoked(*args):
+        allowed['ok'] = False
+        return route
+    monkeypatch.setattr(roster, 'resolve_route', revoked)
+    async with bot.messages.turn_lock:
+        assert await bot.groups.enter_selected(choice,before,dict(bot.messages._revisions),from_private=True,
+                                               guard=lambda: allowed['ok']) is None
+    assert focus_snapshot() == before and not focus.active()

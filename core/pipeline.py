@@ -486,8 +486,7 @@ class ThinkPipeline:
                 ))
 
         offered_targets = {}
-        group_controller = getattr(self, "group_controller", None) if (not sandbox and turn is not None and turn.proactive
-                                                     and proactive_block and state == 'rest') else None
+        group_controller = getattr(self, "group_controller", None) if (not sandbox and turn is not None) else None
         group_revisions = dict(group_controller.bot.messages._revisions) if group_controller else {}
         if sandbox:
             # The sandbox has exactly one chat; showing real aliases would only
@@ -550,7 +549,15 @@ class ThinkPipeline:
                 state=state)
 
             group_offers, group_tools = {}, []
-            if group_controller and state == 'rest':
+            group_from_private = False
+            if group_controller and state == 'dialog' and focus_chat and presence.get('focus_topic_id') is None:
+                # This pipeline never opens one group from another group's
+                # conversation. A positive persisted private identity is required.
+                from core.db import is_private_recipient
+                group_from_private = is_private_recipient(focus_chat)
+            group_scope = bool(group_controller and (group_from_private or
+                               state == 'rest' and turn.proactive and proactive_block))
+            if group_scope:
                 from core.groups import selection
                 group_offers = selection.selectable()
                 group_tools = selection.tools(group_offers)
@@ -559,7 +566,8 @@ class ThinkPipeline:
                     main_system_prompt += ("\n\n## Можно самой открыть одну группу через enter_group\n"
                                            + selection.describe(group_offers)
                                            + "\nДля форума выбери тему по topic_alias, если тем несколько. "
-                                             "Группа откроется отдельным ходом; не отправляй личные записки по её алиасу.")
+                                             "Используй enter_group, а не enter_dialog или send_message, с точным chat_alias. "
+                                             "Группа откроется отдельным ходом, прежний личный диалог закончится.")
             if not (sandbox or sandbox_context is not None):
                 try:
                     from core.groups.policy import visible_group_aliases
@@ -734,7 +742,7 @@ class ThinkPipeline:
                 if "error" not in action:
                     live_defs = self._current_tool_defs(
                         include_proactive=bool(enable_peek and proactive_block), state=state)
-                    if group_controller and name == 'enter_group' and state == 'rest':
+                    if group_scope and name == 'enter_group':
                         live_defs += selection.tools(group_offers)
                     error = (private_action_error(name, action["params"], tool_definitions)
                              or private_action_error(name, action["params"], live_defs))
@@ -747,6 +755,10 @@ class ThinkPipeline:
                                ("state", "focus_chat_id", "focus_topic_id", "generation", "updated_at")):
                             yield {"kind": "silence", "reason": "stale focus"}
                             return
+                    if ('error' not in action and name == 'enter_dialog' and group_tools
+                            and isinstance(action['params'].get('chat_alias'), str)
+                            and action['params']['chat_alias'] in group_offers):
+                        action['error'] = 'Это группа. Для неё вызови enter_group с точным chat_alias (и topic_alias для нескольких тем).'
                 if "error" in action:
                     error = action["error"]
                     messages.append({"role": "system", "content": (
@@ -767,11 +779,12 @@ class ThinkPipeline:
 
                 if name == 'enter_group':
                     params = action['params']
-                    picked = selection.choose(group_offers, params['chat_alias'], params.get('topic_alias')) if group_controller else None
+                    picked = selection.choose(group_offers, params['chat_alias'], params.get('topic_alias')) if group_scope else None
                     # One destination only. No private action or send is paired with an autonomous group entry.
                     if len(actions) == 1 and picked and turn.originals_current():
                         expected = (presence.get('focus_chat_id'),presence.get('focus_topic_id'),presence.get('generation'))
-                        visit = await group_controller.enter_selected(picked, expected, group_revisions)
+                        visit = await group_controller.enter_selected(picked, expected, group_revisions,
+                                    from_private=group_from_private, guard=turn.originals_current)
                         if visit:
                             changed = _get_presence_state()
                             if (changed.get('focus_chat_id'),changed.get('focus_topic_id'),changed.get('generation')) == visit.snapshot:

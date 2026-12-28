@@ -27,7 +27,7 @@ def install(conn):
     """)
     from core.groups.schema import add_columns
     add_columns(conn, "group_visits", fetched="INTEGER NOT NULL DEFAULT 0", exit_seq="INTEGER",
-                routed="INTEGER NOT NULL DEFAULT 0")
+                routed="INTEGER NOT NULL DEFAULT 0", initial_done="INTEGER NOT NULL DEFAULT 0")
     presence._ensure_table(conn)
 
 
@@ -41,6 +41,13 @@ class Visit:
     entry_seq: int
     seen_seq: int
     last_contact: float | None
+    initial_done: bool = False
+
+    @property
+    def initial(self):
+        # Older visits already had a positive seen frontier after the initial
+        # turn. An empty topic requires a distinct durable completion marker.
+        return not self.seen_seq and not self.initial_done
 
     @property
     def key(self):
@@ -71,7 +78,7 @@ def active(conn=None) -> Visit | None:
             policy = policy_for(ConversationKey(row["chat_id"], row["topic_id"]), conn=current)
             if policy and policy.active and policy.version == row["policy_version"]:
                 return Visit(policy, row["generation"], row["started"], row["renew_at"], row["anchor_id"],
-                             row["entry_seq"], row["seen_seq"], row["last_contact"])
+                             row["entry_seq"], row["seen_seq"], row["last_contact"], bool(row["initial_done"]))
     return None
 
 
@@ -135,8 +142,8 @@ def enter(controller, notice) -> Visit | None:
     return visit
 
 
-def enter_selected(controller, choice, route, expected):
-    """Atomically open one chosen group while still resting on the offered snapshot."""
+def enter_selected(controller, choice, route, expected, *, from_private=False):
+    """Atomically open a chosen group from rest or its exact private focus snapshot."""
     from core.groups import attention, audience, selection
     from core.groups.policy import known_group_topics
     from core.tools.executor import group_speech_allowed
@@ -150,22 +157,23 @@ def enter_selected(controller, choice, route, expected):
     with closing(db.get_conn()) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT state,focus_chat_id,focus_topic_id,generation FROM presence_state WHERE id=1").fetchone()
-        if not row or row[0] != 'rest' or tuple(row)[1:] != expected or expected[:2] != (None,None):
+        if not row or tuple(row)[1:] != expected:
+            return None
+        private_switch = bool(from_private and row[0] == 'dialog' and row[1] and row[2] is None
+                              and conn.execute("SELECT 1 FROM chats WHERE chat_id=? AND chat_kind='private'",
+                                               (row[1],)).fetchone())
+        resting = row[0] == 'rest' and expected[:2] == (None,None) and not from_private
+        if not (resting or private_switch):
             return None
         if (not policy.current(conn=conn) or not selection.allowed(conn, policy)
-                or selection.pending_notice(conn, key) or inbox.boundary(conn, key) != choice.through):
+                or not selection.entry_available(conn, policy) or inbox.boundary(conn, key) != choice.through):
             return None
         if not any((r['chat_id'],r['topic_id'],r['alias'],r['chat_kind'],r['telegram_group_id']) ==
                    (*key.ids,choice.alias,choice.kind,choice.telegram_group_id) for r in known_group_topics(conn)):
             return None
-        human_seq = selection.fresh_human_source(conn,policy)
-        if not human_seq:
-            return None
         # Only previously admitted, audience-current originals; do not hydrate history here.
         rows = [e for e in inbox.timeline(conn,key,through=choice.through,limit=25)
                 if audience.permits_original(conn,policy,e) and int(e.message_id)>=policy.first_message]
-        if not any(e.seq == human_seq and e.candidate and not e.forwarded and not e.quoted for e in rows):
-            return None
         if conn.execute("SELECT 1 FROM sqlite_master WHERE name='sleep_state'").fetchone():
             sleep = conn.execute("SELECT state FROM sleep_state WHERE id=1").fetchone()
             if sleep and sleep[0] != 'awake':

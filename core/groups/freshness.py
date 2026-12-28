@@ -24,7 +24,26 @@ def target(plan, me):
 def conflict(conn, plan, me):
     """A missing target is terminal. A correction can request one fresh decision."""
     recipient = target(plan, me)
-    if not recipient or attention.blocked(recipient.author_id):
+    if not recipient:
+        # A self-selected initial visit may speak to the group as a whole even
+        # if no participant has posted a readable message. Never invent a
+        # caller or use this as a fallback for a notice/native reply. The
+        # ordinary policy/route/initiative/budget checks still run in delivery.
+        entry = conn.execute("""
+            SELECT 1 FROM group_visits WHERE generation=? AND chat_id=? AND topic_id=?
+            AND anchor_id='' AND entry_seq=? AND seen_seq=? AND initial_done=1 AND ended IS NULL
+        """, (plan.focus[2], *plan.key.ids, plan.through, plan.through)).fetchone()
+        if plan.notice or plan.parent or plan.via != 'dialog' or not entry:
+            return 'cancelled'
+        for event in inbox.timeline(conn, plan.key, after=plan.through):
+            if event.outgoing and event.author_kind == 'self':
+                if not conn.execute("SELECT 1 FROM group_sends WHERE turn_id=? AND confirmed_id=?",
+                                    (plan.turn_id, event.message_id)).fetchone():
+                    return 'cancelled'
+            elif event.author_kind in ('unknown', 'user') and not event.automatic and not event.service:
+                return 'rebuild'
+        return None
+    if attention.blocked(recipient.author_id):
         return "cancelled"
     by_id = {e.message_id: e for e in plan.seen}
     thread = {recipient.message_id}

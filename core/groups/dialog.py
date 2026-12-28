@@ -8,7 +8,7 @@ import uuid
 from contextlib import closing
 
 from core import db, delivery
-from core.groups import archive, attention, audience, budget, community, context, focus, inbox, recall, roster, turns
+from core.groups import archive, attention, audience, audit, budget, community, context, focus, inbox, recall, roster, turns
 from core.groups.tokens import count, encoded
 from core.llm.persona import load_prompt
 from core.llm.turn_memory import context_limit, message_cost
@@ -43,7 +43,7 @@ def pending(conn, visit):
 
 def schedule(visit, events, me, now) -> tuple[float | None, int]:
     """Return seconds to wait and an immutable upper bound for the next turn."""
-    if not visit.seen_seq:
+    if visit.initial:
         return 0, visit.entry_seq
     speakers = [e for e in events if e.candidate]
     if not speakers:
@@ -60,8 +60,9 @@ def commit_read(conn, data: context.GroupContext, now, me) -> bool:
     if not data.valid(conn) or not attention.awake():
         return False
     won = conn.execute("""
-        UPDATE group_visits SET seen_seq=? WHERE generation=? AND seen_seq=? AND ended IS NULL
-    """, (data.through, data.visit.generation, data.visit.seen_seq)).rowcount
+        UPDATE group_visits SET seen_seq=?,initial_done=1
+        WHERE generation=? AND seen_seq=? AND initial_done=? AND ended IS NULL
+    """, (data.through, data.visit.generation, data.visit.seen_seq, int(data.visit.initial_done))).rowcount
     if not won:
         return False
     conn.executemany("INSERT OR IGNORE INTO group_seen VALUES(?,?,?,?,?,?,?)", (
@@ -106,7 +107,7 @@ class Dialog:
     def tools(self, data=None, *, review=False):
         """Only explicit group tools may be offered in this turn."""
         # No direct reply to an old line on an independent entry. New arrivals can be replied to normally.
-        labels = (data.labels if data.visit.anchor_id or data.visit.seen_seq else
+        labels = (data.labels if data.visit.anchor_id or not data.visit.initial else
                   {ref:event for ref,event in data.labels.items() if event in data.new}) if data else {}
         speech = group_reply_tools(labels)
         search = group_search_tools() if data and not review else []
@@ -263,17 +264,19 @@ class Dialog:
                 # invitation to repeat an external action during recovery.
                 # An autonomous initial turn still gets a real scoped journal row.
                 # Its existing visible source is for tracing only, never a fake invitation.
-                traced = data.new or (data.seen[-1:] if not visit.anchor_id and not visit.seen_seq else ())
+                traced = data.new or (data.seen[-1:] if not visit.anchor_id and visit.initial else ())
                 for event in traced:
                     controller.record(attention.Signal(visit.policy, route, event, "focused"),
                                       "turn", outcome, turn_id=owner)
+                if not traced and not visit.anchor_id and visit.initial:
+                    audit.record_selected(visit.policy, "turn", outcome, turn_id=owner)
                 turns.save(visit.policy, owner, data.attempts, data.seen, grants=data.permissions, kind="dialog")
             return outcome
         except context.ContextOverflow:
             focus.leave(visit.generation, "overload")
             return "overload"
         except context.ContextChanged:
-            if not visit.seen_seq:
+            if visit.initial:
                 focus.leave(visit.generation, "cancelled")
             return "cancelled"
         finally:
@@ -295,7 +298,7 @@ class Dialog:
             return self.retry_at - now
         with closing(db.get_conn()) as conn:
             events = pending(conn, visit)
-        if visit.seen_seq and len(events) > BACKLOG:
+        if not visit.initial and len(events) > BACKLOG:
             focus.leave(visit.generation, "overload")
             return None
         wait, through = schedule(visit, events, self.controller.bot.me, now)
@@ -322,7 +325,7 @@ class Dialog:
         if review and current.renew_at == visit.renew_at:
             focus.leave(current.generation, "review_timeout")
             return None
-        if current.seen_seq == visit.seen_seq:
+        if current.seen_seq == visit.seen_seq and current.initial_done == visit.initial_done:
             if outcome in ("access_denied", "budget_exhausted", "price_unknown", "missing_key",
                            "unsupported_provider"):
                 focus.leave(visit.generation, outcome)

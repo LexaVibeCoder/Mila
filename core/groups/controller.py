@@ -110,11 +110,11 @@ class GroupController:
         await self._read_preview(notice, visit)
         return "enter_dialog"
 
-    async def enter_selected(self, choice, expected, revisions):
-        """Called only under the existing private proactive turn lock."""
+    async def enter_selected(self, choice, expected, revisions, *, from_private=False, guard=lambda: True):
+        """Called only under the existing account turn lock, from rest or a private focus."""
         from core.groups.queue import focus_snapshot
         from core.groups.selection import tools
-        if (self.stopped or not self.bot.messages.turn_lock.locked() or not attention.awake()
+        if (self.stopped or not self.bot.messages.turn_lock.locked() or not attention.awake() or not guard()
                 or focus_snapshot() != expected or not tools({choice.alias:[choice]})
                 or dict(self.bot.messages._revisions) != revisions or not choice.policy.current()):
             return None
@@ -123,9 +123,9 @@ class GroupController:
                 route = await roster.resolve_route(self.bot.app, choice.policy.key)
         except TimeoutError:
             return None
-        if (dict(self.bot.messages._revisions) != revisions or not tools({choice.alias:[choice]})):
+        if (dict(self.bot.messages._revisions) != revisions or not tools({choice.alias:[choice]}) or not guard()):
             return None
-        visit = focus.enter_selected(self,choice,route,expected)
+        visit = focus.enter_selected(self,choice,route,expected,from_private=from_private)
         if visit:
             self.focus_changed.set()
         return visit

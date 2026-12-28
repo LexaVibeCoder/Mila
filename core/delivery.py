@@ -216,20 +216,26 @@ def _permitted(controller, plan: GroupPlan) -> bool:
         return False
     if (controller.stopped or not plan.policy.active or not plan.policy.current() or
             plan.key != plan.route.key or not plan.route.can_send or not attention.awake() or
-            focus_snapshot() != plan.focus or not plan.seen):
+            focus_snapshot() != plan.focus):
         return False
     if plan.notice:
         if (plan.via != "send_message_brush_off" or plan.notice.key != plan.key or
                 plan.notice.token != plan.turn_id or len(plan.parts) != 1 or
-                not plan.notice.valid(controller)):
+                not plan.seen or not plan.notice.valid(controller)):
             return False
     elif plan.focus[:2] != plan.key.ids or plan.via not in ("dialog", "reply_in_group"):
         return False
     with closing(db.get_conn()) as conn:
         if not plan.notice:
-            entry = conn.execute("SELECT anchor_id,entry_seq FROM group_visits WHERE generation=?",
-                                 (plan.focus[2],)).fetchone()
-            if entry and not entry[0] and plan.through == entry[1]:
+            entry = conn.execute("""
+                SELECT anchor_id,entry_seq,seen_seq,initial_done FROM group_visits
+                WHERE generation=? AND chat_id=? AND topic_id=? AND ended IS NULL
+            """, (plan.focus[2], *plan.key.ids)).fetchone()
+            independent = bool(entry and not entry[0] and plan.through == entry[1])
+            if not plan.seen and not (independent and entry[2] == plan.through and entry[3]
+                                      and plan.via == 'dialog' and not plan.parent):
+                return False
+            if independent:
                 from core.groups import community
                 if plan.parent or not community.effective(conn, plan.policy)[1]:
                     return False

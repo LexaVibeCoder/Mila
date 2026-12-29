@@ -342,6 +342,14 @@ export const getPipelineLogs = (page = 1, limit = 20, successOnly?: boolean, cha
   return request<PipelineLogList>(`/pipeline/logs?${params}`);
 };
 
+export interface PipelineActivity {
+  as_of: string;
+  entries: string[];
+}
+
+export const getPipelineActivity = () =>
+  request<PipelineActivity>('/pipeline/activity', { cache: 'no-store' });
+
 export const getPipelineChats = () =>
   request<PipelineChats>('/pipeline/chats');
 

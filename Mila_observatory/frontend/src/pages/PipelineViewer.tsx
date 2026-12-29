@@ -6,6 +6,8 @@ import {
   getPipelineLogs,
   getPipelineLog,
   getPipelineChats,
+  getPipelineActivity,
+  PipelineActivity,
   PipelineLogItem,
   PipelineGroupInfo,
   PipelineChatItem,
@@ -188,8 +190,25 @@ export default function PipelineViewer() {
   const [detailError, setDetailError] = useState('');
   const [result, setResult] = useState('');
   const [refresh, setRefresh] = useState(0);
+  const [activityOpen, setActivityOpen] = useState(false);
+  const [activity, setActivity] = useState<PipelineActivity | null>(null);
+  const [activityError, setActivityError] = useState('');
+  const [activityLoading, setActivityLoading] = useState(false);
   const filename = searchParams.get('log');
   const limit = 20;
+
+  useEffect(() => {
+    if (!activityOpen) return;
+    let active = true;
+    setActivity(null);
+    setActivityError('');
+    setActivityLoading(true);
+    getPipelineActivity()
+      .then(data => { if (active) setActivity(data); })
+      .catch(() => { if (active) setActivityError('Журнал недоступен. Откройте панель локально или войдите как администратор.'); })
+      .finally(() => { if (active) setActivityLoading(false); });
+    return () => { active = false; };
+  }, [activityOpen, refresh]);
 
   useEffect(() => {
     let active = true;
@@ -278,6 +297,11 @@ export default function PipelineViewer() {
             </details>}
             {d.group.restricted && <p style={styles.meta}>Для просмотра промпта и контекста откройте
               Обсерваторию локально или настройте пароль панели.</p>}
+            {hasModelTurn && <p style={styles.meta}>
+              Показана сохранённая копия (часть данных скрыта). Глобальный журнал действий и служебные записи
+              не сохраняются в групповой диагностике; это не полный запрос модели.
+              Актуальный глобальный журнал можно открыть в разделе над списком ходов.
+            </p>}
             {!hasModelTurn && !d.group.restricted && <p style={styles.meta}>Промпт и контекст для этого события отсутствуют или уже недоступны.</p>}
             {hasModelTurn && !rawResponses.length && <p style={styles.meta}>Показан подготовленный запрос.
               Ответ модели не получен.</p>}
@@ -332,7 +356,7 @@ export default function PipelineViewer() {
                 Системный промпт{initialRequest ? ' · итерация 1' : legacyLog ? ' · последняя итерация' : ''}
               </div>
               <details style={styles.details}>
-                <summary>Полный промпт ({(d.system_prompt || '').length} симв.)</summary>
+                <summary>{d.group ? 'Сохранённая копия промпта' : 'Полный промпт'} ({(d.system_prompt || '').length} симв.)</summary>
                 <pre style={styles.pre}>{d.system_prompt || '—'}</pre>
               </details>
 
@@ -444,6 +468,28 @@ export default function PipelineViewer() {
   return (
     <div style={styles.page}>
       <h1 style={styles.title}>Журнал ходов</h1>
+      <section style={{ ...styles.chatList, maxHeight: 'none', marginBottom: 16 }}>
+        <button className="btn-subtle" aria-expanded={activityOpen}
+          onClick={() => {
+            setActivity(null);
+            setActivityError('');
+            setActivityLoading(!activityOpen);
+            setActivityOpen(!activityOpen);
+          }}>
+          {activityOpen ? '▾' : '▸'} Глобальные действия Милы
+        </button>
+        {activityOpen && <>
+          <p style={styles.meta}>Текущий журнал, не историческая копия запроса. Не зависит от выбранного чата.</p>
+          {activityLoading && <p style={styles.meta}>Загрузка…</p>}
+          {activityError && <p style={styles.meta} role="alert">{activityError}</p>}
+          {activity && <>
+            <p style={styles.meta}>Актуально: {activity.as_of}</p>
+            {activity.entries.length
+              ? <pre style={{ ...styles.pre, maxHeight: 240, overflow: 'auto' }}>{activity.entries.join('\n')}</pre>
+              : <p style={styles.meta}>Пока нет зафиксированных действий.</p>}
+          </>}
+        </>}
+      </section>
       <div className="pipeline-layout">
         <aside className="chat-filter-desktop" style={styles.chatList}>
           <div style={styles.chatListTitle}>Чаты · {chats.length}</div>

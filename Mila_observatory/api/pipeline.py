@@ -7,6 +7,7 @@ import sys
 import os
 import json
 import re
+from contextlib import closing
 from typing import Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
@@ -15,11 +16,11 @@ from fastapi import APIRouter, Depends, Query, HTTPException, Request, Response
 from Mila_observatory.auth import is_auth_enabled, require_auth, resolve_host
 from Mila_observatory.models import (
     PipelineLogItem, PipelineLogListResponse, PipelineLogDetailResponse,
-    PipelineChatItem, PipelineChatsResponse
+    PipelineChatItem, PipelineChatsResponse, PipelineActivityResponse
 )
 from Mila_observatory.api.group_pipeline import group_turns
 from config import settings
-from core.local_time import local_iso
+from core.local_time import local_iso, now_local
 from core.media import describe_message_content
 from core.pipeline_logs import pipeline_log_files
 
@@ -206,6 +207,31 @@ def _allow_group_details(request):
     return (resolve_host() in local and request.client is not None
             and request.client.host in local and request.url.hostname in local
             and not any(h.startswith(("forwarded", "x-forwarded-", "x-real-ip")) for h in request.headers))
+
+
+def _current_activity() -> PipelineActivityResponse:
+    """The same bounded live projection as the model, not an old request log."""
+    from core import db
+    from core.action_journal import get_journal_context
+
+    now = now_local()
+    with closing(db.get_conn()) as conn:
+        conn.execute("BEGIN")
+        text = get_journal_context(now=now, conn=conn)
+    return PipelineActivityResponse(as_of=now.isoformat(timespec="seconds"),
+                                    entries=text.splitlines() if text else [])
+
+
+@router.get("/api/pipeline/activity", response_model=PipelineActivityResponse,
+            dependencies=[Depends(require_auth)])
+async def get_pipeline_activity(request: Request, response: Response):
+    """Owner-only live activity. Never include it in scoped diagnostic logs."""
+    if not _allow_group_details(request):
+        raise HTTPException(status_code=403,
+                            detail="Откройте Обсерваторию локально или настройте пароль панели.",
+                            headers={"Cache-Control": "private, no-store"})
+    response.headers["Cache-Control"] = "private, no-store"
+    return await asyncio.to_thread(_current_activity)
 
 
 @router.get("/api/pipeline/logs/{filename}", response_model=PipelineLogDetailResponse,

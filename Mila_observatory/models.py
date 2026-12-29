@@ -281,6 +281,11 @@ class PipelineChatsResponse(BaseModel):
     total: int
 
 
+class PipelineActivityResponse(BaseModel):
+    as_of: str
+    entries: List[str]
+
+
 class PipelineLogDetailResponse(BaseModel):
     filename: str
     data: Dict[str, Any]

@@ -335,3 +335,26 @@ async def test_hourly_reorganization_repeats_until_cancelled(monkeypatch):
 
     assert [call.args for call in sleep.await_args_list] == [(3600,), (3600,), (3600,)]
     assert review.await_count == 2
+
+
+async def test_only_successful_conscious_diary_actions_enter_global_journal():
+    from core import db,action_journal
+    db.init_db()
+    db.ensure_chat_exists('10001','Alpha')
+    diary.add_diary_entry('background-canary') # unrelated writer is not a model action
+    executor=ToolExecutor(None,None,'10001','10001')
+    async def call(kind,**params):
+        return await executor.execute_action({'action_type':kind,'params':params})
+    first=await call('write_diary',entry='private-written-canary')
+    assert first['status']=='written'
+    assert (await call('write_diary',entry='private-written-canary'))['status']=='duplicate'
+    assert (await call('update_diary',entry='private-written-canary',entry_id=str(first['entry_id'])))['status']=='unchanged'
+    assert (await call('update_diary',entry='private-edited-canary',entry_id=str(first['entry_id'])))['status']=='updated'
+    sandbox=ToolExecutor(None,None,'10001','10001',sandbox=True)
+    assert (await sandbox.execute_action({'action_type':'write_diary','params':{'entry':'sandbox-canary'}}))['status']=='ignored'
+    with db.get_conn() as conn:
+        rows=conn.execute("SELECT kind,text,note,meta FROM action_journal WHERE kind IN ('write_diary','update_diary') ORDER BY id").fetchall()
+        assert [tuple(r) for r in rows]==[('write_diary','','','{}'),('update_diary','','','{}')]
+    timeline=action_journal.get_journal_context()
+    assert 'сделала запись в дневнике' in timeline.lower() and 'обновила запись в дневнике' in timeline.lower()
+    assert 'canary' not in timeline

@@ -240,9 +240,13 @@ class MilaUserbot:
                     accepted = await set_online(self.app, should_be_online)
                     online = should_be_online if accepted else None
                 if should_be_online and presence.get("focus_topic_id") is None:
-                    focus_key = (focus, presence["updated_at"])
+                    focus_key = (focus, presence["generation"])
+                    def current_focus():
+                        actual=get_presence()
+                        return actual.get('generation')==focus_key[1] and actual.get('state')=='dialog' and actual.get('focus_chat_id')==focus and actual.get('focus_topic_id') is None
                     if read_focus != focus_key and await mark_chat_read(
-                        self.app, int(focus), still_focused=lambda: is_in_dialog_with(focus),
+                        self.app, int(focus), still_focused=current_focus,
+                        activity_generation=focus_key[1],
                     ):
                         read_focus = focus_key
                 else:
@@ -442,7 +446,7 @@ class MilaUserbot:
                     "SELECT 1 FROM group_seen WHERE chat_id=? AND topic_id=? AND seq=? AND version=?",
                     (*event.key.ids, event.seq, event.version)).fetchone() for event in data.seen)
 
-        return await mark_group_read(self.app, data.visit.key, data.seen, current=current)
+        return await mark_group_read(self.app, data.visit.key, data.seen, current=current, activity_generation=data.visit.generation,verify_empty=True)
 
     async def handle_text_message(self, client: Client, message: types.Message):
         """Thin delegator — the batching/processing lives in self.messages."""
@@ -482,7 +486,11 @@ class MilaUserbot:
         if not message.is_outgoing:
             accepted = await self.handle_text_message(client, message)
             if accepted is not False and is_in_dialog_with(str(message.chat_id)):
-                await mark_chat_read(client, message.chat_id, message.id)
+                gen=get_presence().get('generation')
+                def current_focus():
+                    actual=get_presence()
+                    return actual.get('generation')==gen and actual.get('state')=='dialog' and actual.get('focus_chat_id')==str(message.chat_id) and actual.get('focus_topic_id') is None
+                await mark_chat_read(client,message.chat_id,message.id,still_focused=current_focus,activity_generation=gen,exact_read=accepted is True)
             return
 
         # Notifications written to Saved Messages can carry diagnostics.

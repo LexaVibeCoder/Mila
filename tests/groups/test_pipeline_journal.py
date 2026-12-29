@@ -83,7 +83,7 @@ async def test_two_turns_on_one_invitation_and_one_turn_per_batch(journal, captu
     from core.llm import persona
 
     monkeypatch.setattr(persona, "get_today_diary_context", lambda: "diary-canary")
-    monkeypatch.setattr(persona, "get_journal_context", lambda: "journal-canary")
+    monkeypatch.setattr(persona, "get_journal_context", lambda **kwargs: "journal-canary")
     db.ensure_chat_exists("201")
     db.add_chunk("201", "201", "private-canary")
     seen = []
@@ -105,9 +105,10 @@ async def test_two_turns_on_one_invitation_and_one_turn_per_batch(journal, captu
     assert len(seen) == 2
     assert json.loads(seen[1][1]["content"])["entry_note"] == "note-canary"
     for messages in seen:
-        assert json.loads(messages[1]["content"])["private_memory"] == {
-            "diary": "diary-canary", "journal": "journal-canary"}
-        assert "canary" not in messages[0]["content"]
+        assert "private_memory" not in json.loads(messages[1]["content"])
+        assert "self_activity" not in json.loads(messages[1]["content"])
+        assert "journal-canary" in messages[0]["content"]
+        assert "diary-canary" not in str(messages)
     listing = await journal.get("logs")
     assert "line-7" not in listing.text
     dialog, notice = listing.json()["items"]
@@ -119,7 +120,8 @@ async def test_two_turns_on_one_invitation_and_one_turn_per_batch(journal, captu
         assert "canary" not in response.text
         data = response.json()["data"]
         assert data["success"] and not data["error"]
-        assert data["system_prompt"] == seen[i][0]["content"] and "line-7" in str(data["llm_messages"])
+        from core.action_journal import strip_activity
+        assert data["system_prompt"] == strip_activity(seen[i][0]["content"]) and "line-7" in str(data["llm_messages"])
         assert data["group"]["topic"] == "3" and not data["user_id"]
         assert data["llm_iterations"][0]["model"] == "test-group"
         if not i:

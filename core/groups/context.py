@@ -21,8 +21,8 @@ from core.groups.schema import group_label
 from core.groups.liquid import CONVERSATION_GAP
 from core.groups.normalize import normalize, provisional_key
 from core.groups.tokens import count, encoded, shorten
-from core.llm.persona import build_acting_prompt, daily_memory, load_prompt
-from core.llm.turn_memory import context_budget, with_memory
+from core.llm.persona import build_acting_prompt, load_prompt
+from core.llm.turn_memory import context_budget, with_memory, fit_system_activity
 from core.local_time import local_zone
 from core.media_context import FAMILY, LIMITS, MAX_AGE_MESSAGES
 
@@ -50,6 +50,7 @@ class GroupContext:
     attempts: list[dict] = field(default_factory=list, compare=False, repr=False)
 
     described: tuple[GroupEvent, ...] = field(default=(), compare=False, repr=False)
+    activity_base: str | None = field(default=None, compare=False, repr=False)
 
     @property
     def permissions(self):
@@ -212,7 +213,7 @@ def _media(events):
 
 
 def build(conn, visit: Visit, through: int, me, *, tools=(), limit=None, descriptions=None,
-          memory=None, system=None, entry_note="") -> GroupContext:
+          memory=None, system=None, entry_note="", activity=None) -> GroupContext:
     """Protect the question, direct parents and the whole new batch before older context."""
     if not visit.current(conn):
         raise ContextChanged("focus")
@@ -230,16 +231,25 @@ def build(conn, visit: Visit, through: int, me, *, tools=(), limit=None, descrip
         if not selected:
             header['entry'] += ' Доступных реплик пока нет; не выдумывай разговор или обращения.'
     if system is None:
-        system = build_acting_prompt("groups/dialog", "groups/grounding")
-    if independent_entry:
-        # Only the explicit reminder crosses over, never private history or daily memory.
-        memory = {}
-    elif memory is None:
-        memory = daily_memory()
-    budget = context_budget(system, tools, min(1024, settings.MAIN_LLM_MAX_TOKENS))
-    available = budget
-    if limit is not None:
-        available = min(available, limit)
+        packet={}
+        system = build_acting_prompt("groups/dialog", "groups/grounding", target_chat=visit.key.chat_id,
+                                     target_topic=visit.key.topic_id, activity_out=packet)
+        activity=packet.get("self_activity")
+    # The journal is an internal system fact block, never a message from a
+    # participant. A personal diary/private conversation stays outside groups.
+    from core.action_journal import escape_activity_markers, activity_content
+    memory = {}
+    base=escape_activity_markers(system)
+    activity=activity or ""
+    reply_tokens=min(1024,settings.MAIN_LLM_MAX_TOKENS)
+    base_budget=context_budget(base,tools,reply_tokens)
+    base_available=min(base_budget,limit) if limit is not None else base_budget
+    system=fit_system_activity(base,activity,count(base)+max(0,base_available))
+    def remaining(prompt):
+        budget=context_budget(prompt,tools,reply_tokens)
+        available=base_available-max(0,count(prompt)-count(base))
+        return budget,min(budget,available)
+    budget,available=remaining(system)
     memory_cost = count(encoded({"private_memory": memory})) if memory else 0
     length = 1200
     # Own receipts and service rows give context but cannot start another decision.
@@ -268,7 +278,7 @@ def build(conn, visit: Visit, through: int, me, *, tools=(), limit=None, descrip
             return GroupContext(visit, through, tuple(selected), labels,
                                 [{"role": "system", "content": system}, *messages],
                                 fresh, tuple(_media(selected)), tuple(grants),
-                                described=tuple(e for e in selected if e.ref in descriptions))
+                                described=tuple(e for e in selected if e.ref in descriptions),activity_base=base)
         if header["summaries"]:
             header["summaries"].pop(0)
         elif len(header["people"]) > 6:
@@ -276,6 +286,9 @@ def build(conn, visit: Visit, through: int, me, *, tools=(), limit=None, descrip
         elif victim := min((e for e in selected if e.message_id not in protected),
                            key=lambda e: e.message_id in preferred, default=None):
             selected.remove(victim)
+        elif activity_content(system):
+            system=fit_system_activity(base,activity_content(system),count(base)+max(0,base_available-cost))
+            budget,available=remaining(system)
         elif length > 96:
             length = max(96, length//2)
         else:
@@ -328,9 +341,10 @@ async def prepare(controller, visit, through, *, tools=()) -> GroupContext:
     """Resolve missing parents once; media reads use only already available local results."""
     if visit.initial and visit.anchor_id:
         await _fetch_parents(controller, visit, through)
-    snapshot = {"system": build_acting_prompt("groups/dialog", "groups/grounding"),
-                "entry_note": controller.dialog.entry_note(visit),
-                "memory": {} if visit.initial and not visit.anchor_id else daily_memory()}
+    activity={}
+    snapshot = {"system": build_acting_prompt("groups/dialog", "groups/grounding", target_chat=visit.key.chat_id,
+                                              target_topic=visit.key.topic_id, activity_out=activity),
+                "entry_note": controller.dialog.entry_note(visit), "activity":activity.get("self_activity")}
     with closing(db.get_conn()) as conn:
         if callable(tools):
             # Reserve space for all possible labels and one repair hint before choosing media.

@@ -283,8 +283,9 @@ async def test_cross_dm_log_retracted_and_late_writer_keeps_only_metadata(captur
         prompt = action_journal.get_journal_context()
     finally:
         source_trace.active.reset(token)
-    assert "private marker" in prompt and trace=={cid:["101",0]}
-    result = {"system_prompt":prompt,"success":True,"_original_sources":trace}
+    assert "private marker" not in prompt and trace=={}
+    # The separate diagnostic-original retraction still applies to actually recalled text.
+    result = {"system_prompt":"private marker","success":True,"_original_sources":{cid:["101",0]}}
     await pipeline.save_pipeline_log(result, "secondary", "202", "202")
     capture_bot.handle_delete_update(types.UpdateDeleteMessages(chat_id=101,message_ids=[8],is_permanent=True,from_cache=False))
     await pipeline.save_pipeline_log(result,"secondary","202","202")

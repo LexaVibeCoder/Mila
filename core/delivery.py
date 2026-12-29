@@ -10,6 +10,7 @@ exactly the chat it was delivered to, and only after a successful send.
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 import random
 import re
 import uuid
@@ -21,7 +22,7 @@ from core.events import GroupEvent, GroupRoute
 from core.groups.policy import Policy
 from core.context.buffer import push_message
 from core.memory.indexer import get_indexer
-from core.tg_adapter import mark_chat_read, send_text, send_typing, send_confirmed_prelude
+from core.tg_adapter import mark_chat_read, send_text, send_typing, send_confirmed_prelude, private_activity_capture
 
 # Identifiers that are not Telegram chats (pipeline/queue pseudo-chats).
 PSEUDO_CHATS = frozenset({"", "proactive", "system"})
@@ -155,6 +156,7 @@ class DeliveryResult:
     target: Optional[str]
     sent: int = 0
     error: Optional[str] = None
+    consumed: bool = False  # one-shot network attempt cannot safely be retried
 
 
 @dataclass(frozen=True, slots=True)
@@ -399,7 +401,6 @@ async def _deliver(client, target, cleans, my_user_id, indexer, via, full_respon
     sent = 0
     sent_texts: list[str] = []
     interrupted = False
-    journal_sources = []
     for i, clean in enumerate(cleans):
         if i > 0:
             if before_bubble is not None and not await before_bubble(i):
@@ -414,16 +415,19 @@ async def _deliver(client, target, cleans, my_user_id, indexer, via, full_respon
             interrupted = True
             break
         try:
-            if via == 'tool_prelude':
-                message = await send_confirmed_prelude(client, int(target), clean)
-            else:
-                message = await send_text(client, int(target), clean,
-                                          before_retry=lambda: before_bubble(i))
+            with private_activity_capture(client,int(target),via) as activity:
+                if via in ('tool_prelude', 'send_message_brush_off'):
+                    message = await send_confirmed_prelude(client, int(target), clean)
+                else:
+                    message = await send_text(client, int(target), clean,
+                                              before_retry=lambda: before_bubble(i))
+                activity.capture(message)
         except Exception as e:
             print(f"[Send Error] {target}: {e}")
             return DeliveryResult(ok=False, target=target, sent=sent,
                                   error=('confirmation timeout' if isinstance(e,TimeoutError) else 'delivery unconfirmed')
-                                  if via=='tool_prelude' else str(e))
+                                  if via in ('tool_prelude','send_message_brush_off') else str(e),
+                                  consumed=via == 'send_message_brush_off')
 
         sent += 1
         if sent == 1:
@@ -454,8 +458,6 @@ async def _deliver(client, target, cleans, my_user_id, indexer, via, full_respon
             if withdrawn(target,message.id):
                 sent_texts.pop()
                 continue
-        if chunk_id:
-            journal_sources.append(chunk_id)
         try:
             push_message(target, sent_text, source_chunk_id=chunk_id,
                          role="assistant")
@@ -463,16 +465,10 @@ async def _deliver(client, target, cleans, my_user_id, indexer, via, full_respon
             print(f"[Delivery] buffer write failed for {target}: {e}")
         print(f"[✓] Bubble {i + 1}/{len(cleans)} sent")
 
-    # Only the explicit one-shot send_message tool goes into the action
-    # journal. Ordinary dialog bubbles stay in the chat context; the global
-    # journal is about state/location and deliberate outbound notes, not every
-    # reply. Record after a real send, not when the tool merely returns ready.
+    # The receipt tracker records each confirmed bubble (including preludes
+    # and late acknowledgements); the one-shot read behavior remains intact.
     if sent and via == "send_message_brush_off":
         await mark_chat_read(client, int(target))
-        try:
-            from core.action_journal import record_send_message
-            record_send_message(target, " ".join(sent_texts), source_ids=journal_sources)
-        except Exception as e:
-            print(f"[Delivery] journal write failed for {target}: {e}")
 
-    return DeliveryResult(ok=not interrupted, target=target, sent=sent, error="interrupted" if interrupted else None)
+    return DeliveryResult(ok=not interrupted, target=target, sent=sent, error="interrupted" if interrupted else None,
+                          consumed=bool(sent and via=="send_message_brush_off"))

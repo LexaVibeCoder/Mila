@@ -30,7 +30,9 @@ async def test_preview_matches_turn_without_private_or_sensitive_content(
     data = response.json()
     assert data["classification"] == "unknown" and data["assessment"] is None
     assert data["roster"]["known"] == 1 and not data["roster"]["complete"]
-    assert data["preview"] == json.loads(turn.messages[1]["content"])
+    turn_header=json.loads(turn.messages[1]["content"])
+    assert "self_activity" not in turn_header  # internal system facts are not a participant packet
+    assert data["preview"] == turn_header
     assert data["preview"]["people"][context.speaker(event)]["details"] == ["fact-a"]
     assert data["card"]["items"][0]["sources"][0]["text"] == "evidence-a"
     assert not database.execute("SELECT 1 FROM group_seen").fetchone()

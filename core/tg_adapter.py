@@ -12,6 +12,8 @@ import logging
 import mimetypes
 import os
 from dataclasses import dataclass
+from contextlib import contextmanager, ExitStack
+from datetime import datetime, timezone
 from typing import Awaitable, Callable, Optional
 
 from pytdbot import types
@@ -35,34 +37,49 @@ async def set_online(client, online: bool) -> bool:
 async def mark_chat_read(
     client, chat_id: int, message_id: int | None = None, *,
     still_focused: Callable[[], bool] | None = None,
+    activity_generation: int | None = None,
+    exact_read: bool = False,
 ) -> bool:
     """Advance the private chat's inbox marker through a message or the latest one."""
+    from core.action_journal import current_generation,record_activity_async
+    gen=activity_generation if activity_generation is not None else current_generation()
+    exact=bool(exact_read and message_id is not None)
     try:
-        async with asyncio.timeout(5):
-            if message_id is None:
-                chat = await client.getChat(chat_id=chat_id)
-                if isinstance(chat, types.Error):
-                    return False
-                if not chat.unread_count:
-                    return True
-                last = chat.last_message
-                if last is None or last.sending_state is not None:
-                    # A local pending send can't advance TDLib's inbox marker.
-                    history = await client.getChatHistory(chat_id=chat_id, limit=100)
-                    if isinstance(history, types.Error):
+        with ExitStack() as stack:
+            async with asyncio.timeout(5):
+                checked_empty=False
+                verified_empty=False
+                if message_id is None:
+                    chat=await client.getChat(chat_id=chat_id)
+                    if isinstance(chat,types.Error):
                         return False
-                    last = next((msg for msg in history.messages
-                                 if msg.sending_state is None), None)
-                if last is None:
-                    return False
-                message_id = last.id
-            if still_focused is not None and not still_focused():
-                return False
-            result = await client.viewMessages(
-                chat_id=chat_id, message_ids=[message_id],
-                source=types.MessageSourceNotification(), force_read=True,
-            )
-        return isinstance(result, types.Ok)
+                    checked_empty=not chat.unread_count
+                    verified_empty=(isinstance(chat,types.Chat) and chat.id==chat_id and isinstance(chat.type,types.ChatTypePrivate)
+                                    and type(chat.unread_count) is int and chat.unread_count==0)
+                    if not checked_empty:
+                        last=chat.last_message
+                        if last is None or last.sending_state is not None:
+                            history=await client.getChatHistory(chat_id=chat_id,limit=100)
+                            if isinstance(history,types.Error):
+                                return False
+                            last=next((msg for msg in history.messages if msg.sending_state is None),None)
+                        if last is None:
+                            return False
+                        message_id=last.id
+                if not checked_empty:
+                    if still_focused is not None and not still_focused():
+                        return False
+                    from core.action_journal import private_read_witness
+                    stack.enter_context(private_read_witness(chat_id,message_id))
+                    result=await client.viewMessages(chat_id=chat_id,message_ids=[message_id],source=types.MessageSourceNotification(),force_read=True)
+            if checked_empty:
+                if verified_empty and still_focused is not None and still_focused():
+                    await record_activity_async('empty_check',chat_id,activity_generation=gen,empty_reason='telegram')
+                return True
+            confirmed=isinstance(result,types.Ok)
+            if confirmed:
+                await record_activity_async('read',chat_id,message_id=message_id,activity_generation=gen,exact_read=exact)
+            return confirmed
     except Exception as exc:
         print(f"[TG] Could not mark chat read: {type(exc).__name__}")
         return False
@@ -261,7 +278,88 @@ async def send_text(
 _prelude_waiters: dict[tuple[int, int], tuple[dict, asyncio.Event]] = {}
 
 
+# Causal attribution for the personal activity journal only. Ordinary delivery
+# still returns immediately and follows its existing retry policy. Keep a
+# bounded rendezvous for an ACK which beats sendMessage's return.
+_activity_waiters = {}
+
+
+def _activity_date(message):
+    date=getattr(message,'date',None)
+    return datetime.fromtimestamp(date,timezone.utc) if date else None
+
+
+class _PrivateActivity:
+    def __init__(self,chat_id,via):
+        self.chat_id=chat_id
+        self.via=via
+        self.acks={}
+        self.pending=set()
+        self.attempt_id=None
+        self.activity_generation=None
+
+    def capture(self,message):
+        # Only the actual response from our call, never observed outgoing history.
+        if (not isinstance(message,types.Message) or message.chat_id!=self.chat_id or not message.is_outgoing
+                or not message.id or message.scheduling_state):
+            return
+        from core.action_journal import record_private_delivery,settle_private_delivery
+        try:
+            if isinstance(message.sending_state,types.MessageSendingStatePending):
+                if message.id in self.pending:
+                    return
+                self.pending.add(message.id)
+                record_private_delivery(self.chat_id,message.id,self.via,pending=True,activity_generation=self.activity_generation,attempt_id=self.attempt_id)
+                if message.id in self.acks:
+                    final=self.acks[message.id]
+                    settle_private_delivery(self.chat_id,message.id,message_id=final.id if final else None,
+                                            now=_activity_date(final) if final else None)
+            elif message.sending_state is None:
+                record_private_delivery(self.chat_id,message.id,self.via,now=_activity_date(message),activity_generation=self.activity_generation,attempt_id=self.attempt_id)
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Private activity write failed (%s)",type(exc).__name__)
+
+
+@contextmanager
+def private_activity_capture(client,chat_id,via):
+    key=(id(client),chat_id)
+    capture=_PrivateActivity(chat_id,via)
+    # Delivery already owns chat_activity; keep the outer owner's attribution if
+    # an unexpected nested caller uses the same client and chat.
+    if key in _activity_waiters:
+        yield _activity_waiters[key]
+        return
+    from core.action_journal import begin_private_attempt
+    capture.attempt_id,capture.activity_generation=begin_private_attempt(chat_id,via)
+    _activity_waiters[key]=capture
+    try:
+        yield capture
+    finally:
+        _activity_waiters.pop(key,None)
+
+
+def _settle_activity_ack(client,update,failed):
+    message=update.message
+    if not isinstance(message,types.Message) or not update.old_message_id or not message.is_outgoing:
+        return
+    if not failed and (not message.id or message.sending_state is not None or message.scheduling_state):
+        return
+    capture=_activity_waiters.get((id(client),message.chat_id))
+    final=None if failed else message
+    if capture is not None and len(capture.acks)<16:
+        capture.acks[update.old_message_id]=final
+    # Persisted exact response mapping also survives task cancellation/restart.
+    # No mapping => manual/unrelated outgoing event, never an activity row.
+    try:
+        from core.action_journal import settle_private_delivery
+        settle_private_delivery(message.chat_id,update.old_message_id,message_id=final.id if final else None,
+                                now=_activity_date(final) if final else None)
+    except Exception as exc:
+        logging.getLogger(__name__).warning("Private activity acknowledgement failed (%s)",type(exc).__name__)
+
+
 def note_prelude_ack(client, update, *, failed=False):
+    _settle_activity_ack(client,update,failed)
     message = update.message
     if not isinstance(message,types.Message) or not update.old_message_id or not message.is_outgoing:
         return
@@ -288,6 +386,9 @@ async def send_confirmed_prelude(client, chat_id: int, text: str, *, timeout=12)
             if (not isinstance(message, types.Message) or message.chat_id != chat_id
                     or not message.is_outgoing or not message.id or message.scheduling_state):
                 raise RuntimeError('prelude delivery unconfirmed')
+            capture=_activity_waiters.get(key)
+            if capture is not None:
+                capture.capture(message)
             if isinstance(message.sending_state, types.MessageSendingStatePending):
                 temporary_id = message.id
                 while temporary_id not in receipts:
@@ -733,9 +834,11 @@ async def group_typing(client, route: GroupRoute) -> GroupSendResult:
         return GroupSendResult("unknown")
 
 
-async def mark_group_read(client, key: ConversationKey, events, *, current) -> bool:
+async def mark_group_read(client, key: ConversationKey, events, *, current, activity_generation=None, verify_empty=False) -> bool:
     """Advance one topic only through the incoming IDs in a frozen display."""
     from core.groups.normalize import provisional_key
+    from core.action_journal import current_generation,record_activity_async
+    gen=activity_generation if activity_generation is not None else current_generation()
 
     try:
         if not events or any(e.key != key for e in events) or not current():
@@ -761,6 +864,8 @@ async def mark_group_read(client, key: ConversationKey, events, *, current) -> b
             selected = sorted({int(e.message_id) for e in events
                                if not e.outgoing and boundary < int(e.message_id) < 2**63})[-100:]
             if not selected or not current():
+                if verify_empty and not selected and type(state.unread_count) is int and state.unread_count==0 and current():
+                    await record_activity_async('empty_check',key.chat_id,topic_id=key.topic_id,activity_generation=gen,empty_reason='telegram')
                 return False
             page = await client.getMessages(chat_id=chat_id, message_ids=selected)
             if (not isinstance(page, types.Messages) or len(page.messages or ()) != len(selected)
@@ -778,7 +883,11 @@ async def mark_group_read(client, key: ConversationKey, events, *, current) -> b
                 return False
             result = await client.viewMessages(chat_id=chat_id, message_ids=selected,
                                                source=source, force_read=True)
-            return isinstance(result, types.Ok)
+            confirmed=isinstance(result,types.Ok)
+        if confirmed:
+            from core.action_journal import record_activity_async
+            await record_activity_async('read',key.chat_id,topic_id=key.topic_id,message_ids=selected,activity_generation=gen,exact_read=True)
+        return confirmed
     except Exception as exc:
         logging.getLogger(__name__).debug("Group read deferred (%s)", type(exc).__name__)
         return False

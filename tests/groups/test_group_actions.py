@@ -176,3 +176,39 @@ async def test_real_reply_about_silence_is_not_a_marker(reading, bot, monkeypatc
     monkeypatch.setattr(models, "complete", AsyncMock(return_value=message))
     await bot.groups.dialog.step()
     bot.app.sendMessage.assert_awaited_once()
+
+
+async def test_group_actual_successful_recall_and_mute_activity(reading,bot,database,originals,monkeypatch):
+    from core import action_journal
+    from core.groups import audience
+    from core.groups import recall
+    # Authorised original, not a mock grant; tool returns actual usable scoped hits.
+    event=originals(6,'synthetic-recall-canary')
+    with database:
+        chunk=database.execute('SELECT chunk_id FROM group_message_meta WHERE chat_id=? AND message_id=?',(event.key.chat_id,event.message_id)).fetchone()[0]
+    assert audience.allowed(database,audience.Audience(reading.visit.policy),'message',chunk)
+    monkeypatch.setattr(bot.groups.dialog.recall,'find',AsyncMock(return_value=[('message',chunk,{'text':'synthetic-recall-canary'})]))
+    request=AsyncMock(side_effect=[{'tool_calls':[{'type':'function','function':{'name':'search_memory','arguments':'{"source":"messages","query":"canary"}'}}]}, {'tool_calls':[{'type':'function','function':{'name':'mute_chat','arguments':'{"duration_minutes":5}'}}]}])
+    monkeypatch.setattr(models,'complete',request)
+    await bot.groups.dialog.step()
+    assert request.await_count==2
+    rows=database.execute("SELECT kind,text,note,meta,topic_id FROM action_journal WHERE kind IN ('search_memory','mute_chat') ORDER BY id").fetchall()
+    assert [tuple(r) for r in rows]==[('search_memory','','','{}','3'),('mute_chat','','','{}','3')]
+    assert 'заглушила уведомления группы' in action_journal.get_journal_context().lower()
+    assert 'canary' not in action_journal.get_journal_context()
+
+
+async def test_recall_revoked_while_activity_writer_awaits(reading,bot,database,originals,monkeypatch):
+    from core import action_journal
+    event=originals(6,'synthetic-recall-canary')
+    chunk=database.execute('SELECT chunk_id FROM group_message_meta WHERE chat_id=? AND message_id=?',(event.key.chat_id,event.message_id)).fetchone()[0]
+    monkeypatch.setattr(bot.groups.dialog.recall,'find',AsyncMock(return_value=[('message',chunk,{'text':'synthetic-recall-canary'})]))
+    async def revoke(*args,**kwargs):
+        with database:
+            inbox.remove(database,event.key.chat_id,event.message_id)
+    monkeypatch.setattr(action_journal,'record_activity_async',revoke)
+    request=AsyncMock(return_value={'tool_calls':[{'type':'function','function':{'name':'search_memory','arguments':'{"source":"messages","query":"canary"}'}}]})
+    monkeypatch.setattr(models,'complete',request)
+    await bot.groups.dialog.step()
+    assert request.await_count>=1
+    assert all('synthetic-recall-canary' not in str(call.args[0]) for call in request.await_args_list[1:])

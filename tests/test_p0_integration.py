@@ -71,7 +71,12 @@ async def test_proactive_shared_original_correction_blocks_actual_delivery(sleep
     cid = message_archive.record_message("101","shared marker",role="assistant",telegram_message_id=7)
     action_journal.record_send_message("101","shared marker",source_ids=[cid])
     enter_dialog("202",journal=False)
-    monkeypatch.setattr(pipeline,"build_main_llm_system_prompt",lambda *a,**kw: kw["journal_context"])
+    from core.memory import source_trace
+    def prompt(*a,**kw):
+        assert "shared marker" not in kw["journal_context"]
+        source_trace.remember([(cid,"101",0)])
+        return "shared marker"  # Simulate a genuinely recalled original elsewhere in the context.
+    monkeypatch.setattr(pipeline,"build_main_llm_system_prompt",prompt)
     async def generate(**kw):
         assert "shared marker" in kw["system_prompt"]
         return {"thoughts":"shared marker","tool_calls":None,"finish_reason":"stop"}

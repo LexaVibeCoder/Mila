@@ -588,3 +588,25 @@ async def test_typing_budget_ends_for_sender_and_focus(monkeypatch, typing_chat)
     monkeypatch.setattr(coordinator, "is_user_typing", lambda chat: chat == typing_chat)
     await asyncio.wait_for(coordinator._worker(None, "20002"), 1)
     assert completed == ["alpha"]
+
+
+async def test_one_shot_uncertain_ack_does_not_restore_drained_notification(monkeypatch):
+    from core.presence import enter_rest
+    enter_rest()
+    bot = _FakeBot()
+    coordinator = MessageCoordinate(bot)
+    event=coordinator._events["20002"]=asyncio.Event()
+    coordinator._pending["20002"]=[(1,"old notification")]
+    monkeypatch.setattr(queue_module,"get_needs_tracker",lambda:SimpleNamespace(get_needs=lambda **kw:{"current_hour":12,"fatigue":0.0}))
+    monkeypatch.setattr("core.sleep.manager.is_sleeping",lambda:False)
+    async def stream(**kw):
+        kw["turn"].allow("20002")
+        yield {"type":"reply","texts":["note"],"via":"send_message_brush_off"}
+    bot.pipeline.process_message_stream=stream
+    async def ambiguous(**kwargs):
+        coordinator._pending["20002"].append((2,"new notification"))
+        event.set()
+        return delivery.DeliveryResult(False,"20002",0,"confirmation timeout",consumed=True)
+    monkeypatch.setattr(queue_module,"deliver_messages",ambiguous)
+    assert await coordinator._generate_for_chat(None,"20002")
+    assert coordinator._pending["20002"]==[(2,"new notification")]

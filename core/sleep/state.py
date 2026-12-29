@@ -178,6 +178,10 @@ def set_state(state: SleepState, session_id: str = None, triggered_by: str = "ma
             if cur.rowcount == 0:
                 return False
         elif state == SleepState.AWAKE:
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE name='presence_state'").fetchone():
+                conn.execute("""UPDATE presence_state SET state='rest', focus_chat_id=NULL,focus_topic_id=NULL,
+                    focus_user_name=NULL,note='',last_contact=NULL,generation=generation+1,updated_at=?
+                    WHERE id=1 AND state='sleep'""",(now,))
             if conn.execute("SELECT 1 FROM sqlite_master WHERE name='group_night'").fetchone():
                 conn.execute("DELETE FROM group_night WHERE session=(SELECT session_id FROM sleep_state WHERE id=1)")
             conn.execute(

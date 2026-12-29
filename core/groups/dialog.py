@@ -134,7 +134,7 @@ class Dialog:
             messages.append({"role": "user", "content": load_prompt("groups/review")})
 
         async def request(usage):
-            return await turns.complete(data.visit.policy, data.attempts, messages, tools, usage, limit=1024)
+            return await turns.complete(data.visit.policy, data.attempts, messages, tools, usage, limit=1024, activity_base=data.activity_base)
 
         async def choose(answer):
             choice, args = single_action(answer, tools)
@@ -174,6 +174,12 @@ class Dialog:
                 if not data.valid(conn) or not group_search_tools():
                     return "cancelled", {}
             messages.append(packet)
+            if hits:
+                from core.action_journal import record_activity_async
+                await record_activity_async('search_memory',data.visit.key.chat_id,topic_id=data.visit.key.topic_id,activity_generation=data.visit.generation)
+                with closing(db.get_conn()) as conn:
+                    if not data.valid(conn) or not group_search_tools():
+                        return 'cancelled',{}
             answer = await budget.call(data.visit.policy, "main", request)
             choice, args = await choose(answer)
         if choice == "unknown_ref":
@@ -206,6 +212,9 @@ class Dialog:
                     return "cancelled"
                 return "rebuild" if data.visit.current(conn) else "cancelled"
         get_tracker().group_activity(spoke=False)
+        if data.visit.initial and not data.visit.anchor_id and not data.new:
+            from core.action_journal import record_activity_async
+            await record_activity_async('empty_check',data.visit.key.chat_id,topic_id=data.visit.key.topic_id,activity_generation=data.visit.generation,empty_reason='available')
         published = await self.controller.bot.mark_group_read(data)
         for event in data.new:
             self.controller.record(attention.Signal(data.visit.policy, route, event, "focused"),
@@ -229,9 +238,13 @@ class Dialog:
             options = policy.options.model_copy(update={"mute_until": time.time() + 60 * args["duration_minutes"]})
             configure_group(policy.key.chat_id, options, expected_version=int(policy.version.split(":")[-1]))
             self.controller.decisions.discard(policy.key.chat_id)
+            from core.action_journal import record_activity_async
+            await record_activity_async('mute_chat',policy.key.chat_id,topic_id=policy.key.topic_id,activity_generation=data.visit.generation)
             return "muted"
         if choice == "stay_in_group" and review:
-            focus.renew(data.visit, self.clock())
+            if focus.renew(data.visit, self.clock()):
+                from core.action_journal import record_activity_async
+                await record_activity_async('stay_in_group',data.visit.key.chat_id,topic_id=data.visit.key.topic_id,activity_generation=data.visit.generation)
             return "stay_in_group"
         if choice == "enter_rest" or (review and choice not in ("plain_text", "reply_in_group")):
             focus.leave(data.visit.generation, "enter_rest" if choice == "enter_rest" else "review_timeout")

@@ -101,6 +101,9 @@ async def test_non_native_media_is_described_and_inspect_keeps_chat_scope(sleep_
     assert "alpha description" in (await service.inspect(CHAT, key))[0]
     assert "alpha answer" in (await service.inspect(CHAT, key, "alpha question"))[0]
     assert "недоступно" in (await service.inspect("chat-2", key))[0]
+    assert (await service.inspect_result(CHAT,key)).ok
+    assert not (await service.inspect_result("chat-2",key)).ok
+
     assert service._describe.await_count == 2
     assert _group_rows(CHAT, key)[0]["description"] == "alpha description"
 
@@ -137,7 +140,7 @@ async def test_pipeline_retries_rejected_native_media_with_description(sleep_env
     photo = add_media(1)
     key = photo["_chunk_id"]
     monkeypatch.setattr(media_context, "_get_analyzer", lambda kind: ("fake-model", "", ""))
-    monkeypatch.setattr(pipeline, "get_journal_context", lambda: "")
+    monkeypatch.setattr(pipeline, "get_journal_context", lambda **kwargs: "")
     monkeypatch.setattr(pipeline, "build_main_llm_system_prompt", lambda *args, **kwargs: "test system")
 
     class MainLLM:
@@ -204,3 +207,38 @@ async def test_video_uses_its_own_visual_model_and_separate_soundtrack_analysis(
 
     assert await service._describe(rows) == "alpha visual\nЗвук: alpha sound"
     assert service._request.await_args_list[-1].args == ("audio", [audio_part], "")
+
+
+async def test_explicit_media_tool_is_journaled_only_on_actual_success(sleep_env, monkeypatch):
+    import json
+    from types import SimpleNamespace
+    from core import action_journal,pipeline,media_context
+    from core.delivery import TurnContext
+    from core import presence
+    chat='10001'
+    db.ensure_chat_exists(chat,'Alpha')
+    presence.enter_dialog(chat)
+    key=add_media(1,"audio",chat_id=chat)["_chunk_id"]
+    service=MediaContext(None)
+    monkeypatch.setattr(media_context,'_get_analyzer',lambda kind:('fake-audio','',''))
+    service._describe=AsyncMock(side_effect=['synthetic-description-canary',None])
+    runner=pipeline.ThinkPipeline(None,None,'user-1',chat)
+    runner.media_context=service
+    calls=[]
+    class MainLLM:
+        default_temperature=.2
+        async def generate(self,**kwargs):
+            calls.append(kwargs)
+            if len(calls)<=2:
+                params={'media_id':key,'question':'valid detail' if len(calls)==1 else 'missing detail'}
+                tc=SimpleNamespace(function=SimpleNamespace(name='inspect_media',arguments=json.dumps(params)))
+                return {'thoughts':'','tool_calls':[tc],'finish_reason':'tool_calls'}
+            return {'thoughts':'','tool_calls':None,'finish_reason':'stop'}
+    monkeypatch.setattr(pipeline.ThinkPipeline,'main_llm',property(lambda _:MainLLM()))
+    monkeypatch.setattr(pipeline,'build_main_llm_system_prompt',lambda *a,**k:'system')
+    turn=TurnContext('media',chat,'user-1',presence.get_presence())
+    steps=[step async for step in runner._run_stream('',[],None,turn=turn)]
+    statuses=[s['action']['status'] for s in steps if s['kind']=='action' and s['action']['type']=='inspect_media']
+    assert statuses==['inspected','error']
+    assert action_journal.get_journal_context().lower().count('открыла медиа')==1
+    assert 'canary' not in action_journal.get_journal_context()

@@ -104,6 +104,9 @@ class GroupController:
         route = await roster.resolve_route(self.bot.app, notice.key)
         if (not route or route.telegram_group_id != notice.primary.route.telegram_group_id
                 or route.kind != notice.primary.route.kind):
+            if route is None and notice.primary.policy.active and notice.valid(self):
+                from core.action_journal import record_activity_async
+                await record_activity_async('open_failed',notice.key.chat_id,topic_id=notice.key.topic_id,activity_generation=notice.focus[-1])
             return "access_denied"
         visit = focus.enter(self, notice)
         if not visit:
@@ -125,8 +128,13 @@ class GroupController:
             async with asyncio.timeout(8):
                 route = await roster.resolve_route(self.bot.app, choice.policy.key)
         except TimeoutError:
-            return None
+            route=None
         if (dict(self.bot.messages._revisions) != revisions or not tools({choice.alias:[choice]}) or not guard()):
+            return None
+        if route is None:
+            if choice.policy.current() and focus_snapshot()==expected and not self.stopped:
+                from core.action_journal import record_activity_async
+                await record_activity_async('open_failed',choice.policy.key.chat_id,topic_id=choice.policy.key.topic_id,activity_generation=expected[-1])
             return None
         visit = focus.enter_selected(self,choice,route,expected,from_private=from_private)
         if visit:
@@ -166,7 +174,7 @@ class GroupController:
                 return visit.current(conn) and all(
                     audience.permits_original(conn, policy, event) for event in notice.displayed)
 
-        published = await mark_group_read(self.bot.app, notice.key, notice.displayed, current=current)
+        published = await mark_group_read(self.bot.app, notice.key, notice.displayed, current=current,activity_generation=visit.generation if visit else notice.focus[-1],verify_empty=visit is not None)
         self.record(notice.primary, "read", "published" if published else "internal", turn_id=notice.token)
 
     def member_update(self, client, update):
@@ -387,6 +395,11 @@ class GroupController:
                         bookmarks.prune(conn)
             if not policy or policy.mode == "shadow":
                 self._retire_known(chat, mid)
+            # A confirmed outbox/read fact can outlive the archived original.
+            # Permanent deletion still revokes that known fact, no lookup or read.
+            from core.action_journal import revoke_group_source
+            with closing(db.get_conn()) as conn, conn:
+                revoke_group_source(conn,chat,mid)
 
     def _retire_known(self, chat, mid):
         """Redact known history even after an inbox entry expires or a group is stopped."""

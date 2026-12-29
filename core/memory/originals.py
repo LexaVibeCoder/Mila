@@ -137,6 +137,9 @@ def mutate(chat, mid, notification=None):
             JOIN private_chunks c USING(chunk_id) LEFT JOIN private_original_state s USING(chunk_id)
             WHERE a.chat_id=? AND a.telegram_message_id=?""", (chat,mid)).fetchone()
         if not row:
+            if notification is None:
+                from core.action_journal import revoke_private_source
+                revoke_private_source(conn,chat,mid)
             return None
         cid = row["chunk_id"]
         media = conn.execute("SELECT file_id,media_key,local_path FROM media_assets WHERE chunk_id=?", (cid,)).fetchone()

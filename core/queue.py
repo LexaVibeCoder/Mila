@@ -213,6 +213,9 @@ class MessageCoordinate:
             self._tasks[chat_id] = asyncio.create_task(
                 self._worker(client, chat_id)
             )
+        # A fresh accepted canonical incoming original, distinct from a replay,
+        # forgotten/muted record or a pending sleep-only item.
+        return True if notif.message_id and chunk_id else None
 
     # ------------------------------------------------------------------
     # Worker: owns the batching loop for one chat
@@ -466,10 +469,16 @@ class MessageCoordinate:
         snapshot = get_presence()
         if snapshot.get("focus_topic_id") is not None:
             from core.groups.private import choose
+            consumed = False
+            def consume_notification():
+                nonlocal consumed
+                consumed = True
             if not await choose(bot, client, chat_id, user_id, batch_text, snapshot,
-                                lambda: self._interrupted(chat_id, event, allow_typing_abort)):
+                                lambda: self._interrupted(chat_id, event, allow_typing_abort),
+                                on_consumed=consume_notification):
                 if event.is_set():
-                    self._restore_pending(chat_id, pending, media)
+                    if not consumed:
+                        self._restore_pending(chat_id, pending, media)
                     return True
                 return False
 
@@ -552,13 +561,14 @@ class MessageCoordinate:
             full_response = ""
             has_silence_action = False
             sent_any = False
+            attempted_note = False
 
             async def _send_bubbles(texts: list, turn: TurnContext, via: str) -> bool:
                 """Pre-send checks + the shared delivery gateway.
 
                 The destination comes from the turn's focus or explicit note.
                 """
-                nonlocal sent_any
+                nonlocal sent_any, attempted_note
                 cleans = [strip_leading_timestamp(t) for t in (texts or [])]
                 cleans = [c for c in cleans if c]
                 if not cleans:
@@ -598,6 +608,8 @@ class MessageCoordinate:
                 )
                 if result.sent:
                     sent_any = True
+                if getattr(result,"consumed",False):
+                    attempted_note = True
                 return result.ok and result.sent > 0
 
             async def _deliver_prelude(texts, target):
@@ -659,7 +671,7 @@ class MessageCoordinate:
                     # delivered yet, otherwise this turn would be silently lost.
                     reason = interrupted()
                     if reason is not None:
-                        if not sent_any and not has_silence_action:
+                        if not sent_any and not has_silence_action and not attempted_note:
                             self._restore_pending(chat_id, pending, media)
                         print(f"[Batch] Interrupted during generation ({reason}) — batch restored")
                         return True
@@ -692,7 +704,7 @@ class MessageCoordinate:
                         if not ok:
                             # Interrupted before send → restart batch.
                             post_check = interrupted()
-                            if post_check is not None and not sent_any:
+                            if post_check is not None and not sent_any and not attempted_note:
                                 self._restore_pending(chat_id, pending, media)
                                 return True
                     elif etype == "silence":
@@ -714,7 +726,7 @@ class MessageCoordinate:
             # arrived — restore the batch and wait for the full message instead.
             post_reason = interrupted()
             if post_reason is not None:
-                if not sent_any and not has_silence_action:
+                if not sent_any and not has_silence_action and not attempted_note:
                     self._restore_pending(chat_id, pending, media)
                 print(f"[Batch] Interrupted after generation ({post_reason}) — batch restored")
                 return True

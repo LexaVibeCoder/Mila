@@ -267,6 +267,8 @@ def remove(conn, chat_id: str, message_id: str, *, now: float | None = None,
     if conn.execute("SELECT 1 FROM sqlite_master WHERE name='group_message_meta'").fetchone():
         from core.groups import invalidation
         invalidation.revoke(conn, chat_id, message_id)
+    from core.action_journal import revoke_group_source
+    revoke_group_source(conn,chat_id,message_id)
     conn.execute("DELETE FROM group_inbox WHERE chat_id=? AND message_id=?", (chat_id, message_id))
     conn.execute("INSERT OR REPLACE INTO group_receipts VALUES(?,?,0,1,?)", (chat_id, message_id, now))
     _trim_receipts(conn, chat_id, limits)

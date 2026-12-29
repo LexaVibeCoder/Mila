@@ -47,9 +47,9 @@ def close(conn):
     if row:
         focus.close_visit(conn, row[0], "sleep")
         conn.execute("""
-            UPDATE presence_state SET state='rest', focus_chat_id=NULL, focus_topic_id=NULL,
-                focus_user_name=NULL, note='', generation=generation+1, last_contact=NULL WHERE id=1
-        """)
+            UPDATE presence_state SET state='sleep', focus_chat_id=NULL, focus_topic_id=NULL,
+                focus_user_name=NULL, note='', generation=generation+1, last_contact=NULL, updated_at=? WHERE id=1
+        """, (datetime.now(local_zone()).isoformat(),))
     conn.execute("UPDATE group_visits SET routed=1 WHERE routed=0")
     for chat, in conn.execute("SELECT DISTINCT chat_id FROM group_notices").fetchall():
         notices.purge(conn, chat)

@@ -231,13 +231,16 @@ CREATE TABLE action_journal (
     prev_duration_seconds REAL,
     note TEXT DEFAULT '',
     text TEXT DEFAULT '',
-    meta TEXT DEFAULT ''               -- JSON: source, duration_minutes, duration_seconds
+    meta TEXT DEFAULT '',              -- JSON: speech, duration_minutes, duration_seconds
+    generation INTEGER,               -- уникальный переход
+    topic_id TEXT,
+    prev_topic_id TEXT,
+    message_id TEXT                   -- подтверждённый ID исходящей реплики
 );
 ```
 
 Индекс `idx_action_journal_created` ускоряет выборку «с локальной полуночи».
-Записи не удаляются при ротации промпта; в system prompt попадают только
-последние `JOURNAL_MAX_LINES = 60` строк. Подробности — [action-journal.md](action-journal.md).
+Журнал содержит подтверждённые состояния и отправки без текста. Старые столбцы имени/заметки не используются в проекции. `private_activity_pending` временно связывает собственный исходящий pending ID с его точным TDLib ACK; `group_sends` и старые `group_visits` используются как канонические источники. В системный блок `<self_activity>` попадает до `JOURNAL_MAX_LINES = 30` строк. Подробности — [action-journal.md](action-journal.md).
 
 ### user_attitude_history
 
@@ -459,7 +462,7 @@ memories.user_id                ──→ users.user_id
 chunks.chat_id                  ──→ chats.chat_id
 chunks.user_id                  ──→ users.user_id
 user_attitude_history.user_id   ──→ users.user_id
-action_journal.chat_id          ──→ chats.chat_id (снимок имени/алиаса, без FK)
+action_journal.chat_id          ──→ chats.chat_id (алиас вычисляется при чтении, без FK)
 sleep_message_queue.session_id  ──→ sleep_state.session_id
 sleep_transaction_staging.session_id ──→ sleep_state.session_id
 ```

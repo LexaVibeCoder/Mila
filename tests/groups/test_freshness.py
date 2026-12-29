@@ -94,7 +94,7 @@ async def test_per_group_rate_limit(live, bot, database, monkeypatch):
     with database:
         for i in range(10):
             database.execute("""
-                INSERT INTO group_sends VALUES(?,0,1,'-10','4','v','dialog','',1,NULL,NULL,'unknown',?,?,NULL)
+                INSERT INTO group_sends(turn_id,part,total,chat_id,topic_id,policy_version,via,parent_id,sending_id,temporary_id,confirmed_id,status,created,updated,generation) VALUES(?,0,1,'-10','4','v','dialog','',1,NULL,NULL,'unknown',?,?,NULL)
             """, (str(i), time.time(), time.time()))
     monkeypatch.setattr(models, "complete", AsyncMock(return_value=answer()))
     await bot.groups.dialog.step()

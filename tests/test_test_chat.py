@@ -550,9 +550,10 @@ async def test_observatory_turn_never_imports_live_context(state, sleep_env, mon
     from Mila_observatory.api import test_chat as api
     from Mila_observatory.models import TestChatSendRequest
 
-    action_journal.record_send_message(sleep_env.chat_id, "REAL_JOURNAL_SENTINEL")
+    action_journal.record_send_message(sleep_env.chat_id, "REAL_JOURNAL_SENTINEL", message_id="42")
     sleep_env.add_diary("REAL_DIARY_SENTINEL")
-    assert "REAL_JOURNAL_SENTINEL" in action_journal.get_journal_context()
+    assert "отправила короткое сообщение по уведомлению" in action_journal.get_journal_context().lower()
+    assert "REAL_JOURNAL_SENTINEL" not in action_journal.get_journal_context()
     session = store.create_session(user_name="Тестер", state=state)
     other = store.create_session(user_name="Иной")
     sid = session["session_id"]

@@ -168,12 +168,9 @@ core/llm/prompts/
 Состояние влияет на тон и длину ответа, но
 не перечисляется в самом ответе.
 
-### `context/journal_block.md`
+### `self_activity`
 
-`{journal_context}` ← `core.action_journal.get_journal_context()`: компактная
-временная ось за сегодня (состояния, сон, `send_message`) плюс хвост сна/диалога
-с прошлой полуночи. Пайплайн передаёт снимок журнала на начало хода. Подробности
-— [action-journal.md](action-journal.md).
+`core.action_journal.get_journal_context()` формирует общую хронологию состояний и подтверждённых отправок за сегодня. Перед каждым запросом актуализируются допустимые алиасы; журнал передаётся в одном системном блоке `<self_activity>` от первого лица, не в user/assistant. Подробности — [action-journal.md](action-journal.md).
 
 ### `context/diary_block.md`
 

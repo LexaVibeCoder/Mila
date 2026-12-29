@@ -134,7 +134,7 @@ def _record_sleep_wake(started_at: datetime | None, source: str) -> None:
         from core.action_journal import record_sleep_wake
         now = datetime.now(timezone.utc)
         duration = max(0.0, (now - started_at).total_seconds())
-        record_sleep_wake(duration, now=now, source=source)
+        record_sleep_wake(duration, now=now, source=source, generation=_presence_snapshot().get("generation"))
     except Exception as e:
         print(f"[Sleep] journal wake failed: {e}")
 
@@ -679,7 +679,7 @@ def _start_owned_sleep(duration_minutes, triggered_by, note, owner: ExitStack,
     try:
         from core.action_journal import record_sleep_start
         record_sleep_start(duration_minutes, prev_presence,
-                           note=note, source=triggered_by)
+                           note=note, source=triggered_by, generation=_presence_snapshot().get("generation"))
     except Exception as e:
         print(f"[Sleep] journal start failed: {e}")
 

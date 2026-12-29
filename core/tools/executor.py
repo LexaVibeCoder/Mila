@@ -426,11 +426,31 @@ class ToolExecutor:
             return ctx.chat_id, None
         return None, "ignored"
 
+    async def _journal_success(self,result,generation):
+        """Only a completed live tool, never a sandbox or returned draft."""
+        if self.sandbox:
+            return result
+        kind,status=result.get('type'),result.get('status')
+        from core.action_journal import record_activity_async
+        if kind=='mute_chat' and status=='muted':
+            await record_activity_async(kind,result.get('chat_id'),activity_generation=generation)
+        elif ((kind=='write_diary' and status=='written') or
+              (kind=='update_diary' and status=='updated') or
+              (kind=='search_memory' and status=='searched' and result.get('results'))):
+            await record_activity_async(kind,None if kind in ('write_diary','update_diary') else self.chat_id,activity_generation=generation)
+        elif kind=='peek_recent_chats' and status=='peeked' and any(chat.get('messages') for chat in result.get('chats',())):
+            # This is one deliberate glance across chats, not a series of visits.
+            await record_activity_async(kind,activity_generation=generation)
+        return result
+
     async def execute_action(self, action: Dict) -> Dict:
         action_type = action.get("action_type", "")
         params = action.get("params", {})
         self._offered_targets = action.get("_offered_targets")
+        generation=None
         if not self.sandbox:
+            from core.action_journal import current_generation
+            generation=current_generation()
             from core.db import is_group_chat
             if is_group_chat(self.chat_id):
                 return {"type": action_type, "status": "error", "error": "Group grant required"}
@@ -440,15 +460,15 @@ class ToolExecutor:
                 return {"type": action_type, "status": "error", "error": "Тул сейчас недоступен."}
             return await self._handle_send_message(params, action.get("_notification_target"))
         elif action_type == "mute_chat":
-            return self._handle_mute_chat(params)
+            return await self._journal_success(self._handle_mute_chat(params),generation)
         elif action_type == "search_memory":
-            return await self._handle_search_memory(params)
+            return await self._journal_success(await self._handle_search_memory(params),generation)
         elif action_type == "silence":
             return await self._handle_silence(params)
         elif action_type == "write_diary":
-            return await self._handle_write_diary(params)
+            return await self._journal_success(await self._handle_write_diary(params),generation)
         elif action_type == "update_diary":
-            return await self._handle_update_diary(params)
+            return await self._journal_success(await self._handle_update_diary(params),generation)
         elif action_type == "enter_dialog":
             return await self._handle_enter_dialog(params)
         elif action_type == "enter_rest":
@@ -458,7 +478,7 @@ class ToolExecutor:
         elif action_type == "start_sleep":
             return await self._handle_start_sleep(params)
         elif action_type == "peek_recent_chats":
-            return await self._handle_peek_recent_chats(params)
+            return await self._journal_success(await self._handle_peek_recent_chats(params),generation)
         else:
             if self.sandbox:
                 # Unknown/unsupported action in a test session: ignore quietly.

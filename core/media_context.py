@@ -6,6 +6,7 @@ import asyncio
 import logging
 import time
 from contextlib import closing
+from dataclasses import dataclass
 from pathlib import Path
 
 from config import settings
@@ -31,6 +32,13 @@ ANALYSIS_TIMEOUT = 75
 MEDIA_REJECTION = (400, 413, 415, 422)
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class InspectionResult:
+    text: str
+    parts: list
+    ok: bool
 
 
 def init_media() -> None:
@@ -521,10 +529,15 @@ class MediaContext:
         return dict(await asyncio.gather(*(describe(target) for target in targets)))
 
     async def inspect(self, chat_id: str, key: str, question: str = "", *, force_text=False):
-        """Open one media item or album from a chat, or ask the analyzer a question."""
+        """Compatibility for automated fallback and existing callers."""
+        result=await self.inspect_result(chat_id,key,question,force_text=force_text)
+        return result.text,result.parts
+
+    async def inspect_result(self, chat_id: str, key: str, question: str = "", *, force_text=False) -> InspectionResult:
+        """Open one media item, returning the real outcome rather than guessing from text."""
         rows = _group_rows(chat_id, key)
         if not rows:
-            return "Медиа с этим ID недоступно в этом чате.", []
+            return InspectionResult("Медиа с этим ID недоступно в этом чате.", [], False)
         try:
             if _native_enabled(rows[0]["kind"]) and not force_text:
                 try:
@@ -539,7 +552,7 @@ class MediaContext:
                     if part:
                         parts.append(part)
                 if any(part for _, part in loaded):
-                    return f"Медиа ID {key}." + (f" Вопрос: {question}" if question else ""), parts
+                    return InspectionResult(f"Медиа ID {key}." + (f" Вопрос: {question}" if question else ""), parts, True)
             if not question:
                 description = rows[0]["description"]
                 if not description and (task := self._schedule(chat_id, key)):
@@ -551,12 +564,12 @@ class MediaContext:
                     async with self._analysis_slots:
                         description = await self._describe(rows, question)
             if description:
-                return f"Медиа ID {key}. {description}", []
+                return InspectionResult(f"Медиа ID {key}. {description}", [], True)
             if rows[0]["description"]:
-                return f"На этот вопрос пока нет ответа. Сохранённое описание: {rows[0]['description']}", []
+                return InspectionResult(f"На этот вопрос пока нет ответа. Сохранённое описание: {rows[0]['description']}", [], False)
         except Exception as exc:
             logger.info("Media inspection failed: %s", type(exc).__name__)
-        return "Медиа пока не открылось.", []
+        return InspectionResult("Медиа пока не открылось.", [], False)
 
     async def run(self) -> None:
         """Retry pending descriptions, expire old media and clean the local cache."""

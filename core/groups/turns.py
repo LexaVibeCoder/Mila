@@ -26,10 +26,12 @@ _SECRET = re.compile(
 )
 
 
-async def complete(policy, attempts, messages, tools, usage, **options):
+async def complete(policy, attempts, messages, tools, usage, *, activity_base=None, **options):
     """Observe only a permitted main call, never a private or auxiliary request."""
     if not (policy.active and policy.permits("main")):
         return await models.complete(messages, tools, usage, **options)
+    from core.llm.turn_memory import refresh_group_activity
+    messages=refresh_group_activity(messages,activity_base)
     item = {}
     token = audit._current_request.set(item)
     started = time.monotonic()

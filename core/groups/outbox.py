@@ -27,7 +27,10 @@ def install(conn):
         );
     """)
     from core.groups.schema import add_columns
-    add_columns(conn, "group_sends", generation="INTEGER")
+    add_columns(conn, "group_sends", generation="INTEGER", activity_revoked="INTEGER NOT NULL DEFAULT 0",activity_generation="INTEGER")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_group_sends_activity_generation ON group_sends(activity_generation)")
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE name='group_receipts'").fetchone():
+        conn.execute("UPDATE group_sends SET activity_revoked=1 WHERE confirmed_id IS NOT NULL AND EXISTS(SELECT 1 FROM group_receipts r WHERE r.chat_id=group_sends.chat_id AND r.message_id=group_sends.confirmed_id AND r.deleted)")
 
 
 def _pause(conn, chat, seconds):
@@ -82,11 +85,12 @@ def reserve(plan, part: int) -> int | None:
             return None
         inserted = conn.execute("""
             INSERT OR IGNORE INTO group_sends(turn_id,part,total,chat_id,topic_id,policy_version,
-                                             via,parent_id,sending_id,status,created,updated,generation)
-            VALUES(?,?,?,?,?,?,?,?,?,'unknown',?,?,?)
+                                             via,parent_id,sending_id,status,created,updated,generation,activity_generation)
+            VALUES(?,?,?,?,?,?,?,?,?,'unknown',?,?,?,?)
         """, (plan.turn_id, part, len(plan.parts), *plan.key.ids, plan.policy.version, plan.via,
               plan.parent.message_id if plan.parent and not part else "", sending_id, now, now,
-              plan.focus[-1] if not plan.notice else None))
+              plan.focus[-1] if not plan.notice else None,
+              plan.focus[-1] if not plan.notice else conn.execute("SELECT generation FROM presence_state WHERE id=1").fetchone()[0]))
         return sending_id if inserted.rowcount else None
 
 
@@ -102,6 +106,8 @@ def _settle(conn, row, result):
     """, (result.status, result.temporary_id or None, result.confirmed_id or None,
           time.time(), row["turn_id"], row["part"])).rowcount
     if ok and result.status == "confirmed":
+        conn.execute("""UPDATE group_sends SET activity_revoked=1 WHERE turn_id=? AND part=? AND EXISTS(
+                     SELECT 1 FROM group_receipts r WHERE r.chat_id=group_sends.chat_id AND r.message_id=group_sends.confirmed_id AND r.deleted)""",(row['turn_id'],row['part']))
         from core.groups import exchanges, focus
         from core.groups.policy import policy_for
         from core.groups.attention import awake

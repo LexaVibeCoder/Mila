@@ -16,6 +16,7 @@ Each turn produces a detailed JSON log saved to LOG_DIR.
 """
 
 import json
+import re
 import os
 import time
 import traceback
@@ -33,7 +34,7 @@ from core.delivery import TurnContext
 from core.llm.client import LLMClient, LLMRequestError
 from core.tools.executor import ToolExecutor, get_tool_definitions, private_action_error
 from core.llm.persona import build_main_llm_system_prompt, build_acting_prompt
-from core.llm.turn_memory import ContextBudgetExceeded, context_budget, notice_messages, trim_private_history
+from core.llm.turn_memory import ContextBudgetExceeded, context_budget, notice_messages, trim_private_history, fit_private_activity, fit_system_activity
 from core.llm.embeddings import EmbeddingClient
 from core.media import build_multimodal_parts, describe_message_content
 from core.media_context import MEDIA_REJECTION, MediaContext
@@ -222,14 +223,17 @@ class ThinkPipeline:
         from core.groups import budget, turns
         from core.tools.executor import single_action
 
-        system = build_acting_prompt("groups/notice", "groups/grounding")
+        activity = {}
+        system = build_acting_prompt("groups/notice", "groups/grounding", target_chat=notice.key.chat_id,
+                                     target_topic=notice.key.topic_id, activity_out=activity,
+                                     include_activity=notice.primary.policy.active and notice.primary.policy.permits("main"))
         try:
-            messages = notice_messages(system, preview, tools)
+            messages = notice_messages(system, preview, tools, activity=activity.get("self_activity"))
         except ContextBudgetExceeded:
             return "overload", {}
 
         async def request(usage):
-            return await turns.complete(notice.primary.policy, notice.attempts, messages, tools, usage)
+            return await turns.complete(notice.primary.policy, notice.attempts, messages, tools, usage,activity_base=system)
 
         try:
             answer = await budget.call(notice.primary.policy, "main", request,
@@ -414,14 +418,17 @@ class ThinkPipeline:
             else _get_presence_state()
         )
         state = presence.get("state", "rest")
-        # Snapshot the journal once for the whole turn. Events created by this
-        # turn are appended at the bottom as they happen; they enter the
-        # journal block only on the next turn.
-        try:
-            journal_context = "" if sandbox else get_journal_context()
-        except Exception as e:
-            print(f"[Pipeline] journal read failed: {e}")
-            journal_context = ""
+        # Re-read bounded activity data at each provider request. A deleted,
+        # stopped, muted or renamed chat never retains its old label across an await.
+        def refresh_activity():
+            if sandbox:
+                return ''
+            try:
+                return get_journal_context()
+            except Exception as e:
+                print(f"[Pipeline] journal read failed: {e}")
+                return ''
+
         focus_chat = str(presence.get("focus_chat_id") or "") if state == "dialog" else ""
         def history_for(chat_id):
             rows = history_loader(chat_id) if history_loader and chat_id else []
@@ -539,10 +546,11 @@ class ThinkPipeline:
             print(f"\n── Iteration {iteration}/{max_iterations} [{state}]{turn_label} ──")
 
             active_chat = focus_chat or req_chat
+            journal_context=refresh_activity()
             prompt_kwargs = dict(
                 chat_id=active_chat,
                 my_user_id=self.my_user_id, presence=presence,
-                journal_context=journal_context,
+                journal_context="",  # activity added separately over this base
                 notification_chat_id=req_chat, notification_user_id=req_user,
                 include_portraits=not (sandbox or sandbox_context is not None),
             )
@@ -601,6 +609,9 @@ class ThinkPipeline:
             llm = self.main_llm
             temperature = llm.default_temperature
             max_tokens = 2048
+            from core.action_journal import escape_activity_markers
+            base_system_prompt=escape_activity_markers(main_system_prompt)
+            main_system_prompt=fit_private_activity(base_system_prompt,journal_context,messages,removable,tool_definitions,max_tokens)
             history_limit = context_budget(main_system_prompt, tool_definitions, max_tokens)
             turn_messages = trim_private_history(messages, memory, removable, history_limit)
             tool_choice = choice if tool_definitions else "none"
@@ -641,6 +652,10 @@ class ThinkPipeline:
                 "llm_messages": snapshot,
                 "is_notification": bool(notif_block or (media or {}).get("event_line")),
             }
+            # A yielded progress step or media fallback can permit a scope update.
+            # Refresh the actual system request without growing its admitted size.
+            from core.groups.tokens import count
+            main_system_prompt=fit_system_activity(base_system_prompt,refresh_activity(),count(main_system_prompt))
             request_start = time.monotonic()
             options = dict(
                 system_prompt=main_system_prompt,
@@ -678,6 +693,9 @@ class ThinkPipeline:
                         raise
                     text_fallbacks.update(await service.fallback(native_targets))
                     request["media_fallback"] = len(native_targets)
+                    main_system_prompt=fit_system_activity(base_system_prompt,refresh_activity(),count(main_system_prompt))
+                    options['system_prompt']=main_system_prompt
+                    turn_messages=trim_private_history(messages,memory,removable,history_limit)
                     response = await llm.generate(messages=provider_messages(), **options)
                 if service and retirements:
                     service.finish_turn(retirements)
@@ -896,8 +914,13 @@ class ThinkPipeline:
                         item.get("_media_target") == (req_chat, key) for item in messages
                     ):
                         target = req_chat
+                    inspected=False
                     if service and key and any(tool["function"]["name"] == name for tool in tool_definitions):
-                        answer, parts = await service.inspect(target, key, question)
+                        result=await service.inspect_result(target,key,question)
+                        answer,parts,inspected=result.text,result.parts,result.ok
+                        if inspected and not sandbox:
+                            from core.action_journal import record_activity_async
+                            await record_activity_async('inspect_media',target,activity_generation=presence.get('generation'))
                     else:
                         answer, parts = "Медиа пока не открылось.", []
                     if parts:
@@ -906,7 +929,7 @@ class ThinkPipeline:
                     else:
                         messages.append({"role": "user", "content": f"[Результат просмотра медиа] {answer}"})
                     yield {"kind": "action", "action": {
-                        "type": name, "status": "inspected", "media_id": key, "native": bool(parts),
+                        "type": name, "status": "inspected" if inspected else "error", "media_id": key, "native": bool(parts),
                     }}
                     continue
 
@@ -1019,6 +1042,8 @@ class ThinkPipeline:
                             "Presence switched. Decide in the new state now.\n"
                             f"[событие] {event_line}"
                         )})
+                        if atype == "enter_dialog" and executed.get("note"):
+                            messages.append({"role":"user","content":json.dumps({"entry_note":executed["note"]},ensure_ascii=False)})
                     else:
                         # Sandbox snapshots carry the alias; real chats use DB.
                         target = (presence.get("chat_alias")
@@ -1028,12 +1053,9 @@ class ThinkPipeline:
                             target = get_chat_alias(executed["chat_id"])
                         target = target or atype
                         note = executed.get("note") if atype == "enter_dialog" else None
-                        reason_line = f"\nПричина перехода: {note}" if note else ""
-                        messages.append({"role": "system", "content": (
-                            f"Presence switched: {atype} → "
-                            f"{target}. "
-                            f"Decide in the new state now.{reason_line}"
-                        )})
+                        messages.append({"role": "system", "content": "Состояние изменилось. Продолжи в новом диалоге или состоянии."})
+                        if note:
+                            messages.append({"role": "user", "content": json.dumps({"entry_note":note},ensure_ascii=False)})
                     print("  [Presence switched → re-calling]")
                     break  # Sibling calls were issued against the previous focus.
 

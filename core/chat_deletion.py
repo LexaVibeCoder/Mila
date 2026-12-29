@@ -32,7 +32,7 @@ _CHAT_TABLES = (
     "group_missed", "group_reviewed", "group_observations", "group_night_topics", "group_forgotten_sources",
     "group_message_meta", "group_seen", "group_visits", "group_sends", "group_send_pause", "group_log",
     "group_notices", "group_cooldowns", "group_calls", "group_inbox", "group_receipts", "group_bookmarks",
-    "private_original_refs", "private_original_state",
+    "private_original_refs", "private_original_state", "private_activity_pending",
     "message_archive", "relationship_pending", "sleep_message_queue", "sleep_dialog_summary_log",
 )
 _MEDIA = (("chunks", "media_path"), ("media_logs", "file_path"), ("media_assets", "local_path"))
@@ -220,12 +220,6 @@ def _delete_rows(user_id: str, chat_id: str | None, own_id: str | None = None, *
                     OR (target_table IN ('users', 'relationships') AND target_id=:forgotten_user)
                 )
             """, params)
-        if "action_journal" in tables:
-            conn.execute(f"DELETE FROM action_journal WHERE {chat_scope}", params)
-            conn.execute(f"""
-                UPDATE action_journal SET prev_chat_id=NULL, prev_chat_name=NULL, prev_chat_alias=NULL,
-                    prev_duration_seconds=NULL WHERE prev_chat_id IN ({_CHAT_IDS})
-            """, params)
         if "presence_state" in tables:
             conn.execute(
                 "UPDATE presence_state SET state='rest', focus_chat_id=NULL, focus_user_name=NULL, "
@@ -233,6 +227,12 @@ def _delete_rows(user_id: str, chat_id: str | None, own_id: str | None = None, *
                 f"note='', updated_at=:now WHERE focus_chat_id IN ({_CHAT_IDS})",
                 {**params, "now": datetime.now(timezone.utc).isoformat()},
             )
+        if "action_journal" in tables:
+            conn.execute(f"DELETE FROM action_journal WHERE {chat_scope}", params)
+            conn.execute(f"""
+                UPDATE action_journal SET prev_chat_id=NULL, prev_chat_name=NULL, prev_chat_alias=NULL,
+                    prev_duration_seconds=NULL, prev_topic_id=NULL WHERE prev_chat_id IN ({_CHAT_IDS})
+            """, params)
         conn.execute(f"DELETE FROM memories WHERE {_MEMORY_SCOPE}", params)
         conn.execute(f"DELETE FROM chunks WHERE {chat_scope}", params)
         conn.execute(f"DELETE FROM chats WHERE {chat_scope}", params)

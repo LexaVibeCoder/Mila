@@ -354,3 +354,26 @@ def test_cooldown_expires_without_extending_it_on_every_request(monkeypatch):
     clock.return_value += 2
     assert auth.access(inference=True) == ("alpha", "alpha-access")
     assert auth.public_status()["accounts"][0]["reason"] == ""
+
+
+async def test_internal_activity_wire_is_developer_not_user(monkeypatch):
+    from core.action_journal import activity_block,activity_content
+    connected()
+    seen=[]
+    def handler(request):
+        assert request.url.path=='/v1/responses'
+        body=json.loads(request.content)
+        seen.append(body)
+        first=body['input'][0]
+        assert first['role']=='developer'
+        assert first['content'].count('<self_activity>')==1
+        assert 'Я открыла группу. Алиас: "alpha".' in activity_content(first['content'])
+        assert all('self_activity' not in str(item.get('content')) for item in body['input'][1:])
+        return stream({'type':'response.completed','response':{'id':'result-1','output':[{'type':'message','phase':'final_answer','content':[{'type':'output_text','text':'ok'}]}], 'usage':{'input_tokens':2,'output_tokens':1,'total_tokens':3}}})
+    transport(monkeypatch,handler)
+    client=LLMClient(model='alpha',provider='chatgpt')
+    system='base\n'+activity_block('[29.12 20:05] Я открыла группу. Алиас: "alpha".')
+    async with client.client:
+        await client.generate([{'role':'user','content':'live'}],system_prompt=system)
+        await client.generate([{'role':'system','content':system},{'role':'user','content':'live'}])
+    assert len(seen)==2

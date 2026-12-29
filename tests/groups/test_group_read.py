@@ -95,3 +95,19 @@ async def test_wrong_topic_blocked_before_lookup(viewed, bot):
     other = replace(viewed.seen[0], key=ConversationKey("-10", "4"))
     assert not await tg_adapter.mark_group_read(bot.app, viewed.visit.key, [other], current=lambda: True)
     bot.app.getForumTopic.assert_not_called()
+
+
+async def test_activity_only_after_published_group_read(viewed,bot,database):
+    from core import action_journal
+    with database:
+        assert dialog.commit_read(database,viewed,400,bot.me)
+    assert 'прочитанными' not in action_journal.get_journal_context()  # internal seen alone
+    bot.app.viewMessages.return_value=td.Error(code=400,message='synthetic failure')
+    assert not await bot.mark_group_read(viewed)
+    assert 'прочитанными' not in action_journal.get_journal_context()
+    bot.app.viewMessages.return_value=td.Ok()
+    assert await bot.mark_group_read(viewed)
+    assert await bot.mark_group_read(viewed) # same confirmed boundary: dedup
+    assert [tuple(r) for r in database.execute("SELECT chat_id,topic_id,message_id FROM action_journal WHERE kind='read'")]==[('-10','3','7'),('-10','3','9')]
+    activity=action_journal.get_journal_context()
+    assert activity.count('Отметила прочитанными 2 новых сообщения.')==1 and 'alpha / topic' in activity

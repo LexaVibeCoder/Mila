@@ -101,25 +101,30 @@ def _needs_block() -> str:
     return _load("context/needs").replace("{needs_summary}", summary)
 
 
-def build_acting_prompt(*modes: str) -> str:
-    """Add current time, needs and mode rules without importing the active private chat."""
+def build_acting_prompt(*modes: str, target_chat=None, target_topic=None, activity_out=None, include_activity=True) -> str:
+    """One trusted activity projection, including the first self-selected group turn."""
+    from core.action_journal import append_activity,escape_activity_markers
     clock = _load("context/clock").replace("{now}", now_local().strftime("%Y-%m-%d %H:%M"))
-    return "\n\n".join((_get_static_prompt_prefix(), clock, _needs_block(), *map(_load, modes)))
+    try:
+        journal = get_journal_context(target_chat=target_chat,target_topic=target_topic) if include_activity else ""
+    except OperationalError:
+        journal = ""
+    base="\n\n".join(filter(None,(_get_static_prompt_prefix(),clock,_needs_block(),*map(_load,modes))))
+    if activity_out is not None:
+        # Budgeting callers receive an independent base and own facts.
+        activity_out["self_activity"]=journal
+        return escape_activity_markers(base)
+    return append_activity(base,journal)
 
 
 def daily_memory(journal: str | None = None, diary: str | None = None) -> dict[str, str]:
-    """Take a fresh snapshot unless the caller supplied a frozen or isolated source."""
-    if journal is None:
-        try:
-            journal = get_journal_context()
-        except OperationalError:
-            journal = ""
+    """Diary remains private data, never a system instruction. Journal is separate."""
     if diary is None:
         try:
             diary = get_today_diary_context()
         except OperationalError:
             diary = ""
-    return {key: value for key, value in (("journal", journal), ("diary", diary)) if value}
+    return {"diary": diary} if diary else {}
 
 
 def private_relationship(user_id: str) -> str:
@@ -221,10 +226,8 @@ def build_main_llm_system_prompt(user_id: str, chat_id: str = None, my_user_id: 
     ``presence`` is the turn snapshot (see core.delivery.TurnContext). When
     omitted, the current global presence is read (legacy callers/tests).
 
-    ``journal_context`` is the action-journal snapshot for the whole turn.
-    The pipeline reads it once at turn start, so events created *during* the
-    turn are shown separately at the bottom and only move into the journal on
-    the next turn.
+    ``journal_context`` is the bounded data timeline for the current model request.
+    The timeline is one bounded internal system block; it is never a user reply.
 
     ``diary_context_override`` replaces the real daily diary block (the
     Observatory test chat passes its session diary). ``None`` keeps the real
@@ -325,18 +328,18 @@ def build_main_llm_system_prompt(user_id: str, chat_id: str = None, my_user_id: 
     if include_live_needs:
         parts.append(_needs_block())
 
-    memory = daily_memory(journal_context, diary_context_override)
+    from core.action_journal import append_activity
+    if journal_context is None:
+        try:
+            journal_context = get_journal_context()
+        except OperationalError:
+            journal_context = ""
     if memory_out is not None:
-        # The live pipeline sends memory as data, outside the instruction role.
-        memory_out.update(memory)
-    else:
-        # Standalone previews keep their self-contained text representation.
-        for key, text in memory.items():
-            parts.append(_load(f"context/{key}_block").replace("{" + key + "_context}", text))
+        memory_out.update(daily_memory(diary=diary_context_override))
 
     if chat_id and my_user_id:
         session_time = _get_session_time_info(chat_id, my_user_id)
         if session_time:
             parts.append(_load("context/session").replace("{session_time}", session_time))
 
-    return "\n\n".join(parts).strip()
+    return append_activity("\n\n".join(parts).strip(),journal_context)

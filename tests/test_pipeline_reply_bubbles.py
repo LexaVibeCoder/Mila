@@ -504,7 +504,7 @@ async def test_dialog_switch_message_matches_second_request_and_log(make_pipelin
     monkeypatch.setattr(pipeline, "_build_notification_block", lambda *a, **k: "alpha notification")
     monkeypatch.setattr(pipeline, "_execute_single_action", AsyncMock(return_value={
         "type": "enter_dialog", "status": "switched", "chat_id": "chat-1",
-        "journal_event": "alpha switch. заметка: alpha reason", "note": "alpha reason",
+        "journal_event": "[12:00] Я открыла этот личный чат.", "note": "alpha reason",
     }))
     monkeypatch.setattr(pipeline_module, "get_needs_tracker",
                         lambda: SimpleNamespace(apply_action_effect=lambda _: None))
@@ -518,16 +518,17 @@ async def test_dialog_switch_message_matches_second_request_and_log(make_pipelin
     assert events[-1]["type"] == "done"
     switch_message = {"role": "system", "content": (
         "Presence switched. Decide in the new state now.\n"
-        "[событие] alpha switch. заметка: alpha reason"
+        "[событие] [12:00] Я открыла этот личный чат."
     )}
-    assert fake.calls[1]["messages"] == history + [switch_message]
+    note_message = {"role":"user","content":json.dumps({"entry_note":"alpha reason"},ensure_ascii=False)}
+    assert fake.calls[1]["messages"] == history + [switch_message,note_message]
     log_path, = tmp_path.glob("pipeline_*.json")
     log = json.loads(log_path.read_text(encoding="utf-8"))
     detail = await pipeline_api.get_pipeline_log(log_path.name)
     for trace in (log, detail.data):
         first, second = trace["llm_iterations"]
         assert "context_delta" not in first
-        assert second["context_delta"] == {"removed_count": 1, "added_messages": [switch_message]}
+        assert second["context_delta"] == {"removed_count": 1, "added_messages": [switch_message,note_message]}
 
 
 async def test_closing_proactive_turn_keeps_partial_trace(make_pipeline, monkeypatch):

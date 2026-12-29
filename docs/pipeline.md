@@ -15,7 +15,7 @@
 process_message_stream() / process_message()
     │
     ├── req_user / req_chat — снимок хода (параллельные чаты не перетирают self.*)
-    ├── journal_context = get_journal_context()   — снимок журнала на весь ход
+    ├── journal_context = get_journal_context()   — системный self_activity на каждый запрос
     ├── messages = list(agent_internal_history)
     │   ├── proactive_block? → system-блок с инструкциями и списком чатов
     │   └── иначе → user-пакет notification для rest/working или чужого чата (первые 2000 символов)
@@ -307,7 +307,7 @@ Pipeline сохраняет последние 200 ходов в `LOG_DIR/pipeli
 | `MAX_THINK_ITERATIONS` | 7 | `core/pipeline.py` | Fallback-лимит, runtime может переопределить |
 | `LIMITS` | 3 / 3 / 1 / 1 / 1 | `core/media_context.py` | Квоты для фото, звука, видео, GIF и стикеров, документов |
 | `MAX_AGE_MESSAGES` | 10 | `core/media_context.py` | Возраст нативного вложения в сообщениях |
-| `JOURNAL_MAX_LINES` | 60 | `core/action_journal.py` | Сколько строк журнала попадает в промпт |
-| `SEND_TEXT_LIMIT` | 200 | `core/action_journal.py` | Максимум текста `send_message` в журнале |
+| `JOURNAL_MAX_LINES` | 30 | `core/action_journal.py` | До скольких строк общей хронологии попадает в системный блок |
+
 | `MAX_CONTEXT_TOKENS` | 40000 | `config.py` | Один бюджет запроса, выборки истории и дневного сжатия; запрос включает system, инструменты и резерв ответа. Меньший явно заданный runtime-лимит соблюдается |
 | `MAIN_LLM_MAX_TOKENS` | 2048 | `config.py` | Дефолт; пайплайн явно просит 2048 |

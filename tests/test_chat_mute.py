@@ -131,7 +131,8 @@ async def test_pipeline_uses_focus_to_decide_whether_to_leave_dialog(
         assert get_presence()["state"] == turn.mode == "rest"
         assert get_presence()["focus_chat_id"] is None
         assert turn.resolve_target() is None
-        assert "alpha reason" in result["journal_event"]
+        assert "Я закончила разговор и отдыхаю" in result["journal_event"]
+        assert "alpha reason" not in result["journal_event"]
         generate.assert_awaited_once()
     elif notification_chat == "10001":
         assert events[-1] == {"kind": "reply_bubbles", "texts": ["alpha reply"]}

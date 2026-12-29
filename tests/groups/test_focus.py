@@ -81,9 +81,13 @@ async def test_reverse_notification(database, bot, invitation, monkeypatch, deci
 
     async def generate(messages, **kwargs):
         assert messages[0]["content"].count(load_prompt("persona/shared")) == 1
-        assert "line-7" not in str(messages) and "alpha" not in str(messages)
+        assert "line-7" not in str(messages)
         assert "private-line" in str(messages)
         packet = json.loads(messages[-1]["content"])
+        # Private notification gets the authorized group location as a data label,
+        # never the group's transcript or an instruction in the system prompt.
+        assert 'группа="alpha' in messages[0]["content"]
+        assert "self_activity" not in packet
         assert packet["chat_label"] == "Личка · private-chat"
         assert packet["relationship"] == private.private_relationship("201")
         assert packet["portrait"] == "sender-card"

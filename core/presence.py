@@ -55,6 +55,8 @@ def _ensure_table(conn: sqlite3.Connection) -> None:
     add_columns(conn, "presence_state", focus_topic_id="TEXT", generation="INTEGER NOT NULL DEFAULT 0",
                 last_contact="REAL")
     conn.execute("INSERT OR IGNORE INTO presence_state (id, state) VALUES (1, 'rest')")
+    from core.action_journal import install
+    install(conn)
 
 
 def _row_to_dict(row) -> dict:
@@ -108,8 +110,7 @@ def _set(state: str, focus_chat_id: Optional[str] = None,
         if prev.get("focus_topic_id") is not None:
             from core.groups.focus import close_visit
             close_visit(conn, prev["generation"], "switched" if state == "dialog" else state)
-            # Do not place an old group identity in the next private journal.
-            journal = False
+            # The journal trigger records the successful transition without any chat text.
         # Keep updated_at stable for a same-state/same-chat note update:
         # it is the start of the current span and drives the "до этого была
         # в ... N мин" duration.
@@ -140,7 +141,7 @@ def _set(state: str, focus_chat_id: Optional[str] = None,
     # and whether the sleep actually started. Other transitions are written
     # here so auto-rest and manual Observatory changes are covered too.
     event_line = None
-    if journal and state in ("rest", "dialog", "working"):
+    if journal and not same_target and state in ("rest", "dialog", "working"):
         event_line = _journal_transition(prev, state, focus_chat_id, focus_user_name, note, now)
     result = get_presence()
     if event_line:
@@ -150,10 +151,8 @@ def _set(state: str, focus_chat_id: Optional[str] = None,
 
 def _journal_transition(prev, state, chat_id, user_name, note, now) -> str | None:
     try:
-        from core.action_journal import record_state_change
-        return record_state_change(
-            prev, state, chat_id=chat_id, chat_name=user_name, note=note, now=now,
-        )
+        from core.action_journal import fresh_transition
+        return fresh_transition(prev, state, now=now)
     except Exception as e:
         print(f"[Presence] journal write failed: {e}")
         return None

@@ -75,15 +75,24 @@ _current_request: ContextVar[dict | None] = ContextVar("group_journal_request", 
 
 
 def _trace_message(message):
+    from core.action_journal import strip_activity,ACTIVITY_BEGIN
     content = message["content"]
-    if message["role"] == "user" and isinstance(content, str) and (
-            '"private_memory":' in content or '"entry_note":' in content):
-        packet = json.loads(content)
-        if isinstance(packet, dict):
-            packet.pop("private_memory", None)
-            packet.pop("entry_note", None)
-            content = json.dumps(packet, ensure_ascii=False, separators=(",", ":"))
-    return {"role": message["role"], "content": content}
+    if isinstance(content,str):
+        # Data records may contain arbitrary text, including literal markers.
+        # Parse these before redacting; never truncate valid JSON content.
+        try:
+            packet=json.loads(content) if content.lstrip().startswith('{') else None
+        except (TypeError,ValueError):
+            packet=None
+        if isinstance(packet,dict):
+            keys=('private_memory','entry_note','self_activity','activity_places')
+            if any(k in packet for k in keys):
+                for key in keys:
+                    packet.pop(key,None)
+                content=json.dumps(packet,ensure_ascii=False,separators=(',',':'))
+        elif message['role'] in ('system','developer') or ACTIVITY_BEGIN+'\nМои недавние действия' in content:
+            content=strip_activity(content)
+    return {"role":message["role"],"content":content}
 
 
 def request(messages, tools, *, model, max_tokens=None, temperature=None, reasoning_effort=None):
@@ -159,6 +168,15 @@ def prune(conn, now):
         conn.execute("DELETE FROM group_calls WHERE chat_id=? AND created<? AND day<?", (chat, cutoff, day))
         conn.execute("DELETE FROM group_visits WHERE chat_id=? AND ended<? AND routed=1", (chat, cutoff))
         conn.execute("DELETE FROM group_sends WHERE chat_id=? AND updated<?", (chat, cutoff))
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE name='action_journal'").fetchone():
+            conn.execute("""DELETE FROM action_journal WHERE chat_id=? AND topic_id IS NOT NULL
+                AND generation IS NOT NULL AND NOT EXISTS(SELECT 1 FROM group_visits v WHERE v.generation=action_journal.generation)
+                AND unixepoch(created_at)<?""",(chat,cutoff))
+            conn.execute("""DELETE FROM action_journal WHERE chat_id=? AND topic_id IS NOT NULL
+                AND kind IN ('read','search_memory','inspect_media','mute_chat','stay_in_group','empty_check','open_failed')
+                AND unixepoch(created_at)<?""",(chat,cutoff))
+            conn.execute("""UPDATE action_journal SET prev_chat_id=NULL,prev_topic_id=NULL,prev_chat_name=NULL,prev_chat_alias=NULL
+                WHERE prev_chat_id=? AND prev_topic_id IS NOT NULL AND unixepoch(created_at)<?""",(chat,cutoff))
         conn.execute("""
             DELETE FROM group_log WHERE chat_id=? AND id<=(
                 SELECT id FROM group_log WHERE chat_id=? ORDER BY id DESC LIMIT 1 OFFSET 100000

@@ -15,7 +15,7 @@ from core.memory.portraits import get_portrait
 from core.tools.executor import notification_tools, single_action
 
 
-async def choose(bot, client, chat_id, user_id, text, snapshot, interrupted) -> bool:
+async def choose(bot, client, chat_id, user_id, text, snapshot, interrupted, on_consumed=None) -> bool:
     """Return true only for a successful switch. Never send text to the open group."""
     if db.is_group_chat(chat_id):
         return False
@@ -32,7 +32,8 @@ async def choose(bot, client, chat_id, user_id, text, snapshot, interrupted) -> 
     if not tools or not valid():
         return False
     peer = db.get_user_display_name(user_id)
-    system = build_acting_prompt("groups/private_notice")
+    activity={}
+    system = build_acting_prompt("groups/private_notice", target_chat=chat_id, activity_out=activity)
     preview = {"chat_alias": alias, "chat_label": f"Личка · {alias}",
                "author": peer, "relationship": private_relationship(user_id),
                "text": shorten(text, 700)}
@@ -43,7 +44,7 @@ async def choose(bot, client, chat_id, user_id, text, snapshot, interrupted) -> 
     try:
         async with asyncio.timeout(30):
             answer = await bot.pipeline.main_llm.generate(
-                messages=notice_messages(system, preview, tools),
+                messages=notice_messages(system, preview, tools, private=True, activity=activity.get("self_activity")),
                 tools=tools, tool_choice="auto", max_tokens=512, max_retries=1)
         if not valid() or answer.get("finish_reason") not in ("stop", "tool_calls"):
             return False
@@ -60,7 +61,9 @@ async def choose(bot, client, chat_id, user_id, text, snapshot, interrupted) -> 
     if choice == "send_message":
         async def guard(index):
             return valid()
-        await deliver_messages(client=client, target=chat_id, bubbles=[args["text"]],
+        result = await deliver_messages(client=client, target=chat_id, bubbles=[args["text"]],
                                my_user_id=str(bot.me.id), via="send_message_brush_off",
                                before_bubble=guard)
+        if on_consumed and (getattr(result,"consumed",False) or result.sent):
+            on_consumed()
     return False

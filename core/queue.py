@@ -20,7 +20,7 @@ from core.db import (
     ensure_user_exists, ensure_chat_exists, get_user_info,
     get_user_display_name, get_chat_mute_until, get_chunk,
 )
-from core.delivery import TurnContext, deliver_messages
+from core.delivery import DeliveryResult, TurnContext, deliver_messages
 from core.memory.indexer import get_indexer
 from core.media_context import ALBUM_QUIET_SECONDS, register_media
 from core.context.buffer import push_message
@@ -599,6 +599,33 @@ class MessageCoordinate:
                     sent_any = True
                 return result.ok and result.sent > 0
 
+            async def _deliver_prelude(texts, target):
+                nonlocal sent_any, has_silence_action
+                from core.db import is_private_recipient
+                from core.sleep.manager import is_sleeping
+                from core.contact_boundary import permitted
+
+                async def guard(_index):
+                    return (turn.mode == 'dialog' and turn.presence.get('focus_topic_id') is None
+                            and str(turn.presence.get('focus_chat_id')) == target
+                            and turn.resolve_target(target) == target and is_private_recipient(target)
+                            and interrupted() is None and not is_sleeping() and permitted(target)
+                            and get_chat_mute_until(target) is None)
+
+                if not await guard(0):
+                    return DeliveryResult(False, target, error='interrupted')
+                # The actual send may be accepted even if its acknowledgement
+                # times out. Don't replay this drained batch on interruption.
+                has_silence_action = True
+                result = await deliver_messages(client=client, target=target, bubbles=texts,
+                    my_user_id=str(bot.me.id), indexer=getattr(bot,'indexer',None),
+                    via='tool_prelude', full_response='\n'.join(texts), before_bubble=guard)
+                if result.sent:
+                    sent_any = True
+                if not await guard(result.sent):
+                    return DeliveryResult(False,target,result.sent,'interrupted')
+                return result
+
             async with aclosing(bot.pipeline.process_message_stream(
                 user_message=batch_text,
                 user_visible_history=user_visible_history,
@@ -609,6 +636,7 @@ class MessageCoordinate:
                 request_chat_id=request_chat_id,
                 turn=turn,
                 history_loader=load_history,
+                deliver_prelude=_deliver_prelude,
             )) as stream:
                 async for gen_event in stream:
                     etype = gen_event.get("type")

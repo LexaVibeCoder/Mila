@@ -254,6 +254,54 @@ async def send_text(
         raise last_error
 
 
+# A prelude promises to precede a tool effect. Unlike ordinary replies, a
+# pending TDLib response isn't enough, and ambiguity is never retried. Register
+# before sending so a fast success update cannot race the request response.
+_prelude_waiters: dict[tuple[int, int], tuple[dict, asyncio.Event]] = {}
+
+
+def note_prelude_ack(client, update, *, failed=False):
+    message = update.message
+    if not isinstance(message,types.Message) or not update.old_message_id or not message.is_outgoing:
+        return
+    waiter = _prelude_waiters.get((id(client), message.chat_id))
+    if waiter is None:
+        return
+    receipts, ready = waiter
+    if len(receipts) < 16:
+        receipts[update.old_message_id] = None if failed else message
+        ready.set()
+
+
+async def send_confirmed_prelude(client, chat_id: int, text: str, *, timeout=12):
+    """One attempt, exact private chat/temporary ID acknowledgement or abort."""
+    key = (id(client), chat_id)
+    if key in _prelude_waiters:
+        raise RuntimeError('prelude already pending')
+    receipts, ready = {}, asyncio.Event()
+    _prelude_waiters[key] = (receipts, ready)
+    try:
+        async with asyncio.timeout(timeout):
+            message = await client.sendTextMessage(chat_id=chat_id, text=text,
+                                                   disable_web_page_preview=False)
+            if (not isinstance(message, types.Message) or message.chat_id != chat_id
+                    or not message.is_outgoing or not message.id or message.scheduling_state):
+                raise RuntimeError('prelude delivery unconfirmed')
+            if isinstance(message.sending_state, types.MessageSendingStatePending):
+                temporary_id = message.id
+                while temporary_id not in receipts:
+                    ready.clear()
+                    await ready.wait()
+                message = receipts[temporary_id]
+            if (not isinstance(message, types.Message) or message.chat_id != chat_id
+                    or not message.is_outgoing or message.id <= 0 or message.scheduling_state
+                    or message.sending_state is not None):
+                raise RuntimeError('prelude delivery unconfirmed')
+            return message
+    finally:
+        _prelude_waiters.pop(key, None)
+
+
 async def notify_pipeline_error(client, own_user_id: int, error: str, *,
                                 title: str = "Ошибка пайплайна Mila") -> bool:
     """Send a diagnostic to the logged-in account's Saved Messages and confirm delivery."""

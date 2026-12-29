@@ -116,8 +116,13 @@ async def test_pipeline_uses_focus_to_decide_whether_to_leave_dialog(
     )))
     monkeypatch.setattr("core.pipeline.build_main_llm_system_prompt", lambda *args, **kwargs: "system")
     pipeline = ThinkPipeline(None, None, "user-1", notification_chat)
-
-    events = [event async for event in pipeline._run_stream("alpha", [], None, turn=turn)]
+    from core.delivery import DeliveryResult
+    prelude = AsyncMock(return_value=DeliveryResult(True,'10001',1))
+    events = [event async for event in pipeline._run_stream("alpha", [], None, turn=turn,deliver_prelude=prelude)]
+    if notification_chat=='10001':
+        prelude.assert_awaited_once_with(['draft'],'10001')
+    else:
+        prelude.assert_not_awaited()
     result, = [event["action"] for event in events if event["kind"] == "action"]
     assert result["status"] == "muted"
     if target == "alpha":

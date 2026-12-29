@@ -138,7 +138,7 @@ function RawResponse({ response }: { response?: PipelineRawResponse }) {
   return (
     <>
       <p style={styles.meta}>Ответ LLM · {response.finish_reason || 'причина завершения не указана'}</p>
-      <pre style={styles.pre}>{response.thoughts || 'Пустой текст ответа'}</pre>
+      <pre style={styles.pre}>{response.generated_content || response.thoughts || 'Пустой текст ответа'}</pre>
       {reasoning && (
         <details style={styles.details}>
           <summary>Reasoning</summary>
@@ -400,6 +400,14 @@ export default function PipelineViewer() {
                       }, null, 2)}</pre>
                     </details>
                     <RawResponse response={request.response} />
+                    {request.prelude_delivery && (() => {
+                      const receipt = request.prelude_delivery;
+                      const count = receipt.texts?.length || 0;
+                      const confirmed = receipt.status === 'confirmed' || receipt.ok === true;
+                      const label = confirmed ? `подтверждено (${count})` : count
+                        ? `частично подтверждено (${count})` : 'доставка не подтверждена';
+                      return <p style={styles.meta}>Перед инструментом · {label}{receipt.error ? ` · ${receipt.error}` : ''}</p>;
+                    })()}
                     <ActionResults actions={actionsForRequest} />
                   </div>
                 );

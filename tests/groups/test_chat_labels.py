@@ -413,8 +413,13 @@ async def test_active_private_dialog_can_handoff_to_empty_group(empty_allowed_gr
     pipeline.group_controller = bot.groups
     monkeypatch.setattr(pipeline, '_attach_media', lambda messages, *a, **k: messages)
     turn = TurnContext('private-switch','201','201',presence=before)
+    from core.delivery import DeliveryResult
+    async def prelude(texts,target):
+        assert target=='201' and turn.presence==before
+        return DeliveryResult(True,target,len(texts))
     async with bot.messages.turn_lock:
-        events = [event async for event in pipeline._run_stream('PRIVATE-CANARY', [{'role':'user','content':'PRIVATE-CANARY'}], None, turn=turn)]
+        events = [event async for event in pipeline._run_stream('PRIVATE-CANARY', [{'role':'user','content':'PRIVATE-CANARY'}], None,
+                                                               turn=turn,deliver_prelude=prelude)]
     assert len(calls) == 1
     assert any(t['function']['name']=='enter_group' for t in calls[0]['tools'])
     assert 'Группа · кот' in calls[0]['system_prompt']

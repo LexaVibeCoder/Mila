@@ -23,7 +23,7 @@ def visit(bot, invitation, monkeypatch):
 async def test_batch_during_entry_and_retry(visit, bot, telegram, database, monkeypatch):
     calls = []
 
-    async def generate(data, *, review):
+    async def generate(data, *, review, prelude=None):
         assert not review
         calls.append([event.message_id for event in data.new])
         if len(calls) == 1:

@@ -9,6 +9,7 @@ import pytest
 
 import core.pipeline as pipeline_module
 from core.delivery import TurnContext
+from core.delivery import DeliveryResult
 from core.llm.client import LLMRequestError
 from core.pipeline import ThinkPipeline, split_reply_bubbles
 
@@ -274,6 +275,69 @@ async def test_diary_pipeline_continues_with_write_status(reply, make_pipeline, 
         "role": "system",
         "content": "Запись дневника сохранена (ID: 3). Не упоминай дневник в ответе.",
     }
+
+
+@pytest.mark.parametrize('tool,args,status,next_text,expected', [
+    ('start_sleep',{'duration_minutes':20},'sleeping',None,[]),
+    ('enter_rest',{},'switched','',[]),
+    ('search_memory',{'query':'alpha'},'searched','answer',['answer']),
+    ('write_diary',{'entry':'alpha'},'written','answer',['answer']),
+])
+async def test_confirmed_prelude_precedes_tool(make_pipeline,monkeypatch,tool,args,status,next_text,expected):
+    first = _tool(tool,json.dumps(args),'call-prelude')
+    first['thoughts'] = 'Секунду'
+    first['reasoning'] = 'hidden reasoning canary'
+    pipeline,fake = make_pipeline([first]+([_reply(next_text)] if next_text is not None else []))
+    turn=TurnContext('turn-prelude','chat-1','user-1',presence={'state':'dialog','focus_chat_id':'chat-1'})
+    order=[]
+    async def send(texts,target):
+        order.append(('send',list(texts),target))
+        assert turn.mode=='dialog'
+        return DeliveryResult(True,target,len(texts))
+    async def execute(action,**kw):
+        order.append(('tool',action['action_type']))
+        return {'type':tool,'status':status,'entry_id':1,'context_addon':'fake',
+                **({'state':'rest','presence':{'state':'rest','focus_chat_id':None}} if tool=='enter_rest' else {})}
+    monkeypatch.setattr(pipeline,'_execute_single_action',execute)
+    result=await pipeline.process_message('hi',[],[],sandbox=True,turn=turn,deliver_prelude=send)
+    assert result['success'] and result['reply_texts']==expected
+    assert order==[('send',['Секунду'],'chat-1'),('tool',tool)]
+    assert result['prelude_deliveries'][0]['texts']==['Секунду']
+    if next_text is not None:
+        assert any(m['role']=='assistant' and m['content']=='Секунду' for m in fake.calls[1]['messages'])
+
+
+@pytest.mark.parametrize('sent', [0,1])
+async def test_partial_prelude_aborts_tool(make_pipeline,monkeypatch,sent):
+    first=_tool('start_sleep','{"duration_minutes":20}','call-prelude')
+    first['thoughts']='first\n\nsecond'
+    pipeline,_=make_pipeline([first])
+    turn=TurnContext('turn-prelude','chat-1','user-1',presence={'state':'dialog','focus_chat_id':'chat-1'})
+    execute=AsyncMock()
+    monkeypatch.setattr(pipeline,'_execute_single_action',execute)
+    result=await pipeline.process_message('hi',[],[],sandbox=True,turn=turn,
+        deliver_prelude=AsyncMock(return_value=DeliveryResult(False,'chat-1',sent,'timeout')))
+    execute.assert_not_awaited()
+    assert result['reply_texts']==[] and result['silence_reason']=='prelude delivery failed'
+    assert result['prelude_deliveries'][0]['texts']==(['first'] if sent else [])
+
+
+async def test_prelude_duplicate_note_and_invalid_tool(make_pipeline, monkeypatch):
+    first=_tool('send_message','{"chat_alias":"alpha","text":"Пока"}','call-1')
+    first['thoughts']='Пока'
+    pipeline,_=make_pipeline([first])
+    turn=TurnContext('turn-prelude','chat-1','user-1',presence={'state':'dialog','focus_chat_id':'chat-1'})
+    send=AsyncMock(return_value=DeliveryResult(True,'chat-1',1))
+    monkeypatch.setattr(pipeline,'_execute_single_action',AsyncMock(return_value={
+        'type':'send_message','status':'ready','chat_id':'chat-1','text':'Пока'}))
+    result=await pipeline.process_message('hi',[],[],sandbox=True,turn=turn,deliver_prelude=send)
+    send.assert_awaited_once_with(['Пока'],'chat-1')
+    assert result['reply_texts']==[] and result['silence_reason']=='prelude delivered'
+    pipeline,_=make_pipeline([_tool('missing_tool','{}','call-1'),_reply('final')])
+    send.reset_mock()
+    result=await pipeline.process_message('hi',[],[],sandbox=True,turn=turn,deliver_prelude=send)
+    send.assert_not_awaited()
+    assert result['reply_texts']==['final']
 
 
 async def test_duplicate_enter_dialog_switches_once_per_turn(make_pipeline, monkeypatch):

@@ -11,7 +11,7 @@ import uuid
 from weakref import WeakValueDictionary
 
 from core.local_time import now_local
-from core.delivery import TurnContext
+from core.delivery import DeliveryResult, TurnContext
 from core.llm.embeddings import EmbeddingClient
 from core.test_chat.vectors import test_fact_vectors
 from core.pipeline import ThinkPipeline
@@ -58,6 +58,7 @@ def _debug_payload(result: dict) -> dict:
         "actions": result.get("actions") or [],
         "timing": result.get("timing") or {},
         "reply_via": result.get("reply_via") or "",
+        "prelude_deliveries": result.get("prelude_deliveries") or [],
         "silence_reason": result.get("silence_reason") or "",
         "error": result.get("error"),
     }
@@ -95,6 +96,16 @@ async def run_turn(session_id: str, text: str) -> dict:
             user_id=session["user_id"],
             state=session["state"],
         )
+        prelude_rows = []
+
+        async def deliver_prelude(texts, target):
+            # Test Chat never has a Telegram transport; publish to its own
+            # isolated history before the sandbox tool effect.
+            if target != sandbox_context.chat_id or sandbox_context.state != 'dialog':
+                return DeliveryResult(False,target,error='invalid test target')
+            for bubble in texts:
+                prelude_rows.append(store.append_message(session_id,'assistant',bubble,kind='bubble'))
+            return DeliveryResult(True,target,len(texts))
 
         try:
             pipeline = ThinkPipeline(
@@ -121,6 +132,7 @@ async def run_turn(session_id: str, text: str) -> dict:
                     sandbox=True,
                     sandbox_context=sandbox_context,
                     sandbox_diary_context=store.get_diary_context(session_id),
+                    deliver_prelude=deliver_prelude,
                 ),
                 timeout=TURN_TIMEOUT_SECONDS,
             )
@@ -129,7 +141,7 @@ async def run_turn(session_id: str, text: str) -> dict:
             row = store.append_message(
                 session_id, "assistant", "", kind="error", debug=debug)
             return {
-                "messages": [user_row, row],
+                "messages": [user_row, *prelude_rows, row],
                 "debug": debug,
                 "session": store.get_session(session_id),
             }
@@ -138,8 +150,8 @@ async def run_turn(session_id: str, text: str) -> dict:
         texts = [t for t in (result.get("reply_texts") or [])
                  if (t or "").strip()]
 
-        if result.get("success") and texts:
-            messages = [user_row]
+        if result.get("success") and (texts or prelude_rows):
+            messages = [user_row, *prelude_rows]
             for index, bubble in enumerate(texts):
                 messages.append(store.append_message(
                     session_id, "assistant", bubble, kind="bubble",
@@ -169,7 +181,7 @@ async def run_turn(session_id: str, text: str) -> dict:
             debug={**debug, "error": error},
         )
         return {
-            "messages": [user_row, row],
+            "messages": [user_row, *prelude_rows, row],
             "debug": debug,
             "session": store.get_session(session_id),
         }

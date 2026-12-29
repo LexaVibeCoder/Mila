@@ -89,11 +89,15 @@ class MilaUserbot:
             # The sending coroutine may be cancelled while TDLib is still
             # delivering the message. The archive deduplicates by Telegram ID.
             if update.message.is_outgoing:
+                from core.tg_adapter import note_prelude_ack
+                note_prelude_ack(c, update)
                 outbox.acknowledge(update)
                 await self.handle_new_message(c, update.message)
 
         @self.app.on_updateMessageSendFailed()
         async def _on_td_send_failed(c: Client, update: types.UpdateMessageSendFailed):
+            from core.tg_adapter import note_prelude_ack
+            note_prelude_ack(c, update, failed=True)
             outbox.acknowledge(update, failed=True)
 
         @self.app.on_updateUser()

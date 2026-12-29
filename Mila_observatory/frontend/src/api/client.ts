@@ -269,6 +269,7 @@ export interface PipelineMessage {
 export interface PipelineRawResponse {
   iteration: number;
   thoughts: string;
+  generated_content?: string;
   reasoning?: unknown;
   tool_calls: { id?: string | null; name: string; arguments: string }[];
   finish_reason?: string;
@@ -290,6 +291,7 @@ export interface PipelineIteration {
   action_count: number;
   provider?: Record<string, unknown>;
   response?: PipelineRawResponse;
+  prelude_delivery?: { status?: string; ok?: boolean; texts?: string[]; error?: string | null };
   system_prompt_diff?: string;
   context_delta?: { removed_count: number; added_messages: PipelineMessage[] };
 }

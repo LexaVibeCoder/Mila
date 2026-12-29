@@ -37,8 +37,7 @@ def conflict(conn, plan, me):
             return 'cancelled'
         for event in inbox.timeline(conn, plan.key, after=plan.through):
             if event.outgoing and event.author_kind == 'self':
-                if not conn.execute("SELECT 1 FROM group_sends WHERE turn_id=? AND confirmed_id=?",
-                                    (plan.turn_id, event.message_id)).fetchone():
+                if not _own_confirmed(conn, plan, event):
                     return 'cancelled'
             elif event.author_kind in ('unknown', 'user') and not event.automatic and not event.service:
                 return 'rebuild'
@@ -58,9 +57,7 @@ def conflict(conn, plan, me):
             continue
         if event.outgoing and event.author_kind == "self":
             # Never answer over a manual outgoing from another Telegram session.
-            sent = conn.execute("SELECT 1 FROM group_sends WHERE turn_id=? AND confirmed_id=?",
-                                (plan.turn_id, event.message_id)).fetchone()
-            if not sent:
+            if not _own_confirmed(conn, plan, event):
                 return "cancelled"
         if event.author_kind not in ("unknown", "user") or event.automatic or event.service:
             continue
@@ -69,6 +66,15 @@ def conflict(conn, plan, me):
                 not event.forwarded and event.parent_author == str(me.id)):
             return "rebuild"
     return None
+
+
+def _own_confirmed(conn, plan, event):
+    ids = (plan.turn_id, *plan.prior_turn_ids)
+    marks = ','.join('?' for _ in ids)
+    return conn.execute(f"""
+        SELECT 1 FROM group_sends WHERE turn_id IN ({marks}) AND confirmed_id=?
+        AND chat_id=? AND topic_id=? AND status='confirmed' AND generation IS ?
+    """, (*ids, event.message_id, *plan.key.ids, None if plan.notice else plan.focus[2])).fetchone()
 
 
 class Typing:

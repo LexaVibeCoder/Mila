@@ -21,7 +21,7 @@ from contextlib import aclosing
 from datetime import datetime, timezone
 from typing import Any
 
-from core.delivery import TurnContext, deliver_messages
+from core.delivery import DeliveryResult, TurnContext, deliver_messages
 from core.pipeline import save_pipeline_log
 from core.replies import strip_leading_timestamp
 from core.tg_adapter import notify_pipeline_error
@@ -221,6 +221,27 @@ async def _run_proactive_turn_locked(bot, trace: dict, details: dict) -> dict:
         coordinator = getattr(bot, "messages", None)
         return bool(target and getattr(coordinator, "_revisions", {}).get(target, 0) > revisions.get(target, 0))
 
+    async def deliver_prelude(texts, target):
+        from core.db import is_private_recipient
+        from core.sleep.manager import is_sleeping
+        from core.contact_boundary import permitted
+
+        async def guard(_index):
+            return (turn.mode == 'dialog' and turn.presence.get('focus_topic_id') is None
+                    and str(turn.presence.get('focus_chat_id')) == target
+                    and turn.resolve_target(target) == target and is_private_recipient(target)
+                    and not interrupted(target) and not bot.messages.is_user_typing(target)
+                    and not is_sleeping() and permitted(target) and get_chat_mute_until(target) is None)
+
+        if not await guard(0):
+            return DeliveryResult(False,target,error='interrupted')
+        result = await deliver_messages(client=bot.app, target=target, bubbles=texts,
+            my_user_id=str(bot.me.id), indexer=getattr(bot,'indexer',None),
+            via='tool_prelude', full_response='\n'.join(texts), before_bubble=guard)
+        if not await guard(result.sent):
+            return DeliveryResult(False,target,result.sent,'interrupted')
+        return result
+
     try:
         async with aclosing(bot.pipeline.process_message_stream(
             user_message="",
@@ -235,6 +256,7 @@ async def _run_proactive_turn_locked(bot, trace: dict, details: dict) -> dict:
             proactive_block=block,
             history_loader=load_history,
             deferred_log=trace,
+            deliver_prelude=deliver_prelude,
         )) as stream:
             async for ev in stream:
                 etype = ev.get("type")

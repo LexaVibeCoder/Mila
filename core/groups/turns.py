@@ -45,6 +45,10 @@ async def complete(policy, attempts, messages, tools, usage, **options):
                 "thoughts": args.get("text", "") if choice == "plain_text" else "",
                 "tool_calls": [{"name": choice, "arguments": encoded(args)}] if choice in item["tools"] else [],
             }
+            if choice != 'plain_text' and isinstance(result.get('content'),str) and result['content'].strip():
+                # Generated text is not proof of delivery. The actual prelude
+                # receipt, if any, is written separately by the group dialog.
+                item['response']['generated_content'] = result['content'][:4096]
         except (KeyError, ValueError, TypeError, AttributeError):
             item.clear()  # A nonstandard response cannot turn into a model or delivery failure.
         return result

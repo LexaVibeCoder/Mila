@@ -21,7 +21,7 @@ from core.events import GroupEvent, GroupRoute
 from core.groups.policy import Policy
 from core.context.buffer import push_message
 from core.memory.indexer import get_indexer
-from core.tg_adapter import mark_chat_read, send_text, send_typing
+from core.tg_adapter import mark_chat_read, send_text, send_typing, send_confirmed_prelude
 
 # Identifiers that are not Telegram chats (pipeline/queue pseudo-chats).
 PSEUDO_CHATS = frozenset({"", "proactive", "system"})
@@ -169,6 +169,9 @@ class GroupPlan:
     notice: object | None = None
     through: int = 0
     grants: tuple[tuple[str, str], ...] = ()
+    # Internal IDs of already confirmed preludes in this exact dialogue turn.
+    # They are not model parameters and count separately toward the send cap.
+    prior_turn_ids: tuple[str, ...] = ()
 
     @property
     def key(self):
@@ -409,12 +412,16 @@ async def _deliver(client, target, cleans, my_user_id, indexer, via, full_respon
             interrupted = True
             break
         try:
-            message = await send_text(client, int(target), clean,
-                                      before_retry=lambda: before_bubble(i))
+            if via == 'tool_prelude':
+                message = await send_confirmed_prelude(client, int(target), clean)
+            else:
+                message = await send_text(client, int(target), clean,
+                                          before_retry=lambda: before_bubble(i))
         except Exception as e:
             print(f"[Send Error] {target}: {e}")
             return DeliveryResult(ok=False, target=target, sent=sent,
-                                  error=str(e))
+                                  error=('confirmation timeout' if isinstance(e,TimeoutError) else 'delivery unconfirmed')
+                                  if via=='tool_prelude' else str(e))
 
         sent += 1
         if sent == 1:

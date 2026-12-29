@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 import logging
 import time
 import uuid
@@ -113,7 +114,7 @@ class Dialog:
         search = group_search_tools() if data and not review else []
         return [*speech, *group_visit_tools(review=review), *search]
 
-    async def generate(self, data, *, review=False):
+    async def generate(self, data, *, review=False, prelude=None):
         """Fresh model request per batch. A provider failure never counts as silence."""
         tools = self.tools(data, review=review)
 
@@ -123,9 +124,25 @@ class Dialog:
 
         async def request(usage):
             return await turns.complete(data.visit.policy, data.attempts, messages, tools, usage, limit=1024)
+
+        async def choose(answer):
+            choice, args = single_action(answer, tools)
+            if choice not in {t['function']['name'] for t in tools}:
+                return choice, args
+            text = (answer.get('content') or '').strip()
+            # Identical companion + native reply is one speech act, addressed
+            # to the proper parent by the original reply tool.
+            if not text or choice == 'reply_in_group' and text == args.get('text','').strip():
+                return choice, args
+            if prelude is None or not await prelude(text, choice, args):
+                return 'prelude_failed', {}
+            messages.append({'role':'assistant','content':text})
+            messages.append({'role':'system','content':'Предыдущий текст уже отправлен. Не повторяй его.'})
+            return choice, args
+
         queued = self.clock() - min((e.received for e in data.new), default=self.clock())
         message = await budget.call(data.visit.policy, "main", request, queued=queued)
-        choice, args = single_action(message, tools)
+        choice, args = await choose(message)
         if choice == "search_memory":
             if not group_search_tools() or not data.visit.current():
                 return "forbidden_tool", {}
@@ -147,7 +164,7 @@ class Dialog:
                     return "cancelled", {}
             messages.append(packet)
             answer = await budget.call(data.visit.policy, "main", request)
-            choice, args = single_action(answer, tools)
+            choice, args = await choose(answer)
         if choice == "unknown_ref":
             with closing(db.get_conn()) as conn:
                 if not data.valid(conn):
@@ -161,13 +178,15 @@ class Dialog:
                 return "overload", {}
             messages.append(repair)
             retry = await budget.call(data.visit.policy, "main", request)
-            choice, args = single_action(retry, tools)
+            choice, args = await choose(retry)
+            if choice == 'prelude_failed':
+                return choice, args
             if choice != "reply_in_group":
                 return "unknown_ref", {}
         return choice, args
 
-    async def apply(self, data, route, choice, args, *, turn_id, review):
-        """Commit a successful display before acting on the resulting choice."""
+    async def _read(self, data, route, args, turn_id):
+        """Commit a display once, before its first confirmed speech act."""
         with closing(db.get_conn()) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
             if not commit_read(conn, data, self.clock(), self.controller.bot.me):
@@ -180,8 +199,16 @@ class Dialog:
         for event in data.new:
             self.controller.record(attention.Signal(data.visit.policy, route, event, "focused"),
                                    "read", "published" if published else "internal", turn_id=turn_id)
-        if not data.visit.current():
-            return "cancelled"
+        return None
+
+    async def apply(self, data, route, choice, args, *, turn_id, review, read_committed=False, prior_turn_ids=()):
+        """Commit a successful display before acting on the resulting choice."""
+        if not read_committed:
+            if refused := await self._read(data, route, args, turn_id):
+                return refused
+        with closing(db.get_conn()) as conn:
+            if not data.valid(conn) or not attention.awake():
+                return "cancelled"
         permitted = {t["function"]["name"] for t in group_visit_tools(review=review)}
         if choice in ("mute_chat", "enter_rest", "stay_in_group") and choice not in permitted:
             choice = "forbidden_tool"
@@ -202,6 +229,7 @@ class Dialog:
             plan = delivery.TurnContext.for_group(data, route).group_plan(choice, args)
             if not plan:
                 return "grant_denied"
+            plan = replace(plan, prior_turn_ids=tuple(prior_turn_ids))
             result = await delivery.deliver_group(self.controller, plan)
             if review and result in ("confirmed", "pending") and "stay_in_group" in permitted:
                 focus.renew(data.visit, self.clock())
@@ -233,8 +261,58 @@ class Dialog:
                     return "cancelled"
                 inbox.hold(conn, list(data.seen), owner, time.time()+120, priority=3)
             outcome = "internal_error"
+            read_committed = False
+            prior_turn_ids = []
+            last_prelude = None
+
+            async def prelude(text, choice, args):
+                nonlocal read_committed, last_prelude
+                from core.groups import outbox
+                status = 'cancelled'
+                refreshed = await roster.resolve_route(controller.bot.app, visit.key)
+                async with controller.bot.messages.turn_lock:
+                    if (not refreshed or refreshed.key != route.key or refreshed.kind != route.kind
+                            or refreshed.telegram_group_id != route.telegram_group_id
+                            or not visit.current() or not attention.awake() or controller.stopped
+                            or choice not in {t['function']['name'] for t in self.tools(data, review=review)}):
+                        return False
+                    # Check native recipient and grants before any public speech,
+                    # including when the actual tool would address another member.
+                    if choice == 'reply_in_group' and not delivery.TurnContext.for_group(data, refreshed).group_plan(choice,args):
+                        return False
+                    if not read_committed:
+                        if await self._read(data, refreshed, args, owner):
+                            return False
+                        read_committed = True
+                    plan = delivery.TurnContext.for_group(data, refreshed).group_plan('plain_text', {'text':text})
+                    if not plan:
+                        return False
+                    # Every prelude is its own logical send. Its exact confirmed
+                    # receipt is the only own outgoing exempted from later freshness.
+                    plan = replace(plan, turn_id=uuid.uuid5(uuid.UUID(owner),f'prelude-{len(prior_turn_ids)}').hex,
+                                   prior_turn_ids=tuple(prior_turn_ids))
+                    status = await delivery.deliver_group(controller, plan)
+                    if status == 'pending':
+                        # The normal TDLib update settles this existing outbox
+                        # record. No retry or new send on timeout.
+                        deadline = time.monotonic() + 12
+                        while status == 'pending' and time.monotonic() < deadline and visit.current():
+                            await asyncio.sleep(.2)
+                            status = outbox.previous(plan.turn_id) or 'unknown'
+                    if data.attempts:
+                        data.attempts[-1]['prelude_delivery'] = {'status':status,
+                            'texts':[text] if status == 'confirmed' else []}
+                    audit.record_selected(visit.policy,'delivery',status,turn_id=owner)
+                    if status != 'confirmed':
+                        return False
+                    prior_turn_ids.append(plan.turn_id)
+                    last_prelude = plan
+                    # A new contradictory event or revoked audience during the
+                    # acknowledgement must stop the tool after the actual speech.
+                    return delivery._conflict(controller, plan) is None
+
             try:
-                choice, args = await self.generate(data, review=review)
+                choice, args = await self.generate(data, review=review, prelude=prelude)
                 # Membership may have been lost during generation without a member update.
                 # Refresh outside the turn lock, before committing even a silent display.
                 refreshed = None
@@ -247,13 +325,22 @@ class Dialog:
                           or refreshed.telegram_group_id != route.telegram_group_id):
                         focus.leave(visit.generation, "access_denied")
                         outcome = "access_denied"
-                    elif choice in ("invalid_response", "incomplete"):
+                    elif choice in ("invalid_response", "incomplete", "prelude_failed"):
                         outcome = choice
+                    elif last_prelude is not None and delivery._conflict(controller,last_prelude):
+                        # The accepted prelude is not authorization to act on a
+                        # stale display after a later model/route await.
+                        outcome = 'cancelled'
                     else:
                         for event in data.new:
                             controller.record(attention.Signal(visit.policy, route, event, "focused"),
                                               "choice", choice, turn_id=owner)
-                        outcome = await self.apply(data, refreshed, choice, args, turn_id=owner, review=review)
+                        outcome = await self.apply(data, refreshed, choice, args, turn_id=owner, review=review,
+                                                   read_committed=read_committed,prior_turn_ids=prior_turn_ids)
+                        if read_committed and outcome == 'rebuild':
+                            # The read frontier (and any confirmed prelude) is
+                            # already committed. Let new input start a fresh turn.
+                            outcome = 'cancelled'
             except budget.CallDenied as exc:
                 outcome = exc.code
             except asyncio.CancelledError:

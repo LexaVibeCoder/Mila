@@ -156,6 +156,30 @@ it('opens a group turn in the common journal with its prompt and context', async
   }
 });
 
+it('distinguishes confirmed pre-tool speech from an unconfirmed draft in the journal', async () => {
+  api.getPipelineChats.mockResolvedValue({ items: [] });
+  api.getPipelineLogs.mockResolvedValue({ items: [], total: 0 });
+  api.getPipelineLog.mockResolvedValue({ filename: 'group_prelude', data: {
+    chat_id: '-10', success: true, system_prompt: 'example', llm_messages: [], actions: [],
+    group: { kind: 'dialog', topic: '3', status: 'success', mode: 'active' },
+    llm_iterations: [
+      { iteration: 1, tools: [], action_count: 0,
+        response: { thoughts: '', generated_content: 'пример-подтверждено', tool_calls: [] },
+        prelude_delivery: { status: 'confirmed', texts: ['пример-подтверждено'] } },
+      { iteration: 2, tools: [], action_count: 0,
+        response: { thoughts: '', generated_content: 'пример-ожидает', tool_calls: [] },
+        prelude_delivery: { status: 'pending', texts: [] } },
+    ],
+  } });
+  await act(async () => {
+    view = create(<MemoryRouter initialEntries={['/pipeline?log=group_prelude']}><PipelineViewer /></MemoryRouter>);
+  });
+  expect(tree()).toContain('подтверждено (1)');
+  expect(tree()).toContain('доставка не подтверждена');
+  expect(tree().match(/пример-подтверждено/g)).toHaveLength(1);
+  expect(tree().match(/пример-ожидает/g)).toHaveLength(1);
+});
+
 it('does not imply execution or invent model data in an observation', async () => {
   const group = { kind: 'legacy', topic: '0', mode: 'shadow', status: 'success', outcome: 'send_message',
     steps: [{ at: '2026-01-01T10:00:00Z', stage: 'choice', reason: 'send_message' }] };

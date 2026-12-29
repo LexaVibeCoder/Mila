@@ -147,6 +147,7 @@ def _log_entry(result: dict, user_message: str, user_id: str, chat_id: str, now)
         "reply_texts": result.get("reply_texts", []),
         "reply_via": result.get("reply_via", ""),
         "reply_chat_id": result.get("reply_chat_id", ""),
+        "prelude_deliveries": result.get("prelude_deliveries", []),
         "silence_reason": result.get("silence_reason", ""),
         "traceback": result.get("traceback", None),
     }
@@ -384,6 +385,7 @@ class ThinkPipeline:
         sandbox: bool = False,
         sandbox_context=None,
         sandbox_diary_context: str | None = None,
+        deliver_prelude=None,
     ):
         """Yield low-level step dicts; caller translates to public events.
 
@@ -484,6 +486,12 @@ class ThinkPipeline:
                     [{"role": "user", "content": "[Медиа уведомления из другого чата]"}],
                     media, default_chat_id=req_chat,
                 ))
+
+        # A visible notification isn't speech addressed to the open chat.
+        # Only the actual conversation, or a later explicitly entered dialog,
+        # may receive a tool-associated utterance.
+        speech_focus = bool(focus_chat and focus_chat == req_chat and not notif_block
+                            and not proactive_block and not (media or {}).get("event_line"))
 
         offered_targets = {}
         group_controller = getattr(self, "group_controller", None) if (not sandbox and turn is not None) else None
@@ -716,20 +724,89 @@ class ThinkPipeline:
                 messages.append({"role": "assistant", "content": content})
                 continue
 
-            # ---- Tools present: content this turn is NOT sent ----
-            if content.strip():
-                messages.append({"role": "assistant", "content": content})
-
             has_search = False
             has_media = False
             has_peek = False
             presence_switched = False
             send_tool_reply = None
             sleep_started = False
+            prelude_sent = []
+            prelude_target = focus_chat
+            duplicate_note = False
 
             if len(actions) != 1 and any(a['action_type']=='enter_group' for a in actions):
                 yield {'kind':'silence','reason':'conflicting group actions'}
                 return
+
+            # Validate the entire batch before speech. A malformed, unavailable,
+            # repeated or wrongly addressed action is not permission to publish
+            # the accompanying draft. The normal action loop still repairs it.
+            if (content.strip() and speech_focus and state == "dialog" and turn is not None
+                    and (not sandbox or sandbox_context is not None or deliver_prelude is not None)):
+                live_defs = self._current_tool_defs(
+                    include_proactive=bool(enable_peek and proactive_block), state=state) + group_tools
+                valid_batch = True
+                for candidate in actions:
+                    n, p = candidate['action_type'], candidate.get('params', {})
+                    if (candidate.get('error') or private_action_error(n, p, tool_definitions)
+                            or private_action_error(n, p, live_defs)
+                            or (n, json.dumps(p, sort_keys=True)) in seen_calls):
+                        valid_batch = False
+                        break
+                    if n == 'enter_group' and (not group_scope or not selection.choose(group_offers, p['chat_alias'], p.get('topic_alias'))):
+                        valid_batch = False
+                        break
+                    if n == 'enter_dialog' and not p['note'].strip():
+                        valid_batch = False
+                        break
+                    if n == 'update_diary':
+                        try:
+                            valid_id = 0 < int(p['entry_id']) <= 2**63-1
+                        except (TypeError,ValueError):
+                            valid_id = False
+                        if not valid_id:
+                            valid_batch = False
+                            break
+                    if n in ('enter_dialog', 'send_message', 'mute_chat') and not sandbox:
+                        from core.db import resolve_chat_alias, is_private_recipient
+                        from core.contact_boundary import permitted
+                        alias = p.get('chat_alias', '')
+                        cid = offered_targets.get(alias.strip().casefold())
+                        if not cid or resolve_chat_alias(alias) != cid or not is_private_recipient(cid) or not permitted(cid):
+                            valid_batch = False
+                            break
+                if valid_batch:
+                    if not sandbox:
+                        from core.db import is_private_recipient
+                        from core.groups.attention import awake
+                        current = _get_presence_state()
+                        if (not awake() or not is_private_recipient(focus_chat)
+                                or not turn.originals_current() or any(current.get(k) != presence.get(k) for k in
+                                    ('state','focus_chat_id','focus_topic_id','generation','updated_at'))
+                                or presence.get('focus_topic_id') is not None
+                                or turn.resolve_target(focus_chat) != focus_chat):
+                            yield {'kind':'silence','reason':'stale focus'}
+                            return
+                    bubbles = split_reply_bubbles(content)
+                    if bubbles:
+                        if deliver_prelude is None:
+                            yield {'kind':'silence','reason':'prelude unavailable'}
+                            return
+                        delivery = await deliver_prelude(bubbles, focus_chat)
+                        sent = max(0, min(len(bubbles), delivery.sent))
+                        prelude_sent = bubbles[:sent]
+                        yield {'kind':'prelude_delivery','delivery': {
+                            'iteration': iteration, 'chat_id': focus_chat,
+                            'texts': prelude_sent, 'ok': delivery.ok and sent == len(bubbles),
+                            'error': delivery.error if not delivery.ok or sent != len(bubbles) else None,
+                        }}
+                        messages.extend({'role':'assistant','content': text} for text in prelude_sent)
+                        if not delivery.ok or sent != len(bubbles):
+                            yield {'kind':'silence','reason':'prelude delivery failed'}
+                            return
+                        messages.append({'role':'system','content':'Предыдущий текст уже отправлен. Не повторяй его.'})
+                else:
+                    messages.append({'role':'system','content':'Сопроводительный текст не отправлен: инструмент недоступен или параметры неверны.'})
             for action in actions:
                 name = action["action_type"]
                 # A model response is not a grant. Recheck both the offer and
@@ -890,6 +967,7 @@ class ThinkPipeline:
                         executed_state = executed_state.get("state")
                     if atype == "enter_dialog":
                         focus_chat = str(executed.get("chat_id") or "")
+                        speech_focus = bool(focus_chat and (history_loader or sandbox_context))
                         # Replace the former chat's history and notification
                         # with the entered chat's own history. Only the
                         # explicit reason carries across the transition.
@@ -911,6 +989,7 @@ class ThinkPipeline:
                                     "focus_user_name": executed.get("user_name")}
                     else:
                         focus_chat = ""
+                        speech_focus = False
                         presence = {**presence, "state": executed_state or atype,
                                      "focus_chat_id": None,
                                      "focus_user_name": None}
@@ -945,7 +1024,15 @@ class ThinkPipeline:
 
                 if atype == "send_message" and status == "ready":
                     if (executed.get("text") or "").strip():
-                        send_tool_reply = executed
+                        if (str(executed.get('chat_id')) == prelude_target and
+                                (strip_leading_timestamp(executed['text']) in prelude_sent
+                                 or bool(prelude_sent) and split_reply_bubbles(executed['text']) == prelude_sent)):
+                            duplicate_note = True
+                            send_tool_reply = None  # The last explicit note still wins; this one was already sent.
+                            messages.append({'role':'system','content':'Эта реплика уже отправлена; повторная отправка пропущена.'})
+                        else:
+                            duplicate_note = False
+                            send_tool_reply = executed
                     continue
 
                 if atype == "search_memory":
@@ -1020,6 +1107,9 @@ class ThinkPipeline:
                     turn.allow(send_tool_reply.get("chat_id"))
                 yield {"kind": "reply_tool", "action": {**send_tool_reply, "text": text}}
                 return
+            if duplicate_note and send_tool_reply is None and not (has_search or has_peek or has_media or presence_switched):
+                yield {'kind':'silence','reason':'prelude delivered'}
+                return
 
         raise IterationLimitError(f"Pipeline iteration limit reached ({max_iterations})")
 
@@ -1042,6 +1132,7 @@ class ThinkPipeline:
         sandbox: bool = False,
         sandbox_context=None,
         sandbox_diary_context: str | None = None,
+        deliver_prelude=None,
     ) -> Dict[str, Any]:
         """Run the streaming pipeline and return its terminal result."""
         async for event in self.process_message_stream(
@@ -1051,6 +1142,7 @@ class ThinkPipeline:
             enable_peek=enable_peek, proactive_block=proactive_block,
             turn=turn, sandbox=sandbox, sandbox_context=sandbox_context,
             sandbox_diary_context=sandbox_diary_context,
+            deliver_prelude=deliver_prelude,
         ):
             if event["type"] in ("done", "error"):
                 return event["result"]
@@ -1077,6 +1169,7 @@ class ThinkPipeline:
         sandbox_context=None,
         sandbox_diary_context: str | None = None,
         deferred_log: dict | None = None,
+        deliver_prelude=None,
     ) -> AsyncGenerator[Dict[str, Any], None]:
         """Streaming version consumed by core/queue.py and core/proactive.py.
 
@@ -1102,6 +1195,7 @@ class ThinkPipeline:
         llm_iterations: List[Dict] = []
         initial_messages: List[Dict] = []
         reply_texts: List[str] = []
+        prelude_deliveries = []
         reply_text = ""
         reply_via = ""
         reply_chat_id = ""
@@ -1128,6 +1222,7 @@ class ThinkPipeline:
                 sandbox=sandbox,
                 sandbox_context=sandbox_context,
                 sandbox_diary_context=sandbox_diary_context,
+                deliver_prelude=deliver_prelude,
             ), trace):
                 kind = step.get("kind")
                 if kind == "iteration":
@@ -1168,6 +1263,10 @@ class ThinkPipeline:
                     if action.get("type") == "peek_recent_chats" and action.get("status") == "peeked":
                         yield {"type": "search_result",
                                "content": action.get("context_addon", "")}
+                elif kind == "prelude_delivery":
+                    prelude_deliveries.append(step['delivery'])
+                    if llm_iterations:
+                        llm_iterations[-1]['prelude_delivery'] = step['delivery']
                 elif kind == "reply_bubbles":
                     reply_texts = list(step["texts"])
                     reply_text = "\n".join(reply_texts)
@@ -1193,7 +1292,8 @@ class ThinkPipeline:
                     break
                 elif kind == "silence":
                     silence_reason = step.get("reason", "")
-                    if not sandbox and silence_reason not in ("stale focus", "sleep state changed", "group handoff"):
+                    if not sandbox and silence_reason not in ("stale focus", "sleep state changed", "group handoff",
+                                                             "prelude unavailable", "prelude delivery failed", "prelude delivered"):
                         get_needs_tracker().apply_action_effect("silence")
                     yield {"type": "silence", "reason": silence_reason}
                     break
@@ -1225,6 +1325,7 @@ class ThinkPipeline:
             "reply_texts": reply_texts,
             "reply_via": reply_via,
             "reply_chat_id": reply_chat_id,
+            "prelude_deliveries": prelude_deliveries,
             "silence_reason": silence_reason,
             "system_prompt": system_prompt,
             "llm_messages": initial_messages,

@@ -1,4 +1,5 @@
 """One group speech act, addressed only through labels from the current display."""
+import asyncio
 import json
 from unittest.mock import AsyncMock
 
@@ -21,9 +22,13 @@ def reading(invitation, bot, database, monkeypatch, telegram):
     monkeypatch.setattr(delivery.random, "uniform", lambda *_: 0)
     bot.app.sendChatAction = AsyncMock(return_value=td.Ok())
 
+    next_id=8
     async def send(**params):
+        nonlocal next_id
         parent = params.get("reply_to")
-        return telegram(8, sender_id=td.MessageSenderUser(user_id=42), is_outgoing=True,
+        mid=next_id
+        next_id+=1
+        return telegram(mid, sender_id=td.MessageSenderUser(user_id=42), is_outgoing=True,
                         reply_to=td.MessageReplyToMessage(chat_id=-10, message_id=parent.message_id)
                         if parent else None)
     bot.app.sendMessage = AsyncMock(side_effect=send)
@@ -36,8 +41,8 @@ def reading(invitation, bot, database, monkeypatch, telegram):
     ([reply("m9"), reply("m9")], None), ([reply("m9"), {"content": "unsafe"}], None),
     ([reply(7)], None), ([reply("m1", user_id="101")], None),
     ([{"tool_calls": [{"type": "function", "function": {"name": "send_message", "arguments": "{}"}}]}], None),
-    # content next to a single tool is tolerated and ignored
-    ([{**reply("m1"), "content": "unsafe"}], "native"),
+    # Exact same text alongside a native reply must NOT become two messages.
+    ([{**reply("m1"), "content": "line"}], "native"),
 ])
 async def test_speech_and_unknown_ref(reading, bot, monkeypatch, answers, target):
     request = AsyncMock(side_effect=answers)
@@ -59,6 +64,71 @@ async def test_speech_and_unknown_ref(reading, bot, monkeypatch, answers, target
         assert params["reply_to"].message_id == 7
     else:
         assert params["reply_to"] is None
+
+
+async def test_group_prelude_before_rest(reading,bot,monkeypatch):
+    send=bot.app.sendMessage.side_effect
+    async def checked_send(**kwargs):
+        assert focus.active() and focus.active().generation==reading.visit.generation
+        assert kwargs['topic_id'].forum_topic_id==3
+        assert kwargs['input_message_content'].text.text=='Пока'
+        return await send(**kwargs)
+    bot.app.sendMessage.side_effect=checked_send
+    monkeypatch.setattr(models,'complete',AsyncMock(return_value={'content':'Пока','tool_calls':[
+        {'type':'function','function':{'name':'enter_rest','arguments':'{}'}}]}))
+    await bot.groups.dialog.step()
+    bot.app.sendMessage.assert_awaited_once()
+    assert focus.active() is None
+
+
+async def test_group_pending_prelude_confirmation_precedes_rest(reading,bot,monkeypatch,telegram):
+    from core.groups import outbox
+    async def send(**kwargs):
+        confirmed=telegram(8,sender_id=td.MessageSenderUser(user_id=42),is_outgoing=True)
+        receipt=td.UpdateMessageSendSucceeded(message=confirmed,old_message_id=-4)
+        async def ack():
+            await asyncio.sleep(.01)
+            assert focus.active() and focus.active().generation==reading.visit.generation
+            assert outbox.acknowledge(receipt)=='confirmed'
+        asyncio.create_task(ack())
+        return telegram(-4,sender_id=td.MessageSenderUser(user_id=42),is_outgoing=True,
+                        sending_state=td.MessageSendingStatePending(sending_id=kwargs['options'].sending_id))
+    bot.app.sendMessage.side_effect=send
+    monkeypatch.setattr(models,'complete',AsyncMock(return_value={'content':'Пока','tool_calls':[
+        {'type':'function','function':{'name':'enter_rest','arguments':'{}'}}]}))
+    await bot.groups.dialog.step()
+    bot.app.sendMessage.assert_awaited_once()
+    assert focus.active() is None
+
+
+async def test_group_prelude_before_search_and_final(reading,bot,monkeypatch):
+    async def recall(*args):
+        bot.app.sendMessage.assert_awaited_once()
+        return []
+    monkeypatch.setattr(bot.groups.dialog.recall,'find',recall)
+    model=AsyncMock(side_effect=[{'content':'Секунду','tool_calls':[
+        {'type':'function','function':{'name':'search_memory','arguments':'{"source":"facts","query":"alpha"}'}}]},
+        {'content':'Вспомнила'}])
+    monkeypatch.setattr(models,'complete',model)
+    await bot.groups.dialog.step()
+    assert bot.app.sendMessage.await_count==2
+    assert all(c.kwargs['topic_id'].forum_topic_id==3 for c in bot.app.sendMessage.await_args_list)
+    assert [c.kwargs['input_message_content'].text.text for c in bot.app.sendMessage.await_args_list]==['Секунду','Вспомнила']
+    assert any(m=={'role':'assistant','content':'Секунду'} for m in model.await_args_list[1].args[0])
+
+
+@pytest.mark.parametrize('bad', [True,False])
+async def test_group_invalid_or_failed_prelude_no_state_tool(reading,bot,monkeypatch,bad):
+    if bad:
+        message={'content':'Пока','tool_calls':[{'type':'function','function':{'name':'unknown_action','arguments':'{}'}}]}
+    else:
+        message={'content':'Пока','tool_calls':[{'type':'function','function':{'name':'enter_rest','arguments':'{}'}}]}
+        bot.app.sendMessage.side_effect=None
+        bot.app.sendMessage.return_value=td.Error(code=400,message='fake')
+    monkeypatch.setattr(models,'complete',AsyncMock(return_value=message))
+    await bot.groups.dialog.step()
+    assert focus.active() is not None
+    assert bot.app.sendMessage.await_count==(0 if bad else 1)
 
 
 async def test_vanished_parent_is_terminal(reading, bot, database, invitation):

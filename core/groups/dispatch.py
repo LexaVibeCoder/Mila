@@ -156,7 +156,7 @@ async def dispatch(controller) -> bool:
                 for signal in notice.signals:
                     controller.record(signal, "choice", choice, turn_id=notice.token)
                 stage = "focus"
-                outcome = await controller.enter(notice)
+                outcome = await controller.enter(notice, note=args["note"])
             elif choice == "send_message":
                 for signal in notice.signals:
                     controller.record(signal, "choice", choice, turn_id=notice.token)

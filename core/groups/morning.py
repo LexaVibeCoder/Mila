@@ -133,7 +133,7 @@ def _claim(now):
             conn.execute("DELETE FROM group_missed WHERE shown=?", (token,))
 
 
-async def _entry(controller, notice, row):
+async def _entry(controller, notice, row, note):
     """Fetch one expired original only after Mila asks to enter and Telegram confirms access."""
     policy, key = notice.primary.policy, notice.key
     with closing(db.get_conn()) as conn:
@@ -171,7 +171,7 @@ async def _entry(controller, notice, row):
             return "covered"
     current = replace(notice, signals=(replace(notice.primary, event=event),))
     try:
-        return await controller.enter(current)
+        return await controller.enter(current, note=note)
     finally:
         controller.notices.finish(current, "covered")
 
@@ -229,7 +229,7 @@ async def review(controller, *, now=None):
                 stage, outcome = "focus", "cancelled"
                 async with controller.bot.messages.turn_lock:
                     if focus_snapshot() == notice.focus and attention.awake() and policy.current():
-                        outcome = await _entry(controller, notice, latest)
+                        outcome = await _entry(controller, notice, latest, args["note"])
         return True
     except asyncio.CancelledError:
         outcome = "cancelled"

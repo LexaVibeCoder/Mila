@@ -76,10 +76,12 @@ _current_request: ContextVar[dict | None] = ContextVar("group_journal_request", 
 
 def _trace_message(message):
     content = message["content"]
-    if message["role"] == "user" and isinstance(content, str) and '"private_memory":' in content:
+    if message["role"] == "user" and isinstance(content, str) and (
+            '"private_memory":' in content or '"entry_note":' in content):
         packet = json.loads(content)
-        if isinstance(packet, dict) and "private_memory" in packet:
-            packet.pop("private_memory")
+        if isinstance(packet, dict):
+            packet.pop("private_memory", None)
+            packet.pop("entry_note", None)
             content = json.dumps(packet, ensure_ascii=False, separators=(",", ":"))
     return {"role": message["role"], "content": content}
 

@@ -36,7 +36,7 @@ def test_notification_label_and_scoped_route_are_distinct(invitation, bot, datab
     assert packet['chat_alias'] == notice.alias and notice.alias != 'alpha'
     tools = notification_tools(notice.alias, writable=True)
     def request(alias):
-        return {'tool_calls': [{'type':'function', 'function': {'name':'enter_dialog', 'arguments':json.dumps({'chat_alias':alias})}}]}
+        return {'tool_calls': [{'type':'function', 'function': {'name':'enter_dialog', 'arguments':json.dumps({'chat_alias':alias,'note':'alpha intent'})}}]}
     assert single_action(request('alpha'), tools)[0] == 'wrong_target'
     assert single_action(request(notice.alias), tools)[0] == 'enter_dialog'
 
@@ -101,7 +101,7 @@ async def test_proactive_selection_opens_exact_group_without_private_delivery(in
         default_temperature=0.7
         async def generate(self,**kwargs):
             calls.append(kwargs)
-            tool=SimpleNamespace(function=SimpleNamespace(name='enter_group',arguments=json.dumps({'chat_alias':'alpha','topic_alias':'topic'})))
+            tool=SimpleNamespace(function=SimpleNamespace(name='enter_group',arguments=json.dumps({'chat_alias':'alpha','topic_alias':'topic','note':'alpha intent'})))
             return {'thoughts':'','tool_calls':[tool],'finish_reason':'tool_calls'}
     monkeypatch.setattr(ThinkPipeline,'main_llm',property(lambda self:FakeLLM()))
     monkeypatch.setattr(persona,'get_today_diary_context',lambda:'')
@@ -120,6 +120,8 @@ async def test_proactive_selection_opens_exact_group_without_private_delivery(in
     data=context.build(database,focus.active(),focus.active().entry_seq,bot.me)
     assert not data.new and not any(json.loads(m['content']).get('invitation') for m in data.messages[1:] if m['role']=='user')
     assert 'line-7' in str(data.messages)
+    prepared = await context.prepare(bot.groups, focus.active(), focus.active().entry_seq)
+    assert json.loads(prepared.messages[1]['content'])['entry_note'] == 'alpha intent'
 
 
 @pytest.fixture
@@ -311,7 +313,7 @@ async def test_proactive_scheduler_can_choose_only_group(autonomous, bot, databa
         default_temperature=.7
         async def generate(self,**kwargs):
             calls.append(kwargs)
-            tool=SimpleNamespace(function=SimpleNamespace(name='enter_group',arguments=json.dumps({'chat_alias':'alpha','topic_alias':'topic'})))
+            tool=SimpleNamespace(function=SimpleNamespace(name='enter_group',arguments=json.dumps({'chat_alias':'alpha','topic_alias':'topic','note':'alpha intent'})))
             return {'thoughts':'','tool_calls':[tool],'finish_reason':'tool_calls'}
     assert not db.get_chats_by_last_activity()
     monkeypatch.setattr(ThinkPipeline,'main_llm',property(lambda self:FakeLLM()))
@@ -352,7 +354,7 @@ async def test_mixed_group_and_private_actions_never_execute(autonomous, bot, da
         async def generate(self,**kwargs):
             tools=[SimpleNamespace(function=SimpleNamespace(name=name,arguments=json.dumps(args)))
                    for name,args in [('send_message',{'chat_alias':'private','text':'synthetic'}),
-                                     ('enter_group',{'chat_alias':'alpha','topic_alias':'topic'})]]
+                                     ('enter_group',{'chat_alias':'alpha','topic_alias':'topic','note':'alpha intent'})]]
             return {'thoughts':'','tool_calls':tools,'finish_reason':'tool_calls'}
     pipeline=ThinkPipeline(None,None,'proactive','proactive')
     pipeline.group_controller=bot.groups
@@ -405,7 +407,7 @@ async def test_active_private_dialog_can_handoff_to_empty_group(empty_allowed_gr
         default_temperature = .7
         async def generate(self, **kwargs):
             calls.append(kwargs)
-            tool = SimpleNamespace(function=SimpleNamespace(name='enter_group', arguments=json.dumps({'chat_alias':'кот'})))
+            tool = SimpleNamespace(function=SimpleNamespace(name='enter_group', arguments=json.dumps({'chat_alias':'кот','note':'  alpha intent  '})))
             return {'thoughts':'PRIVATE-CANARY', 'tool_calls':[tool], 'finish_reason':'tool_calls'}
     monkeypatch.setattr(ThinkPipeline, 'main_llm', property(lambda self: FakeLLM()))
     monkeypatch.setattr(persona, 'get_today_diary_context', lambda: '')
@@ -433,6 +435,37 @@ async def test_active_private_dialog_can_handoff_to_empty_group(empty_allowed_gr
     assert 'Доступных реплик пока нет' in packet['entry']
     assert group.new == group.seen == () and not group.labels
     assert 'PRIVATE-CANARY' not in str(group.messages)
+    prepared = await context.prepare(bot.groups, visit, 0)
+    assert json.loads(prepared.messages[1]['content'])['entry_note'] == 'alpha intent'
+    from dataclasses import replace
+    assert not bot.groups.dialog.entry_note(replace(visit, generation=visit.generation+1))
+    assert not bot.groups.dialog.entry_note(replace(visit, initial_done=True))
+    assert bot.groups.dialog.entry_note(visit) == 'alpha intent'
+    assert 'PRIVATE-CANARY' not in str(prepared.messages)
+    assert 'alpha intent' not in prepared.messages[0]['content']
+    assert 'alpha intent' not in str([e for e in events if e['kind'] != 'llm'])
+    assert 'alpha intent' not in str(presence.get_presence())
+    from core.groups import audit
+    assert 'alpha intent' not in str(audit._trace_message(prepared.messages[1]))
+
+
+def test_entry_note_required_for_both_group_tools(autonomous):
+    from core.groups import selection
+    from core.tools.executor import private_action_error
+
+    group_tools = selection.tools({autonomous.alias: [autonomous]})
+    notice_tools = notification_tools(autonomous.alias, writable=True)
+    for tools in (group_tools, notice_tools):
+        schema = tools[0]['function']['parameters']
+        assert 'note' in schema['required']
+        assert schema['properties']['note']['description']
+    for value in (None, '', '  ', 7, 'a' * 241):
+        args = {'chat_alias': autonomous.alias}
+        if value is not None:
+            args['note'] = value
+        assert private_action_error('enter_group', args, group_tools)
+        call = {'type':'function','function':{'name':'enter_dialog','arguments':json.dumps(args)}}
+        assert single_action({'tool_calls':[call]}, notice_tools)[0] == 'invalid_arguments'
 
 
 async def test_empty_group_initial_turn_commits_once(empty_allowed_group, bot, database, monkeypatch):

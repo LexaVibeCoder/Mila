@@ -53,7 +53,7 @@ async def test_notification_and_visit_are_isolated(plan, invitation, bot, databa
             return [
                 {"type": "message", "phase": "commentary", "content": [{"type": "output_text", "text": "working"}]},
                 {"type": "function_call", "name": "enter_dialog", "namespace": "mila",
-                 "call_id": "call-1", "arguments": json.dumps({"chat_alias": alias})},
+                 "call_id": "call-1", "arguments": json.dumps({"chat_alias": alias, "note": "intent"})},
             ]
         return [{"type": "message", "content": [{"type": "output_text", "text": ""}]}]
 

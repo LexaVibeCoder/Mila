@@ -72,7 +72,7 @@ async def test_real_choice_from_private(flow, telegram, database, monkeypatch, c
             alias = json.loads(messages[-1]["content"])["chat_alias"]
             if choice == "enter_dialog":
                 await receive(bot, rows[2])
-                return act(choice, chat_alias=alias)
+                return act(choice, chat_alias=alias, note="intent")
             return act(choice, chat_alias=alias, text=NOTE)
         return {"content": ""}
 
@@ -139,7 +139,7 @@ async def test_permissions_change_in_flight(flow, telegram, api, database, monke
             await revoke()
         if phase == "lost_membership":
             bot.app.getSupergroup.return_value.status = td.ChatMemberStatusLeft()
-            return act("enter_dialog", chat_alias=alias)
+            return act("enter_dialog", chat_alias=alias, note="intent")
         return act("send_message", chat_alias=alias, text=NOTE)
 
     async def typing(**kwargs):
@@ -250,7 +250,7 @@ async def test_stop_during_preview_read_prevents_receipt(flow, telegram, api, mo
     bot.groups.notices.clock = lambda: time.time() + 3
 
     async def model(messages, tools, usage):
-        extra = {"text": NOTE} if choice == "send_message" else {}
+        extra = {"text": NOTE} if choice == "send_message" else {"note": "intent"}
         return act(choice, chat_alias=json.loads(messages[-1]["content"])["chat_alias"], **extra)
 
     stopped = []
@@ -278,7 +278,7 @@ async def test_membership_revoked_while_reading(flow, telegram, database, monkey
 
     async def model(messages, tools, usage, **kwargs):
         if len(messages) == 2:
-            return act("enter_dialog", chat_alias=json.loads(messages[-1]["content"])["chat_alias"])
+            return act("enter_dialog", chat_alias=json.loads(messages[-1]["content"])["chat_alias"], note="intent")
         bot.app.getSupergroup.return_value.status = td.ChatMemberStatusLeft()
         return {"content": "line"}
 
@@ -487,7 +487,8 @@ async def test_active_conversation_continues_without_background_decisions(
         packet = json.loads(messages[1]["content"])
         if "chat_alias" in packet:
             assert packet["ongoing"] and packet["initiative"]
-            return act("enter_dialog", chat_alias=packet["chat_alias"])
+            return act("enter_dialog", chat_alias=packet["chat_alias"], note="alpha intent")
+        assert packet.get("entry_note") == (None if batches else "alpha intent")
         assert packet["initiative"]
         rows = [json.loads(m["content"]) for m in messages[2:] if m["content"].startswith("{")]
         batches.append([r["text"] for r in rows if r.get("new")])

@@ -97,7 +97,7 @@ class GroupController:
                     sum(job.signal.policy == policy for job in queue.queues.get(key, ())),
                     int(running is not None and running.signal.policy == policy), simulated))
 
-    async def enter(self, notice):
+    async def enter(self, notice, *, note=""):
         """A focus transition needs a validated, current notification."""
         route = await roster.resolve_route(self.bot.app, notice.key)
         if (not route or route.telegram_group_id != notice.primary.route.telegram_group_id
@@ -106,11 +106,12 @@ class GroupController:
         visit = focus.enter(self, notice)
         if not visit:
             return "cancelled"
+        self.dialog.remember_entry(visit, note)
         self.focus_changed.set()
         await self._read_preview(notice, visit)
         return "enter_dialog"
 
-    async def enter_selected(self, choice, expected, revisions, *, from_private=False, guard=lambda: True):
+    async def enter_selected(self, choice, expected, revisions, *, from_private=False, guard=lambda: True, note=""):
         """Called only under the existing account turn lock, from rest or a private focus."""
         from core.groups.queue import focus_snapshot
         from core.groups.selection import tools
@@ -127,6 +128,7 @@ class GroupController:
             return None
         visit = focus.enter_selected(self,choice,route,expected,from_private=from_private)
         if visit:
+            self.dialog.remember_entry(visit, note)
             self.focus_changed.set()
         return visit
 

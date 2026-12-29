@@ -124,11 +124,11 @@ def choose(offered, alias, topic=None):
 
 def tools(offered):
     from Mila_observatory.runtime import runtime_config
-    from core.tools.executor import group_speech_allowed
+    from core.tools.executor import group_entry_note, group_speech_allowed
     if not group_speech_allowed() or not offered or runtime_config.get('tools', {}).get('presence', True) is not True:
         return []
     topics = sorted({c.topic for rows in offered.values() for c in rows if c.topic})
-    props = {'chat_alias': {'type': 'string', 'enum': sorted(offered)}}
+    props = {'chat_alias': {'type': 'string', 'enum': sorted(offered)}, 'note': group_entry_note()}
     if topics:
         props['topic_alias'] = {'type':'string', 'enum':topics,
                                 'description':'Выбери тему этой группы; обязательно, если тем несколько.'}
@@ -136,7 +136,7 @@ def tools(offered):
         'name':'enter_group', 'description':'Самой открыть одну разрешённую группу из отдыха или личного диалога. '
         'Укажи точный chat_alias из списка, не название. Вход завершает текущий личный диалог, '
         'не отправляет сообщение и открывает отдельный контекст группы.',
-        'parameters':{'type':'object','additionalProperties':False,'properties':props,'required':['chat_alias']}}}]
+        'parameters':{'type':'object','additionalProperties':False,'properties':props,'required':['chat_alias','note']}}}]
 
 
 def describe(offered):

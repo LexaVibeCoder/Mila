@@ -94,7 +94,7 @@ async def test_two_turns_on_one_invitation_and_one_turn_per_batch(journal, captu
         if len(seen) == 1:
             packet = json.loads(messages[-1]["content"])
             return {"tool_calls": [{"type": "function", "function": {
-                "name": "enter_dialog", "arguments": json.dumps({"chat_alias": packet["chat_alias"]})}}]}
+                "name": "enter_dialog", "arguments": json.dumps({"chat_alias": packet["chat_alias"], "note": "note-canary"})}}]}
         return {"content": "", "reasoning": "hidden-canary", "headers": {"key": "header-canary"}}
 
     monkeypatch.setattr(models, "complete", answer)
@@ -103,6 +103,7 @@ async def test_two_turns_on_one_invitation_and_one_turn_per_batch(journal, captu
     assert await dispatch.dispatch(bot.groups)
     assert await bot.groups.dialog.step() == 0
     assert len(seen) == 2
+    assert json.loads(seen[1][1]["content"])["entry_note"] == "note-canary"
     for messages in seen:
         assert json.loads(messages[1]["content"])["private_memory"] == {
             "diary": "diary-canary", "journal": "journal-canary"}

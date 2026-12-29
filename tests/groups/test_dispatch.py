@@ -17,7 +17,7 @@ def action(name, **args):
 
 @pytest.mark.parametrize("reply, expected", [
     ({"content": None}, "silence"), ({"content": "alpha"}, "plain_text"),
-    ({"tool_calls": [action("enter_dialog", chat_alias="test")]}, "enter_dialog"),
+    ({"tool_calls": [action("enter_dialog", chat_alias="test", note="intent")]}, "enter_dialog"),
     ({"tool_calls": [action("send_message", chat_alias="test", text="note")]}, "send_message"),
     ({"tool_calls": [action("send_message", chat_alias="other", text="note")]}, "wrong_target"),
     ({"tool_calls": [action("enter_dialog", chat_alias="test", topic_id=7)]}, "invalid_arguments"),
@@ -25,7 +25,7 @@ def action(name, **args):
     ({"tool_calls": [action("enter_dialog"), action("send_message")]}, "conflicting_actions"),
     # content next to a single tool is tolerated and ignored
     ({"tool_calls": [action("send_message", chat_alias="test", text="note")], "content": "line"}, "send_message"),
-    ({"tool_calls": [action("enter_dialog", chat_alias="test")], "content": "  "}, "enter_dialog"),
+    ({"tool_calls": [action("enter_dialog", chat_alias="test", note="intent")], "content": "  "}, "enter_dialog"),
     ({}, "invalid_response"),
 ])
 def test_one_tool(runtime, reply, expected):
@@ -126,7 +126,7 @@ async def test_permission_lost_during_generation(invitation, bot, monkeypatch, r
     async def answer(messages, tools, usage):
         runtime.set("tools.presence", False)
         alias = json.loads(messages[-1]["content"])["chat_alias"]
-        return {"tool_calls": [action("enter_dialog", chat_alias=alias)]}
+        return {"tool_calls": [action("enter_dialog", chat_alias=alias, note="intent")]}
 
     monkeypatch.setattr(models, "complete", answer)
     assert await dispatch.dispatch(bot.groups)

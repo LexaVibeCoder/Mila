@@ -41,6 +41,8 @@ async def complete(policy, attempts, messages, tools, usage, **options):
         try:
             from core.tools.executor import single_action
             choice, args = single_action(result, tools)
+            if choice == "enter_dialog":
+                args.pop("note", None)
             item["response"] = {
                 "thoughts": args.get("text", "") if choice == "plain_text" else "",
                 "tool_calls": [{"name": choice, "arguments": encoded(args)}] if choice in item["tools"] else [],

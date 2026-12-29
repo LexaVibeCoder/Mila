@@ -229,7 +229,7 @@ class Actor:
         tools = {t["function"]["name"]: t["function"] for t in payload["tools"]}
         if "enter_dialog" in tools:
             data = json.loads(payload["messages"][-1]["content"])
-            name, args = "enter_dialog", {"chat_alias": data["chat_alias"]}
+            name, args = "enter_dialog", {"chat_alias": data["chat_alias"], "note": "intent"}
         else:
             name = "reply_in_group"
             labels = tools[name]["parameters"]["properties"]["message_ref"]["enum"]

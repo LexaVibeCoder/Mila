@@ -211,7 +211,7 @@ def _media(events):
 
 
 def build(conn, visit: Visit, through: int, me, *, tools=(), limit=None, descriptions=None,
-          memory=None, system=None) -> GroupContext:
+          memory=None, system=None, entry_note="") -> GroupContext:
     """Protect the question, direct parents and the whole new batch before older context."""
     if not visit.current(conn):
         raise ContextChanged("focus")
@@ -219,18 +219,19 @@ def build(conn, visit: Visit, through: int, me, *, tools=(), limit=None, descrip
     priority = sorted(selected, key=lambda e: (e.message_id != visit.anchor_id, not _direct(e, me), -e.seq))
     grants = []
     header = memory_header(conn, visit.policy, priority, grants)
+    if visit.initial and entry_note:
+        header["entry_note"] = entry_note
     independent_entry = not visit.anchor_id and visit.initial
     if independent_entry:
         if not header['initiative']:
             raise ContextChanged('initiative withdrawn')
-        header['entry'] = 'Ты сама открыла группу. Старые реплики — контекст, не новые обращения. Можно написать свою мысль или промолчать.'
+        header['entry'] = 'Ты сама открыла группу. Старые реплики дают контекст.'
         if not selected:
             header['entry'] += ' Доступных реплик пока нет; не выдумывай разговор или обращения.'
     if system is None:
         system = build_acting_prompt("groups/dialog", "groups/grounding")
     if independent_entry:
-        # A self-selected handoff has no private initiating turn or contents
-        # of its daily journal/diary in the new group's initial request.
+        # Only the explicit reminder crosses over, never private history or daily memory.
         memory = {}
     elif memory is None:
         memory = daily_memory()
@@ -344,6 +345,7 @@ async def prepare(controller, visit, through, *, tools=()) -> GroupContext:
     if visit.initial and visit.anchor_id:
         await _fetch_parents(controller, visit, through)
     snapshot = {"system": build_acting_prompt("groups/dialog", "groups/grounding"),
+                "entry_note": controller.dialog.entry_note(visit),
                 "memory": {} if visit.initial and not visit.anchor_id else daily_memory()}
     with closing(db.get_conn()) as conn:
         if callable(tools):

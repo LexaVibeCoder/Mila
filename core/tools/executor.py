@@ -26,7 +26,8 @@ def private_action_error(name, args, tools):
     def valid(value, rule):
         kind = rule["type"]
         if kind == "string":
-            return (isinstance(value, str) and len(value) <= rule.get("maxLength", 4096)
+            return (isinstance(value, str) and len(value.strip()) >= rule.get("minLength", 0)
+                    and len(value) <= rule.get("maxLength", 4096)
                     and ("enum" not in rule or value in rule["enum"]))
         if kind == "integer":
             return type(value) is int and rule.get("minimum", -2**31) <= value <= rule.get("maximum", 2**31-1)
@@ -1178,7 +1179,15 @@ class ToolExecutor:
                     "error": str(e)}
 
 
-def notification_tools(alias: str, *, writable: bool) -> list[dict]:
+def group_entry_note() -> dict:
+    """Share the same reminder contract across both group entry tools."""
+    return {"type": "string", "minLength": 1, "maxLength": 240,
+            "description": "Обязательная записка себе. Зачем заходишь и с чего хочешь начать? "
+                           "В первом ходе группы увидишь её как entry_note. Участникам она не отправляется. "
+                           "Пиши своими словами, без имён, цитат и личных подробностей."}
+
+
+def notification_tools(alias: str, *, writable: bool, group: bool = True) -> list[dict]:
     """Restrict the tool surface itself, including the only permissible alias."""
     from Mila_observatory.runtime import runtime_config
 
@@ -1190,13 +1199,14 @@ def notification_tools(alias: str, *, writable: bool) -> list[dict]:
         ("send_message", "Одна короткая записка без входа", "text", writable and flags.get("send_message", True)),
     ):
         if enabled is True:
+            entry = group and name == "enter_dialog"
             result.append({"type": "function", "function": {
                 "name": name, "description": description,
                 "parameters": {
                     "type": "object", "additionalProperties": False,
                     "properties": {"chat_alias": {"type": "string", "enum": [alias]},
-                                   field: {"type": "string", "maxLength": 800}},
-                    "required": ["chat_alias", "text"] if field == "text" else ["chat_alias"],
+                                   field: group_entry_note() if entry else {"type": "string", "maxLength": 800}},
+                    "required": ["chat_alias", field] if entry or field == "text" else ["chat_alias"],
                 },
             }})
     return result
@@ -1232,7 +1242,8 @@ def single_action(message: dict, tools: list[dict]) -> tuple[str, dict]:
         for field, value in args.items():
             rule = params["properties"][field]
             if rule.get("type") == "string" and (not isinstance(value, str) or
-                    len(value) > rule.get("maxLength", 4096) or field != "note" and not value.strip()):
+                    len(value) > rule.get("maxLength", 4096) or
+                    (field != "note" or field in params["required"]) and not value.strip()):
                 return "invalid_arguments", {}
             if rule.get("type") == "integer" and (type(value) is not int or
                     not rule["minimum"] <= value <= rule["maximum"]):

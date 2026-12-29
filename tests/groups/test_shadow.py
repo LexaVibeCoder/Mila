@@ -39,6 +39,8 @@ async def test_shadow_chain_without_live_effects(shadow, database, telegram, mon
         args = {"chat_alias": json.loads(messages[-1]["content"])["chat_alias"]}
         if choice == "send_message":
             args["text"] = "output-canary"
+        else:
+            args["note"] = "intent"
         return {"tool_calls": [{"type": "function", "function": {"name": choice, "arguments": json.dumps(args)}}]}
 
     monkeypatch.setattr(models, "complete", answer)

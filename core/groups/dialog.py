@@ -83,6 +83,17 @@ class Dialog:
         self.retry_at = 0
         self.generation = None
         self.recall = recall.Recall()
+        self._entry_note = None
+
+    def remember_entry(self, visit, note: str):
+        """Bind one reminder to the exact topic and generation, outside shared presence."""
+        self._entry_note = (visit.snapshot, note.strip()) if note.strip() else None
+
+    def entry_note(self, visit) -> str:
+        """Keep the reminder across rebuilds of the initial turn only."""
+        if visit.initial and self._entry_note and self._entry_note[0] == visit.snapshot:
+            return self._entry_note[1]
+        return ""
 
     def receives(self, policy, route, event):
         """Bypass Liquid entirely, including the race with a delayed parent lookup."""
@@ -374,6 +385,8 @@ class Dialog:
         """Run at most one turn. Return a wakeup interval or wait for fresh input."""
         visit = focus.active()
         now = self.clock()
+        if not visit or not visit.initial:
+            self._entry_note = None
         if not visit:
             return None
         if now >= focus.idle_deadline(visit):
@@ -407,6 +420,9 @@ class Dialog:
                     if outcome == "rebuild":
                         outcome = "silence"
         current = focus.active()
+        if self._entry_note and self._entry_note[0] == visit.snapshot and (
+                not current or current.snapshot != visit.snapshot or not current.initial):
+            self._entry_note = None
         if not current or current.generation != visit.generation:
             return 0
         if review and current.renew_at == visit.renew_at:

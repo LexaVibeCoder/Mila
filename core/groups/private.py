@@ -28,7 +28,7 @@ async def choose(bot, client, chat_id, user_id, text, snapshot, interrupted) -> 
         return (focus_snapshot() == expected and not interrupted()
                 and contact_permitted(chat_id))
 
-    tools = notification_tools(alias, writable=True)
+    tools = notification_tools(alias, writable=True, group=False)
     if not tools or not valid():
         return False
     peer = db.get_user_display_name(user_id)
@@ -51,7 +51,7 @@ async def choose(bot, client, chat_id, user_id, text, snapshot, interrupted) -> 
         choice, args = single_action({"content": answer.get("thoughts"), "tool_calls": calls}, tools)
     except Exception:
         return False
-    if not any(t["function"]["name"] == choice for t in notification_tools(alias, writable=True)):
+    if not any(t["function"]["name"] == choice for t in notification_tools(alias, writable=True, group=False)):
         return False
     if choice == "enter_dialog":
         current = presence.enter_dialog(chat_id, peer, expected_generation=expected[-1], journal=False)

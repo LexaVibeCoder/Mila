@@ -575,6 +575,8 @@ class ThinkPipeline:
                                            + selection.describe(group_offers)
                                            + "\nДля форума выбери тему по topic_alias, если тем несколько. "
                                              "Используй enter_group, а не enter_dialog или send_message, с точным chat_alias. "
+                                             "В note обязательно оставь себе короткую записку о цели входа и первой мысли "
+                                             "без личных подробностей. В группе увидишь её как entry_note только в первом ходе. "
                                              "Группа откроется отдельным ходом, прежний личный диалог закончится.")
             if not (sandbox or sandbox_context is not None):
                 try:
@@ -861,7 +863,7 @@ class ThinkPipeline:
                     if len(actions) == 1 and picked and turn.originals_current():
                         expected = (presence.get('focus_chat_id'),presence.get('focus_topic_id'),presence.get('generation'))
                         visit = await group_controller.enter_selected(picked, expected, group_revisions,
-                                    from_private=group_from_private, guard=turn.originals_current)
+                                    from_private=group_from_private, guard=turn.originals_current, note=params['note'])
                         if visit:
                             changed = _get_presence_state()
                             if (changed.get('focus_chat_id'),changed.get('focus_topic_id'),changed.get('generation')) == visit.snapshot:

@@ -97,7 +97,7 @@ async def test_metadata_only_fetch_after_explicit_entry(enabled, bot, database, 
         bot.app.getMessage.assert_not_called()
         alias = json.loads(messages[-1]["content"])["chat_alias"]
         return {"tool_calls": [{"type": "function", "function": {"name": "enter_dialog",
-                                "arguments": json.dumps({"chat_alias": alias})}}]}
+                                "arguments": json.dumps({"chat_alias": alias, "note": "intent"})}}]}
 
     monkeypatch.setattr(models, "complete", accept)
     assert await morning.review(bot.groups)

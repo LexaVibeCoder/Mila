@@ -135,7 +135,7 @@ async def test_selected_media_is_limited_and_closed_by_default(bot, invitation, 
         append(database, invitation.event, mid, kind="photo", file_id=mid)
     visit = focus.enter(bot.groups, bot.groups.notices.take())
     inspect = AsyncMock()
-    monkeypatch.setattr(context, "describe", inspect)
+    monkeypatch.setattr(context.media_worker, "download_media_file", inspect)
     data = await context.prepare(bot.groups, visit, visit.entry_seq)
     assert len(data.media) == 3 and "не просмотрено" in str(data.messages)
     inspect.assert_not_called()

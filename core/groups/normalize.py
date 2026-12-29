@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -56,9 +57,18 @@ def with_content(event: GroupEvent, content) -> GroupEvent:
     """Normalize original and edited captions through the same parser."""
     message = SimpleNamespace(content=content)
     kind, text, file_id, hint = classify_message_content(message)
+    document = content.get("document") if isinstance(content, dict) else getattr(content, "document", None)
+
+    def field(name):
+        return document.get(name) if isinstance(document, dict) else getattr(document, name, None)
+
+    filename = str(field("file_name") or "").replace("\\", "/").rsplit("/", 1)[-1]
+    filename = "".join(c for c in filename if c.isprintable()).strip()[:160]
+    mime = str(field("mime_type") or "").lower()
+    mime = mime if re.fullmatch(r"[a-z0-9][a-z0-9.+-]{0,40}/[a-z0-9][a-z0-9.+-]{0,80}", mime) else ""
     mentions, usernames, quote = _entities(content)
     return replace(event, kind=kind, text=text or (hint if kind == "sticker" else ""),
-                   file_id=file_id, thumbnail_id=sticker_thumbnail_file_id(message),
+                   file_id=file_id, filename=filename, mime_type=mime, thumbnail_id=sticker_thumbnail_file_id(message),
                    mentions=mentions, usernames=usernames, quoted=quote,
                    service=type(content).__name__ if kind == "unsupported" else "")
 
@@ -86,6 +96,9 @@ def normalize(key: ConversationKey, message, my_id: str) -> GroupEvent:
         forwarded=bool(forward or getattr(message, "import_info", None)),
         automatic=isinstance(origin, td.MessageOriginChannel) or bool(getattr(message, "via_bot_user_id", 0)),
         outgoing=bool(message.is_outgoing),
+        protected_media=bool(getattr(message, "can_be_saved", None) is not True or
+                             getattr(message, "self_destruct_type", None) or
+                             getattr(message.content, "is_secret", False)),
     )
     event = with_content(event, message.content)
     return replace(event, quoted=event.quoted or bool(getattr(reply, "quote", None)))

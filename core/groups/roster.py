@@ -203,7 +203,12 @@ async def resolve_route(client, key: ConversationKey) -> GroupRoute | None:
     """Refresh permissions for an explicitly selected chat and topic."""
     chat = await get_chat(client, int(key.chat_id))
     topic = td.MessageTopicForum(forum_topic_id=int(key.topic_id)) if key.topic_id != "0" else None
-    return await group_route(client, chat, SimpleNamespace(chat_id=int(key.chat_id), topic_id=topic))
+    route = await group_route(client, chat, SimpleNamespace(chat_id=int(key.chat_id), topic_id=topic))
+    if route and route.key == key and route.protected_content:
+        # Also catch protection enabled while the process was offline, before a new group turn.
+        from core.groups.media_worker import revoke_chat
+        revoke_chat(key.chat_id)
+    return route
 
 
 async def run(controller):

@@ -14,7 +14,7 @@ from pytdbot import types as td
 from config import settings
 from core import db
 from core.events import GroupEvent
-from core.groups import audience, bookmarks, budget, community, inbox, models, plans, roster
+from core.groups import audience, bookmarks, community, inbox, media_worker, plans, roster
 from core.groups.attention import awake, mentions_account
 from core.groups.focus import Visit
 from core.groups.schema import group_label
@@ -24,9 +24,7 @@ from core.groups.tokens import count, encoded, shorten
 from core.llm.persona import build_acting_prompt, daily_memory, load_prompt
 from core.llm.turn_memory import context_budget, with_memory
 from core.local_time import local_zone
-from core.media import encode_media_part
-from core.media_context import FAMILY, FIRST_VIEW_TIMEOUT, LIMITS, MAX_AGE_MESSAGES, _get_analyzer
-from core.tg_adapter import download_media_file
+from core.media_context import FAMILY, LIMITS, MAX_AGE_MESSAGES
 
 
 class ContextOverflow(ValueError):
@@ -51,6 +49,8 @@ class GroupContext:
     lookups: list[tuple[str, str]] = field(default_factory=list)
     attempts: list[dict] = field(default_factory=list, compare=False, repr=False)
 
+    described: tuple[GroupEvent, ...] = field(default=(), compare=False, repr=False)
+
     @property
     def permissions(self):
         return self.grants + tuple(self.lookups)
@@ -60,6 +60,7 @@ class GroupContext:
         return (self.visit.current(conn)
                 and (self.visit.anchor_id or not self.visit.initial or community.effective(conn, self.visit.policy)[1])
                 and all(audience.permits_original(conn, self.visit.policy, e) for e in self.seen)
+                and all(media_worker.still_displayable(conn, self.visit.policy, e) for e in self.described)
                 and all(audience.allowed(conn, audience.Audience(self.visit.policy), kind, item)
                         for kind, item in self.permissions))
 
@@ -187,7 +188,7 @@ def _render(visit, rows, selected, new, header, descriptions, length, me):
         if event.quoted:
             item["quoted"] = True
         if event.kind in FAMILY:
-            item["media"] = descriptions.get(event.ref, "не просмотрено")
+            item["media"] = shorten(descriptions.get(event.ref, "не просмотрено"), min(300, length))
         own = event.author_kind == "self" and event.outgoing and not event.service
         if own:
             # A JSON assistant turn teaches the model to emit another timeline row.
@@ -248,6 +249,12 @@ def build(conn, visit: Visit, through: int, me, *, tools=(), limit=None, descrip
         # Do not let the previously answered tail trigger another read or generation.
         raise ContextChanged("no new input")
     new = {e.message_id for e in fresh}
+    if descriptions is None:
+        # A reply can point back to a visible attachment older than the native-media tail.
+        parents = {event.parent_id for event in selected if event.parent_id}
+        media = {event.seq: event for event in _media(selected)}
+        media.update((event.seq, event) for event in selected if event.kind in FAMILY and event.message_id in parents)
+        descriptions = media_worker.descriptions(conn, visit.policy, media.values())
     while selected or independent_entry:
         messages, labels = _render(visit, rows, selected, new, header, descriptions or {}, length, me)
         cost = sum(count(m["content"]) + 10 for m in messages)
@@ -260,7 +267,8 @@ def build(conn, visit: Visit, through: int, me, *, tools=(), limit=None, descrip
                 messages[0]["content"] = encoded(with_memory(packet, memory, room))
             return GroupContext(visit, through, tuple(selected), labels,
                                 [{"role": "system", "content": system}, *messages],
-                                fresh, tuple(_media(selected)), tuple(grants))
+                                fresh, tuple(_media(selected)), tuple(grants),
+                                described=tuple(e for e in selected if e.ref in descriptions))
         if header["summaries"]:
             header["summaries"].pop(0)
         elif len(header["people"]) > 6:
@@ -316,32 +324,8 @@ async def _fetch_parents(controller, visit, through):
                              (saved.seq,))
 
 
-async def describe(controller, visit, event):
-    """Inspect only selected media, with its own consent, timeout and request budget."""
-    if not visit.policy.permits("media") or not visit.current() or not awake():
-        return None
-    analyzer = _get_analyzer(event.kind)
-    if not analyzer or analyzer.provider != "api":
-        return None
-    path = await download_media_file(controller.bot.app, event.file_id, settings.MAX_MEDIA_MB)
-    part = await asyncio.to_thread(encode_media_part, path, event.kind, "attachment") if path else None
-    if not part or not visit.current():
-        return None
-    with closing(db.get_conn()) as conn:
-        if not audience.permits_original(conn, visit.policy, event):
-            return None
-
-    async def request(usage):
-        result = await models.complete([{"role": "system", "content": load_prompt("groups/media")},
-                                        {"role": "user", "content": [part]}], [], usage, analyzer=analyzer, limit=400)
-        return shorten(result.get("content") or "", 300)
-
-    return await budget.call(visit.policy, "media", request, timeout=FIRST_VIEW_TIMEOUT,
-                             model=analyzer.model)
-
-
 async def prepare(controller, visit, through, *, tools=()) -> GroupContext:
-    """Resolve missing parents once, then optionally inspect a bounded selected subset."""
+    """Resolve missing parents once; media reads use only already available local results."""
     if visit.initial and visit.anchor_id:
         await _fetch_parents(controller, visit, through)
     snapshot = {"system": build_acting_prompt("groups/dialog", "groups/grounding"),
@@ -352,18 +336,4 @@ async def prepare(controller, visit, through, *, tools=()) -> GroupContext:
             # Reserve space for all possible labels and one repair hint before choosing media.
             draft = build(conn, visit, through, controller.bot.me, **snapshot)
             tools = [*tools(draft), load_prompt("groups/refresh")]
-        context = build(conn, visit, through, controller.bot.me, tools=tools, **snapshot)
-    descriptions = {}
-    if visit.policy.permits("media") and visit.policy.permits("main"):
-        try:
-            async with asyncio.timeout(FIRST_VIEW_TIMEOUT):
-                for event in context.media:
-                    if value := await describe(controller, visit, event):
-                        descriptions[event.ref] = value
-        except (TimeoutError, budget.CallDenied, ValueError, OSError):
-            pass
-    if descriptions:
-        with closing(db.get_conn()) as conn:
-            return build(conn, visit, through, controller.bot.me, tools=tools, descriptions=descriptions,
-                         **snapshot)
-    return context
+        return build(conn, visit, through, controller.bot.me, tools=tools, **snapshot)

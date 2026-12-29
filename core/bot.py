@@ -109,6 +109,12 @@ class MilaUserbot:
         async def _on_member(c: Client, update: types.UpdateChatMember):
             self.groups.member_update(c, update)
 
+        @self.app.on_updateChatHasProtectedContent()
+        async def _on_chat_protection(c: Client, update: types.UpdateChatHasProtectedContent):
+            if update.has_protected_content and update.chat_id:
+                from core.groups.media_worker import revoke_chat
+                revoke_chat(update.chat_id)
+
         @self.app.on_updateMessageContent()
         async def _on_content(c: Client, update: types.UpdateMessageContent):
             self.handle_content_update(update)

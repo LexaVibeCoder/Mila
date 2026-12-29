@@ -53,6 +53,13 @@ def install(conn: sqlite3.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_holds_expiry ON group_holds(until);
     """)
 
+    from core.groups.schema import add_columns
+    # The job shares its source's retention, deletion and edit lifecycle.
+    add_columns(conn, "group_inbox", media_state="TEXT", media_policy="TEXT", media_due="REAL",
+                media_attempt="INTEGER NOT NULL DEFAULT 0", media_result="TEXT")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_group_media_due ON group_inbox(media_due,seq) "
+                 "WHERE media_state IN ('queued','loading')")
+
     # A notification may be visible only in this short-lived inbox. Never
     # keep its text in an optional debug capture after the original is gone.
     # The in-memory shadow store deliberately has no journal.
@@ -240,7 +247,8 @@ def accept(conn, event: GroupEvent, *, now: float | None = None,
                                 author_id, parent_id, payload, body)
         VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(chat_id, message_id) DO UPDATE SET
             seq=excluded.seq, version=excluded.version, payload=excluded.payload,
-            parent_id=excluded.parent_id, body=excluded.body, chunk_id=NULL
+            parent_id=excluded.parent_id, body=excluded.body, chunk_id=NULL,
+            media_state=NULL, media_policy=NULL, media_due=NULL, media_attempt=0, media_result=NULL
         RETURNING seq
     """, (chat, topic, mid, event.version, now, event.sent, event.author_id, event.parent_id,
           json.dumps(meta, ensure_ascii=False), event.text)).fetchone()[0]

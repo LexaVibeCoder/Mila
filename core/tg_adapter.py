@@ -176,7 +176,8 @@ async def _resolve_group(client, chat, message) -> GroupRoute | None:
     return GroupRoute(ConversationKey(str(chat.id), str(topic_id)), kind, str(group.id),
                       chat.title or "", name or "", bool(allowed and not getattr(
                           group, "paid_message_star_count", 0)), group.member_count or 0, predecessor,
-                      bool(not admin and getattr(group, "is_slow_mode_enabled", False)))
+                      bool(not admin and getattr(group, "is_slow_mode_enabled", False)),
+                      bool(getattr(chat, "has_protected_content", False)))
 
 
 async def resolve_sender_name(client, message: types.Message) -> str:

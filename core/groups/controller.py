@@ -15,7 +15,7 @@ from core import db
 from core.chat_activity import chat_activity
 from core.events import ConversationKey, GroupEvent, GroupRoute
 from core.groups import (archive, attention, audit, bookmarks, budget, community, dialog, dispatch,
-                         focus, forgetting, freshness, inbox, indexing, invalidation, members,
+                         focus, forgetting, freshness, inbox, indexing, invalidation, media_worker, members,
                          morning, roster, summaries)
 from core.groups.normalize import identify, normalize, provisional_key, with_content
 from core.groups.notices import Notices
@@ -49,6 +49,7 @@ class GroupController:
         self.dialog = dialog.Dialog(self)
         self.model_lock = asyncio.Lock()
         self.typing = freshness.Typing()
+        self.media_ready = asyncio.Event()
 
     def start(self, recovered=()):
         """Begin bounded background work once the Telegram account is known."""
@@ -61,6 +62,7 @@ class GroupController:
         self.spawn(focus.monitor(self))
         self.spawn(summaries.run(self))
         self.spawn(indexing.run(self))
+        self.spawn(media_worker.run(self))
         self.spawn(morning.run(self))
         self.spawn(invalidation.run(self))
 
@@ -261,6 +263,8 @@ class GroupController:
                 return None
             if policy.mode == "active":
                 bind_route(conn, route)
+                if route.protected_content:
+                    media_worker.revoke_stored(conn, route.key.chat_id)
                 if conn.execute(
                         "SELECT 1 FROM group_message_meta WHERE chat_id=? AND message_id=? AND version>=?",
                         (event.key.chat_id, *event.ref)).fetchone():
@@ -290,6 +294,8 @@ class GroupController:
                 members.observe_sender(conn, event)
                 stopped = policy.active and community.observe(conn, event, self.bot.me)
                 session = session or morning.sleeping(conn)
+                if not stopped and not route.protected_content and media_worker.enqueue(conn, policy, event):
+                    self.media_ready.set()
                 if session and not stopped:
                     morning.remember(conn, session, policy, event, self.bot.me)
                 elif event.outgoing and event.author_kind == "self":
@@ -422,7 +428,9 @@ class GroupController:
                 return
             updated = replace(updated, version=max(event.version + 1, int(time())))
             if original:
-                inbox.accept(conn, updated)
+                saved = inbox.accept(conn, updated)
+                if saved and original.seq > 0 and media_worker.enqueue(conn, policy, saved):
+                    self.media_ready.set()
                 self.focus_changed.set()
             else:
                 pending.event = updated

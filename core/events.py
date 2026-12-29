@@ -45,6 +45,7 @@ class GroupRoute:
     member_count: int = 0
     upgraded_from: str | None = None
     slow_mode: bool = False
+    protected_content: bool = False
 
 
 @dataclass
@@ -130,6 +131,9 @@ class GroupEvent:
     outgoing: bool = False
     service: str = ""
     audience_version: int = 0
+    filename: str = ""
+    mime_type: str = ""
+    protected_media: bool = False
 
     @property
     def candidate(self) -> bool:

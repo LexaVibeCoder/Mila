@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import io
+import json
 import mimetypes
 import os
 import shutil
@@ -166,7 +167,36 @@ def _data_url(data: bytes, mime: str) -> str:
     return f"data:{mime};base64," + base64.b64encode(data).decode("ascii")
 
 
-def encode_media_part(path: str, kind: str, name: str = "") -> dict | None:
+def _group_transcode(path: str, ceiling: int, *args: str) -> bytes:
+    """Decode only this input FD; do not open nested files/URLs or write a sidecar."""
+    formats = "aac,ac3,aiff,asf,avi,flac,gif,matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mp3,mpeg,mpegts,ogg,wav"
+    try:
+        with open(path, "rb") as source:
+            result = subprocess.run(
+                ["ffmpeg", "-nostdin", "-v", "error", "-threads", "1", "-filter_threads", "1",
+                 "-protocol_whitelist", "pipe", "-format_whitelist", formats, "-i", "pipe:0",
+                 "-map_metadata", "-1", "-threads", "1", *args, "-fs", str(ceiling), "pipe:1"],
+                stdin=source, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, timeout=20)
+        # -fs can stop at a packet boundary. Never send capped partial audio/video as complete.
+        return result.stdout if 0 < len(result.stdout) < ceiling - 8192 else b""
+    except (OSError, subprocess.SubprocessError):
+        return b""
+
+
+def _group_image(path: str):
+    """Reject enormous or non-raster images before allocating a decoded pixel buffer."""
+    try:
+        from PIL import Image
+        with Image.open(path, formats=("JPEG", "PNG", "WEBP", "GIF", "BMP", "AVIF")) as image:
+            if image.width * image.height > 24_000_000:
+                return None
+    except Exception:  # locally unavailable codec, invalid/oversized untrusted image
+        return None
+    return encode_image_for_llm(path)
+
+
+def encode_media_part(path: str, kind: str, name: str = "", *, document_mime: str = "",
+                      group_background: bool = False) -> dict | None:
     """Build a Chat Completions content part from a cached Telegram file."""
     from config import settings
 
@@ -175,10 +205,16 @@ def encode_media_part(path: str, kind: str, name: str = "") -> dict | None:
             return None
         suffix = Path(path).suffix.lower()
         if kind == "photo" or (kind == "sticker" and suffix not in (".webm", ".mp4", ".tgs")):
-            url = encode_image_for_llm(path)
+            url = _group_image(path) if group_background else encode_image_for_llm(path)
             return {"type": "image_url", "image_url": {"url": url}} if url else None
         if kind in ("voice", "audio"):
-            audio = encode_audio_for_llm(path)
+            if group_background and suffix not in (".mp3", ".wav"):
+                data = _group_transcode(path, min(10, settings.MAX_MEDIA_MB) * 1024**2, "-map", "0:a:0",
+                                        "-vn", "-ac", "1", "-ar", "24000", "-c:a", "libmp3lame",
+                                        "-b:a", "64k", "-f", "mp3")
+                audio = (base64.b64encode(data).decode("ascii"), "mp3") if data else None
+            else:
+                audio = encode_audio_for_llm(path)
             if audio:
                 return {"type": "input_audio", "input_audio": {"data": audio[0], "format": audio[1]}}
             return None
@@ -188,13 +224,28 @@ def encode_media_part(path: str, kind: str, name: str = "") -> dict | None:
                 data = Path(path).read_bytes()
             else:
                 mime = "video/mp4"
-                data = _ffmpeg_bytes(path, "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
-                                     "-c:a", "aac", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags",
-                                     "frag_keyframe+empty_moov", "-fs", str(settings.MAX_MEDIA_MB * 1024**2),
-                                     "-f", "mp4")
+                args = ("-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:a", "aac", "-c:v", "libx264",
+                        "-pix_fmt", "yuv420p", "-movflags", "frag_keyframe+empty_moov", "-f", "mp4")
+                ceiling = settings.MAX_MEDIA_MB * 1024**2
+                data = (_group_transcode(path, ceiling, *args) if group_background else
+                        _ffmpeg_bytes(path, "-fs", str(ceiling), *args))
             return {"type": "video_url", "video_url": {"url": _data_url(data, mime)}} if data else None
         filename = Path(name or path).name
-        mime = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        mime = mimetypes.guess_type(filename)[0] or document_mime or "application/octet-stream"
+        if group_background and (mime.startswith("text/") or mime in ("application/json", "application/xml")):
+            # Text-only analyzers need no special file-input support. Do not execute markup.
+            cap = 12_000
+            with open(path, "rb") as source:
+                sample = source.read(cap + 1)
+            if b"\x00" in sample:
+                return None
+            try:
+                import codecs
+                text = codecs.getincrementaldecoder("utf-8-sig")().decode(sample[:cap], final=len(sample) <= cap)
+            except UnicodeDecodeError:
+                return None
+            return {"type": "text", "text": json.dumps({"filename": filename, "mime_type": mime,
+                    "truncated": len(sample) > cap, "document_text": text}, ensure_ascii=False)}
         return {"type": "file", "file": {"filename": filename,
                                        "file_data": _data_url(Path(path).read_bytes(), mime)}}
     except (OSError, ValueError):

@@ -107,7 +107,7 @@ REST_CONTENT_REMINDER = (
     "PROTOCOL: you are in rest/working. Text replies from here are IGNORED. "
     "To talk, call enter_dialog with a known chat_alias and a non-empty note first "
     "(you will be called again in dialog, then answer there). "
-    "For a one-line note use the send_message tool once. "
+    "Only if send_message is available for a new notification, a one-line acknowledgement may use it once. "
     "To skip, return an empty reply with no tool calls."
 )
 
@@ -269,17 +269,13 @@ class ThinkPipeline:
     # ------------------------------------------------------------------
 
     def _current_tool_defs(self, include_proactive: bool = False,
-                           state: str | None = None) -> List[Dict]:
+                           state: str | None = None, notification_alias: str | None = None) -> List[Dict]:
         # `state` comes from the turn snapshot. Re-reading global presence here
         # would let a parallel chat's enter_dialog change this turn's tools.
         if state is None:
             state = _get_presence_state().get("state", "rest")
-        try:
-            return get_tool_definitions(presence_state=state,
-                                        include_proactive=include_proactive)
-        except TypeError:
-            # Old signature fallback (should not happen after migration).
-            return get_tool_definitions()
+        return get_tool_definitions(presence_state=state, include_proactive=include_proactive,
+                                    notification_alias=notification_alias)
 
     def _build_notification_block(self, batch_text: str, chat_id: str | None = None,
                                   presence: dict | None = None) -> Optional[str]:
@@ -302,8 +298,7 @@ class ThinkPipeline:
             return None
         from core.db import get_chat_alias
         # Sandbox snapshots carry their own alias (no chats row exists).
-        alias = (presence.get("chat_alias") or presence.get("focus_chat_alias")
-                 or get_chat_alias(chat_id or self.chat_id) or "неизвестный чат")
+        alias = (presence.get("chat_alias") or get_chat_alias(chat_id or self.chat_id) or "неизвестный чат")
         return json.dumps({"notification": {"chat_alias": alias, "chat_label": f"Личка · {alias}", "text": last}},
                           ensure_ascii=False)
 
@@ -513,6 +508,18 @@ class ThinkPipeline:
             except Exception:
                 chat_alias_lines = {}
 
+        # Being shown a notification doesn't grant the surrounding chat list.
+        # A self-selected turn, an open-chat reply, or a switch cannot obtain
+        # a one-shot send grant by merely naming a chat or producing text.
+        notification_alias = None
+        if (turn is not None and turn.incoming_notification and not turn.proactive
+                and not proactive_block and turn.chat_id == req_chat and notif_block
+                and state in ("rest", "working", "dialog")):
+            if sandbox_context and sandbox_context.chat_id == req_chat:
+                notification_alias = sandbox_context.alias
+            elif not sandbox:
+                notification_alias = next((alias for alias, cid in offered_targets.items() if cid == req_chat), None)
+
         max_iterations = _max_iterations()
         choice = _tool_choice()
         iteration = 0
@@ -554,7 +561,7 @@ class ThinkPipeline:
             # After enter_dialog the turn becomes dialog and peek drops out.
             tool_definitions = self._current_tool_defs(
                 include_proactive=bool(enable_peek and proactive_block),
-                state=state)
+                state=state, notification_alias=notification_alias)
 
             group_offers, group_tools = {}, []
             group_from_private = False
@@ -739,6 +746,9 @@ class ThinkPipeline:
             if len(actions) != 1 and any(a['action_type']=='enter_group' for a in actions):
                 yield {'kind':'silence','reason':'conflicting group actions'}
                 return
+            if len(actions) != 1 and any(a['action_type']=='send_message' for a in actions):
+                yield {'kind':'silence','reason':'conflicting one-shot actions'}
+                return
 
             # Validate the entire batch before speech. A malformed, unavailable,
             # repeated or wrongly addressed action is not permission to publish
@@ -746,7 +756,7 @@ class ThinkPipeline:
             if (content.strip() and speech_focus and state == "dialog" and turn is not None
                     and (not sandbox or sandbox_context is not None or deliver_prelude is not None)):
                 live_defs = self._current_tool_defs(
-                    include_proactive=bool(enable_peek and proactive_block), state=state) + group_tools
+                    include_proactive=bool(enable_peek and proactive_block), state=state, notification_alias=notification_alias) + group_tools
                 valid_batch = True
                 for candidate in actions:
                     n, p = candidate['action_type'], candidate.get('params', {})
@@ -820,7 +830,7 @@ class ThinkPipeline:
                         return
                 if "error" not in action:
                     live_defs = self._current_tool_defs(
-                        include_proactive=bool(enable_peek and proactive_block), state=state)
+                        include_proactive=bool(enable_peek and proactive_block), state=state, notification_alias=notification_alias)
                     if group_scope and name == 'enter_group':
                         live_defs += selection.tools(group_offers)
                     error = (private_action_error(name, action["params"], tool_definitions)
@@ -920,6 +930,8 @@ class ThinkPipeline:
                     if not sandbox:
                         # Resolver checks this server-side snapshot, never model-provided IDs.
                         action["_offered_targets"] = offered_targets
+                    if name == "send_message":
+                        action["_notification_target"] = req_chat if notification_alias else None
                     executed = await self._execute_single_action(action, **action_kwargs)
                 atype = executed.get("type")
                 status = executed.get("status")
@@ -960,6 +972,7 @@ class ThinkPipeline:
                 if atype in ("enter_dialog", "enter_rest", "enter_working") \
                         and status == "switched":
                     presence_switched = True
+                    notification_alias = None
                     # Update the local snapshot from OUR action only — never
                     # re-read global presence (another turn may be switching).
                     executed_state = executed.get("state")
@@ -1081,8 +1094,7 @@ class ThinkPipeline:
                         messages.append({"role": "system", "content": (
                             "Выше недавние сообщения из чатов от старых к новым. "
                             "Теперь выбери ОДИН чат и либо вызови enter_dialog "
-                            "с его chat_alias, либо отправь одну записку через "
-                            "send_message, либо промолчи пустым ответом."
+                            "с его chat_alias, либо промолчи пустым ответом."
                         )})
                         print("  [Peek results → re-calling]")
                     else:
@@ -1105,8 +1117,11 @@ class ThinkPipeline:
                 if not text:
                     yield {"kind": "silence", "reason": "empty reply"}
                     return
+                if not notification_alias or str(send_tool_reply.get("chat_id")) != req_chat:
+                    yield {"kind": "silence", "reason": "notification grant unavailable"}
+                    return
                 if turn is not None:
-                    turn.allow(send_tool_reply.get("chat_id"))
+                    turn.allow(req_chat)
                 yield {"kind": "reply_tool", "action": {**send_tool_reply, "text": text}}
                 return
             if duplicate_note and send_tool_reply is None and not (has_search or has_peek or has_media or presence_switched):

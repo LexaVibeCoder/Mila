@@ -42,12 +42,13 @@ def private_action_error(name, args, tools):
 
 
 def get_tool_definitions(presence_state: str = "rest",
-                         include_proactive: bool = False) -> List[Dict]:
+                         include_proactive: bool = False,
+                         notification_alias: str | None = None) -> List[Dict]:
     """Direct tools for the current state only.
 
-    - rest: enter_dialog (answer), send_message (one brush-off),
-      enter_working, start_sleep.
-    - working: enter_dialog, send_message, enter_rest, start_sleep.
+    - rest: enter_dialog, enter_working, start_sleep.
+    - working: enter_dialog, enter_rest, start_sleep.
+    - send_message: only with an incoming notification alias, never a self-selected chat.
     - dialog: search_memory, write_diary, update_diary, enter_dialog (switch),
       enter_rest, enter_working, start_sleep.
     - sleep: start_sleep only (pipeline rarely runs here).
@@ -114,23 +115,27 @@ def get_tool_definitions(presence_state: str = "rest",
             },
         })
 
-    if state == "dialog":
-        if send_enabled:
-            defs.append({
-                "type": "function",
-                "function": {
-                    "name": "send_message",
-                    "description": "Send one short note to another chat without switching dialogs.",
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "chat_alias": {"type": "string", "description": "Target chat alias"},
-                            "text": {"type": "string", "description": "One short line"},
-                        },
-                        "required": ["chat_alias", "text"],
+    if send_enabled and notification_alias and state in ("rest", "working", "dialog"):
+        defs.append({
+            "type": "function",
+            "function": {
+                "name": "send_message",
+                "description": "One short acknowledgement to the sender of this notification, without entering its chat. "
+                               "To start a conversation yourself, enter_dialog instead.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "chat_alias": {"type": "string", "enum": [notification_alias],
+                                       "description": "Only the chat that notified you"},
+                        "text": {"type": "string", "minLength": 1, "maxLength": 800,
+                                 "description": "One short line in your voice"},
                     },
+                    "required": ["chat_alias", "text"] if state == "dialog" else ["text"],
                 },
-            })
+            },
+        })
+
+    if state == "dialog":
         if search_enabled:
             defs.append({
                 "type": "function",
@@ -267,22 +272,6 @@ def get_tool_definitions(presence_state: str = "rest",
                             "note": {"type": "string", "description": "Reason for entering this dialog"},
                         },
                         "required": ["chat_alias", "note"],
-                    },
-                },
-            })
-        if send_enabled and state in ("rest", "working"):
-            defs.append({
-                "type": "function",
-                "function": {
-                    "name": "send_message",
-                    "description": "Send one short note without starting a conversation.",
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "chat_alias": {"type": "string", "description": "Target chat alias; omit only when replying to a notification"},
-                            "text": {"type": "string", "description": "One short line in your voice"},
-                        },
-                        "required": ["text"],
                     },
                 },
             })
@@ -449,7 +438,7 @@ class ToolExecutor:
         if action_type == "send_message":
             if not note_allowed():
                 return {"type": action_type, "status": "error", "error": "Тул сейчас недоступен."}
-            return await self._handle_send_message(params)
+            return await self._handle_send_message(params, action.get("_notification_target"))
         elif action_type == "mute_chat":
             return self._handle_mute_chat(params)
         elif action_type == "search_memory":
@@ -480,11 +469,14 @@ class ToolExecutor:
                 "error": f"Unknown action: {action_type}"
             }
 
-    async def _handle_send_message(self, params: Dict) -> Dict:
+    async def _handle_send_message(self, params: Dict, notification_target: str | None = None) -> Dict:
         text = params.get("text", "")
+        if not notification_target or not isinstance(text, str) or not text.strip() or len(text) > 800:
+            return {"type": "send_message", "status": "ignored" if self.sandbox else "error",
+                    "error": "Разовая записка доступна только в ответ на уведомление."}
         if self.sandbox_context:
             chat_id, error = self._resolve_sandbox_target(params, allow_default=True)
-            if error:
+            if error or chat_id != notification_target:
                 return {"type": "send_message", "status": "ignored"}
             return {
                 "type": "send_message",
@@ -495,8 +487,8 @@ class ToolExecutor:
         if self.sandbox:
             return {"type": "send_message", "status": "ignored"}
         chat_id, error = self._resolve_target(params, allow_default=True)
-        if error:
-            return {"type": "send_message", "status": "error", "error": error}
+        if error or chat_id != notification_target:
+            return {"type": "send_message", "status": "error", "error": error or "Записка только отправителю уведомления."}
         from core.contact_boundary import permitted
         if not permitted(chat_id):
             return {"type": "send_message", "status": "error", "error": "Контакт сейчас недоступен."}

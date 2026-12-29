@@ -120,6 +120,7 @@ async def run_turn(session_id: str, text: str) -> dict:
                 chat_id=session["chat_id"],
                 user_id=session["user_id"],
                 presence=presence,
+                incoming_notification=True,
             )
             result = await asyncio.wait_for(
                 pipeline.process_message(

@@ -120,10 +120,13 @@ def enter(controller, notice) -> Visit | None:
             UPDATE presence_state SET state='dialog', focus_chat_id=?, focus_topic_id=?,
                 generation=?, updated_at=?, focus_user_name=NULL, note='', last_contact=NULL WHERE id=1
         """, (*key.ids, generation, datetime.now(timezone.utc).isoformat()))
+        # A quiet opportunity is an autonomous visit, not a new invitation
+        # received half an hour ago. Its old lines remain historical context.
+        anchor = "" if notice.primary.reason == "quiet_initiative" else notice.primary.event.message_id
         conn.execute("""
             INSERT INTO group_visits(generation, chat_id, topic_id, policy_version, started, renew_at,
                                      anchor_id, entry_seq) VALUES(?,?,?,?,?,?,?,?)
-        """, (generation, *key.ids, policy.version, now, now+900, notice.primary.event.message_id, through))
+        """, (generation, *key.ids, policy.version, now, now+900, anchor, through))
         events = [s.event for s in notice.signals]
         for mid, seq in conn.execute("""
             SELECT message_id,seq FROM group_notices WHERE chat_id=? AND topic_id=? AND seq<=?

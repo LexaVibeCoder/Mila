@@ -59,7 +59,8 @@ tracker.run_inference(needs)       # MLP или rule-based
 `peek_recent_chats` доступен только в проактивном ходе
 (`include_proactive=True`), в обычных ответах его нет.
 Каждый чат показывается с именем и постоянным алиасом; он же передаётся в
-`enter_dialog`, `send_message` или фильтр `chat_aliases` у `peek_recent_chats`.
+`enter_dialog` или фильтр `chat_aliases` у `peek_recent_chats`. При инициативе
+короткий обход диалога через `send_message` недоступен.
 Внутри приложения и при отправке по-прежнему используется настоящий `chat_id`.
 
 ## Защиты перед отправкой

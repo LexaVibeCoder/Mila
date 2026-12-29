@@ -121,13 +121,16 @@ async def test_executor_routes_aliases_and_rejects_bad_targets(database):
     result = await executor.execute_action({"action_type": "enter_dialog", "params": {"chat_alias": "сэм", "note": "reason"}})
     assert result["chat_id"] == "10002"
     assert get_presence()["focus_chat_id"] == "10002"
-    result = await executor.execute_action({"action_type": "send_message", "params": {"chat_alias": "алекс", "text": "hi"}})
+    result = await executor.execute_action({"action_type": "send_message", "_notification_target": "10001", "params": {"chat_alias": "алекс", "text": "hi"}})
     assert result["chat_id"] == "10001"
     for value in ("unknown", "", "99999", None):
-        result = await executor.execute_action({"action_type": "send_message", "params": {"chat_alias": value, "text": "hi"}})
+        result = await executor.execute_action({"action_type": "send_message", "_notification_target": "10001", "params": {"chat_alias": value, "text": "hi"}})
         assert result["status"] == "error"
         assert "chat_id" not in result
-    assert (await executor.execute_action({"action_type": "send_message", "params": {"text": "hi"}}))["chat_id"] == "10001"
+    assert (await executor.execute_action({"action_type": "send_message", "_notification_target": "10001", "params": {"text": "hi"}}))["chat_id"] == "10001"
+    assert (await executor.execute_action({"action_type": "send_message", "params": {"text": "hi"}}))["status"] == "error"
+    assert (await executor.execute_action({"action_type": "send_message", "_notification_target": "10001",
+            "params": {"chat_alias": "сэм", "text": "hi"}}))["status"] == "error"
     proactive = ToolExecutor(None, None, "proactive", "proactive")
     assert (await proactive.execute_action({"action_type": "send_message", "params": {"text": "hi"}}))["status"] == "error"
     assert (await executor.execute_action({"action_type": "enter_dialog", "params": {}}))["status"] == "error"
@@ -204,12 +207,14 @@ async def test_pipeline_retries_unknown_alias_then_routes_known_alias(database, 
     monkeypatch.setattr(pipeline_module, "_max_iterations", lambda: 3)
     pipeline = ThinkPipeline(None, None, "user-1", "10001")
     monkeypatch.setattr(pipeline, "_attach_media", lambda messages, *a, **k: messages)
-    events = [event async for event in pipeline._run_stream("alpha", [], None)]
+    enter_rest()
+    turn = TurnContext("notice", "10001", "user-1", get_presence(), incoming_notification=True)
+    events = [event async for event in pipeline._run_stream("alpha", [], None, turn=turn)]
     assert events[-1]["kind"] == "reply_tool"
     assert events[-1]["action"]["chat_id"] == "10001"
     assert len(calls) == 2
     context = json.dumps(calls[1]["messages"], ensure_ascii=False)
-    assert "Неизвестный" in context and "алекс" in context and "10001" not in context
+    assert "Аргументы" in context and "алекс" in context and "10001" not in context
 
 
 @pytest.mark.asyncio
@@ -253,6 +258,7 @@ async def test_proactive_peek_then_enter_dialog_routes_real_chat(database, monke
     assert turn.resolve_target() == "10001"
     assert get_presence()["focus_chat_id"] == "10001"
     for call in calls:
+        assert all(t["function"]["name"] != "send_message" for t in call["tools"])
         assert json.loads(call["messages"][0]["content"])["private_memory"] == {
             "diary": "alpha-diary", "journal": "alpha-journal"}
         assert "alpha-previous-line" not in call["system_prompt"]
@@ -312,7 +318,7 @@ async def test_notification_and_switch_use_focused_history_and_peer(database, mo
     monkeypatch.setattr(pipeline, "_attach_media", lambda messages, *a, **k: messages)
     histories = {"10001": [{"role": "user", "content": "alpha history"}],
                  "10003": [{"role": "user", "content": "gamma history"}]}
-    turn = TurnContext("turn-1", "10002", "user-2", presence=get_presence())
+    turn = TurnContext("turn-1", "10002", "user-2", presence=get_presence(), incoming_notification=True)
     events = [event async for event in pipeline._run_stream(
         "beta notification", [{"role": "user", "content": "beta history"}], None,
         request_user_id="user-2", request_chat_id="10002", turn=turn,
@@ -320,6 +326,9 @@ async def test_notification_and_switch_use_focused_history_and_peer(database, mo
 
     assert turn.resolve_target() == "10003"
     assert events[-1]["texts"] == ["hello gamma"]
+    note_tool = next(t["function"] for t in calls[0]["tools"] if t["function"]["name"] == "send_message")
+    assert note_tool["parameters"]["properties"]["chat_alias"]["enum"] == ["beta"]
+    assert all(t["function"]["name"] != "send_message" for t in calls[1]["tools"])
     first = json.dumps(calls[0], ensure_ascii=False)
     second = json.dumps(calls[1], ensure_ascii=False)
     assert "alpha history" in first and "beta notification" in first
@@ -355,7 +364,7 @@ async def test_note_to_notification_does_not_switch_global_focus(database, monke
                         lambda: SimpleNamespace(apply_action_effect=lambda *a: None))
     pipeline = ThinkPipeline(None, None, "user-2", "10002")
     monkeypatch.setattr(pipeline, "_attach_media", lambda messages, *a, **k: messages)
-    turn = TurnContext("turn-1", "10002", "user-2", presence=get_presence())
+    turn = TurnContext("turn-1", "10002", "user-2", presence=get_presence(), incoming_notification=True)
     events = [event async for event in pipeline._run_stream(
         "notification", [], None, request_user_id="user-2", request_chat_id="10002",
         turn=turn, history_loader=lambda chat: [])]
@@ -405,3 +414,65 @@ async def test_proactive_uses_shared_lock_and_only_target_interrupts(database, m
     assert result["success"] is sends
     if sends:
         assert sent == ["10001"]
+
+
+@pytest.mark.parametrize("mode", ["rest", "working", "focused", "proactive", "no_notification"])
+async def test_fabricated_one_shot_cannot_start_conversation(database, monkeypatch, mode):
+    from unittest.mock import AsyncMock
+    from core.presence import enter_working
+
+    db.ensure_chat_exists("10001", "Alpha")
+    db.ensure_chat_exists("10002", "Beta")
+    enter_rest()
+    if mode == "working":
+        enter_working("own task")
+    elif mode == "focused":
+        enter_dialog("10001", "Alpha")
+    req = "10001" if mode == "focused" else "10002"
+    turn = TurnContext("fabricated-note", req, "peer", get_presence(),
+                       proactive=mode == "proactive", incoming_notification=mode in ("focused", "proactive", "no_notification"))
+    calls = []
+    async def generate(**kwargs):
+        calls.append(kwargs)
+        assert all(t["function"]["name"] != "send_message" for t in kwargs["tools"])
+        if len(calls) == 1:
+            tc = SimpleNamespace(function=SimpleNamespace(name="send_message", arguments=json.dumps({
+                "chat_alias": "beta", "text": "unsolicited"})))
+            return {"thoughts": "", "tool_calls": [tc], "finish_reason": "tool_calls"}
+        return {"thoughts": "", "tool_calls": [], "finish_reason": "stop"}
+    monkeypatch.setattr(ThinkPipeline, "main_llm", property(lambda _: SimpleNamespace(generate=generate, default_temperature=.1)))
+    monkeypatch.setattr(pipeline_module, "build_main_llm_system_prompt", lambda *a, **k: "system")
+    monkeypatch.setattr(pipeline_module, "get_needs_tracker", lambda: SimpleNamespace(apply_action_effect=lambda *a: None))
+    pipeline = ThinkPipeline(None, None, "peer", req)
+    dispatch = AsyncMock(side_effect=AssertionError("no grant"))
+    monkeypatch.setattr(pipeline, "_execute_single_action", dispatch)
+    events = [e async for e in pipeline._run_stream("" if mode == "no_notification" else "text", [], None, turn=turn)]
+    assert not any(e["kind"] in ("reply_tool", "reply_bubbles") for e in events)
+    dispatch.assert_not_awaited()
+    assert get_presence() == turn.presence
+
+
+@pytest.mark.parametrize("mode", ["rest", "working"])
+async def test_actual_private_notification_can_reply_once(database, monkeypatch, mode):
+    from core.presence import enter_working
+    db.ensure_chat_exists("10001", "Alpha")
+    db.ensure_chat_exists("10002", "Beta")
+    enter_rest()
+    if mode == "working":
+        enter_working("own task")
+    turn = TurnContext("actual-note", "10002", "peer", get_presence(), incoming_notification=True)
+    calls = []
+    async def generate(**kwargs):
+        note = next(t["function"] for t in kwargs["tools"] if t["function"]["name"] == "send_message")
+        assert note["parameters"]["properties"]["chat_alias"]["enum"] == ["beta"]
+        calls.append(kwargs)
+        params = {"chat_alias": "alpha", "text": "not the source"} if len(calls) == 1 else {"text": "later"}
+        tc = SimpleNamespace(function=SimpleNamespace(name="send_message", arguments=json.dumps(params)))
+        return {"thoughts": "", "tool_calls": [tc], "finish_reason": "tool_calls"}
+    monkeypatch.setattr(ThinkPipeline, "main_llm", property(lambda _: SimpleNamespace(generate=generate, default_temperature=.1)))
+    monkeypatch.setattr(pipeline_module, "build_main_llm_system_prompt", lambda *a, **k: "system")
+    monkeypatch.setattr(pipeline_module, "get_needs_tracker", lambda: SimpleNamespace(apply_action_effect=lambda *a: None))
+    events = [e async for e in ThinkPipeline(None, None, "peer", "10002")._run_stream("hello", [], None, turn=turn)]
+    assert len(calls) == 2
+    assert events[-1]["kind"] == "reply_tool" and events[-1]["action"]["chat_id"] == "10002"
+    assert turn.resolve_target() == "10002" and get_presence()["state"] == mode

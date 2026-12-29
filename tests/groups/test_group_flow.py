@@ -80,7 +80,7 @@ async def test_real_choice_from_private(flow, telegram, database, monkeypatch, c
     bot.groups.notices.clock = lambda: time.time() + 17
     assert await dispatch.dispatch(bot.groups)
     assert not await dispatch.dispatch(bot.groups)
-    if choice == "silence":
+    if choice != "enter_dialog":
         bot.app.viewMessages.assert_not_called()
     else:
         bot.app.viewMessages.assert_awaited_once()
@@ -104,17 +104,8 @@ async def test_real_choice_from_private(flow, telegram, database, monkeypatch, c
         assert focus_snapshot() == before and not focus.active()
         assert len(requests) == 1
         assert not database.execute("SELECT 1 FROM group_seen").fetchone()
-    if choice == "send_message":
-        bot.app.sendMessage.assert_awaited_once()
-        args = bot.app.sendMessage.await_args.kwargs
-        assert args["chat_id"] == -10 and args["topic_id"].forum_topic_id == 3
-        assert args["input_message_content"].text.text == NOTE
-        await receive(bot, bot.app.sendMessage.return_value)
-        assert database.execute("SELECT count(*) FROM group_message_meta").fetchone()[0] == 1
-        assert database.execute("SELECT status FROM group_sends").fetchone()[0] == "confirmed"
-        assert bot.groups.decide.await_count == 2
-    else:
-        bot.app.sendMessage.assert_not_called()
+    # Generic Liquid choices never get a brush-off grant, even if a model fabricates it.
+    bot.app.sendMessage.assert_not_called()
     assert "private-canary" not in str(requests)
     assert database.execute("SELECT count(*) FROM private_chunks").fetchone()[0] == 1
     assert db.get_all_chat_ids_from_chunks() == ["201"]
@@ -340,7 +331,7 @@ async def quiet_flow(flow, enabled, database, telegram):
     return flow, policy, observe, now
 
 
-@pytest.mark.parametrize("choice", ["silence", "send_message"])
+@pytest.mark.parametrize("choice", ["silence", "send_message", "enter_dialog"])
 async def test_quiet_opportunity_one_choice_after_silence(quiet_flow, database, monkeypatch, choice):
     from core.groups import initiative
 
@@ -358,17 +349,35 @@ async def test_quiet_opportunity_one_choice_after_silence(quiet_flow, database, 
         assert not packet["ongoing"]
         assert packet["initiative"] is True
         assert [line["text"] for line in packet["lines"]] == ["alpha-1", "alpha-2"]
-        assert [tool["function"]["name"] for tool in tools] == ["send_message"]
+        assert [tool["function"]["name"] for tool in tools] == ["enter_dialog"]
         assert "private-canary" not in str(messages)
         if choice == "silence":
             return {"content": ""}
+        if choice == "enter_dialog":
+            return act("enter_dialog", chat_alias=packet["chat_alias"], note="new idea")
         return act("send_message", chat_alias=packet["chat_alias"], text="new idea")
 
     monkeypatch.setattr(models, "complete", model)
     bot.groups.notices.clock = lambda: time.time() + 3
     assert await dispatch.dispatch(bot.groups)
     assert len(observed) == 1
-    assert bot.app.sendMessage.await_count == int(choice == "send_message")
+    bot.app.sendMessage.assert_not_called()
+    if choice == "enter_dialog":
+        visit = focus.active()
+        assert visit and not visit.anchor_id
+        assert bot.groups.dialog.entry_note(visit) == "new idea"
+        async def talking(messages, tools, usage, **kwargs):
+            assert all(t["function"]["name"] != "send_message" for t in tools)
+            assert json.loads(messages[1]["content"])["entry_note"] == "new idea"
+            assert not any(json.loads(m["content"]).get("invitation") for m in messages[2:] if m["role"] == "user")
+            return {"content": "new idea"}
+        monkeypatch.setattr(models, "complete", talking)
+        assert await bot.groups.dialog.step() == 0
+        bot.app.sendMessage.assert_awaited_once()
+        assert database.execute("SELECT via FROM group_sends").fetchone()[0] == "dialog"
+        assert focus.leave(visit.generation, "test")
+    else:
+        assert not focus.active()
     assert not await initiative.review(bot.groups)
     # Durable claim is still used by a newly constructed controller.
     bot.groups = GroupController(bot)
@@ -409,8 +418,8 @@ async def test_quiet_draft_is_cancelled_by_new_incoming(quiet_flow, monkeypatch)
 
     async def model(messages, tools, usage, **kwargs):
         observe(3, now-1)
-        return act("send_message", chat_alias=json.loads(messages[-1]["content"])["chat_alias"],
-                   text="stale idea")
+        return act("enter_dialog", chat_alias=json.loads(messages[-1]["content"])["chat_alias"],
+                   note="stale idea")
 
     monkeypatch.setattr(models, "complete", model)
     bot.groups.notices.clock = lambda: time.time() + 3
@@ -458,11 +467,19 @@ async def test_ordinary_group_initiative_without_direct_invitation(flow, enabled
         packet = json.loads(messages[-1]["content"])
         assert packet["group_type"] == "ordinary" and packet["initiative"]
         assert "private-canary" not in str(messages)
-        return act("send_message", chat_alias=packet["chat_alias"], text="another idea")
+        assert [t["function"]["name"] for t in tools] == ["enter_dialog"]
+        return act("enter_dialog", chat_alias=packet["chat_alias"], note="another idea")
 
     monkeypatch.setattr(models, "complete", model)
     bot.groups.notices.clock = lambda: time.time() + 3
     assert await dispatch.dispatch(bot.groups)
+    bot.app.sendMessage.assert_not_called()
+    assert focus.active()
+    async def talking(messages, tools, usage, **kwargs):
+        assert json.loads(messages[1]["content"])["entry_note"] == "another idea"
+        return {"content": "another idea"}
+    monkeypatch.setattr(models, "complete", talking)
+    assert await bot.groups.dialog.step() == 0
     bot.app.sendMessage.assert_awaited_once()
 
 

@@ -40,7 +40,8 @@ def test_dialog_tools_stay_normal_in_sandbox():
     assert "write_diary" in names
     assert "update_diary" in names
     assert "enter_dialog" in names
-    assert "send_message" in names
+    assert "send_message" not in names
+    assert "send_message" in [d["function"]["name"] for d in get_tool_definitions("rest", notification_alias="alpha")]
     assert "start_sleep" in names
 
 
@@ -179,24 +180,24 @@ async def test_sandbox_presence_switches_session_state_only():
 
 @pytest.mark.asyncio
 async def test_sandbox_send_message_and_unused_tools():
-    session = store.create_session(user_name="Алекс")
+    session = store.create_session(user_name="Алекс", state="rest")
     sid = session["session_id"]
     executor = _executor(session)
 
     own = await executor.execute_action({
-        "action_type": "send_message",
+        "action_type": "send_message", "_notification_target": session["chat_id"],
         "params": {"text": "hello", "chat_alias": session["alias"]},
     })
     assert own == {"type": "send_message", "text": "hello",
                    "chat_id": session["chat_id"], "status": "ready"}
 
     default = await executor.execute_action({
-        "action_type": "send_message", "params": {"text": "hello"},
+        "action_type": "send_message", "_notification_target": session["chat_id"], "params": {"text": "hello"},
     })
     assert default["status"] == "ready"
 
     foreign = await executor.execute_action({
-        "action_type": "send_message",
+        "action_type": "send_message", "_notification_target": session["chat_id"],
         "params": {"text": "hello", "chat_alias": "real-chat"},
     })
     assert foreign["status"] == "ignored"

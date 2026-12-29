@@ -77,8 +77,8 @@ async def test_private_dispatch_denied_before_effect(peer, monkeypatch, reason):
     original_get = runtime_config.get
     monkeypatch.setattr(runtime_config, "get", lambda key, default=None:
                         flags if key == "tools" else original_get(key, default))
-    presence = {"state": "dialog", "focus_chat_id": peer, "generation": 2}
-    turn = TurnContext("dry-turn", peer, peer, dict(presence))
+    presence = {"state": "rest", "focus_chat_id": None, "generation": 2}
+    turn = TurnContext("dry-turn", peer, peer, dict(presence), incoming_notification=True)
     calls = []
     async def generate(**kw):
         import json
@@ -114,7 +114,7 @@ async def test_private_dispatch_denied_before_effect(peer, monkeypatch, reason):
 async def test_unadvertised_or_rebound_recipient(peer):
     executor = ToolExecutor(None, None, peer, peer)
     for alias, granted in [("101", {"anna": peer}), ("anna", {}), ("anna", {"anna": "102"})]:
-        action = {"action_type": "send_message", "_offered_targets": granted,
+        action = {"action_type": "send_message", "_notification_target": peer, "_offered_targets": granted,
                   "params": {"chat_alias": alias, "text": "hello"}}
         assert (await executor.execute_action(action))["status"] == "error"
 
@@ -180,7 +180,8 @@ async def test_manual_block_not_low_sentiment_controls_initiative_and_tools(peer
         conn.execute("UPDATE users SET sentiment=-0.9 WHERE user_id=?", (peer,))
     assert awake() and permitted(peer) and db.get_available_chats()
     executor = ToolExecutor(None, None, peer, peer)
-    msg = {"action_type": "send_message", "params": {"chat_alias": "anna", "text": "ordinary note"}}
+    msg = {"action_type": "send_message", "_notification_target": peer,
+           "params": {"chat_alias": "anna", "text": "ordinary note"}}
     assert (await executor.execute_action(msg))["status"] == "ready"
     with closing(db.get_conn()) as conn, conn:
         conn.execute("UPDATE users SET relationship_type='blocked' WHERE user_id=?", (peer,))

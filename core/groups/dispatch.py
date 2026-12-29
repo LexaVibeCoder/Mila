@@ -100,12 +100,9 @@ def preview(controller, notice, occupation: dict):
 
 
 def _tools(notice):
-    tools = notification_tools(notice.alias, writable=notice.primary.route.can_send)
-    if notice.primary.reason == "quiet_initiative":
-        # A thought after silence is either one short new topic or no action.
-        # It is not a request from a participant and must not seize focus.
-        tools = [tool for tool in tools if tool["function"]["name"] == "send_message"]
-    return tools
+    # Only an actual mention or reply to Mila authorizes a one-shot note.
+    # Liquid interest and an idea after silence require full dialogue entry.
+    return notification_tools(notice.alias, writable=notice.primary.direct and notice.primary.route.can_send)
 
 
 async def choose(controller, notice, packet):

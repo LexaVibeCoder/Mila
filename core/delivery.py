@@ -47,6 +47,8 @@ class TurnContext:
     user_id: str
     presence: dict = field(default_factory=dict)
     proactive: bool = False
+    # Set only by the live private inbox (or an isolated Test Chat input).
+    incoming_notification: bool = False
     _granted: list[str] = field(default_factory=list, repr=False)
 
     _original_sources: dict | None = field(default=None, init=False, repr=False)
@@ -185,7 +187,7 @@ def plan_brush_off(controller, notice, args: dict) -> GroupPlan | None:
 
     signal = notice.primary
     text = args.get("text")
-    if (set(args) != {"chat_alias", "text"} or args["chat_alias"] != notice.alias or
+    if (not signal.direct or set(args) != {"chat_alias", "text"} or args["chat_alias"] != notice.alias or
             not isinstance(text, str) or not text.strip() or len(text) > 800 or
             not signal.policy.active or notice.focus != focus_snapshot() or
             signal.route.key != signal.policy.key or not notice.valid(controller)):
@@ -223,7 +225,7 @@ def _permitted(controller, plan: GroupPlan) -> bool:
         return False
     if plan.notice:
         if (plan.via != "send_message_brush_off" or plan.notice.key != plan.key or
-                plan.notice.token != plan.turn_id or len(plan.parts) != 1 or
+                not plan.notice.primary.direct or plan.notice.token != plan.turn_id or len(plan.parts) != 1 or
                 not plan.seen or not plan.notice.valid(controller)):
             return False
     elif plan.focus[:2] != plan.key.ids or plan.via not in ("dialog", "reply_in_group"):

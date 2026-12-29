@@ -116,7 +116,10 @@ async def test_note_strips_copied_time_before_reply(make_pipeline, monkeypatch, 
         "type": "send_message", "status": "ready", "chat_id": "chat-1",
         "text": text,
     }))
-    result = await pipeline.process_message("input", [], [], sandbox=True)
+    from core.test_chat.context import SandboxContext
+    ctx = SandboxContext(session_id="test", chat_id="chat-1", alias="alpha", user_name="Alpha", user_id="user-1", state="rest")
+    turn = TurnContext("test", "chat-1", "user-1", {"state":"rest", "chat_alias":"alpha"}, incoming_notification=True)
+    result = await pipeline.process_message("input", [], [], sandbox=True, sandbox_context=ctx, turn=turn)
     assert result["reply_texts"] == expected
     assert result["success"] and len(fake.calls) == 1
 
@@ -322,17 +325,17 @@ async def test_partial_prelude_aborts_tool(make_pipeline,monkeypatch,sent):
     assert result['prelude_deliveries'][0]['texts']==(['first'] if sent else [])
 
 
-async def test_prelude_duplicate_note_and_invalid_tool(make_pipeline, monkeypatch):
+async def test_unavailable_note_and_invalid_tool_do_not_publish_prelude(make_pipeline, monkeypatch):
     first=_tool('send_message','{"chat_alias":"alpha","text":"Пока"}','call-1')
     first['thoughts']='Пока'
-    pipeline,_=make_pipeline([first])
+    pipeline,_=make_pipeline([first, _reply('final')])
     turn=TurnContext('turn-prelude','chat-1','user-1',presence={'state':'dialog','focus_chat_id':'chat-1'})
     send=AsyncMock(return_value=DeliveryResult(True,'chat-1',1))
     monkeypatch.setattr(pipeline,'_execute_single_action',AsyncMock(return_value={
         'type':'send_message','status':'ready','chat_id':'chat-1','text':'Пока'}))
     result=await pipeline.process_message('hi',[],[],sandbox=True,turn=turn,deliver_prelude=send)
-    send.assert_awaited_once_with(['Пока'],'chat-1')
-    assert result['reply_texts']==[] and result['silence_reason']=='prelude delivered'
+    send.assert_not_awaited()
+    assert result['reply_texts']==['final']
     pipeline,_=make_pipeline([_tool('missing_tool','{}','call-1'),_reply('final')])
     send.reset_mock()
     result=await pipeline.process_message('hi',[],[],sandbox=True,turn=turn,deliver_prelude=send)

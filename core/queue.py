@@ -523,6 +523,7 @@ class MessageCoordinate:
                 chat_id=chat_id,
                 user_id=user_id,
                 presence=presence_snapshot,
+                incoming_notification=True,
             )
             revisions = dict(self._revisions)
 

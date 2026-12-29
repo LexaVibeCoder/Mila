@@ -25,7 +25,8 @@ def executor(tmp_path, monkeypatch):
 
 
 async def _call(executor, tool, **params):
-    return await executor.execute_action({"action_type": tool, "params": params})
+    return await executor.execute_action({"action_type": tool, "params": params,
+        **({"_notification_target": executor.chat_id} if tool == "send_message" else {})})
 
 
 def test_mute_tool_is_offered_only_when_awake_and_enabled(monkeypatch):

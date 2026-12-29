@@ -48,7 +48,8 @@ async def test_shadow_chain_without_live_effects(shadow, database, telegram, mon
     rows = [dict(r) for r in database.execute("SELECT * FROM group_log ORDER BY id")]
     assert len({row["trace"] for row in rows}) == 1
     assert {row["mode"] for row in rows} == {"shadow"}
-    assert [row["reason"] for row in rows] == ["incoming", "background", "reply", "queued", "shown", choice]
+    expected = "forbidden_tool" if choice == "send_message" else choice
+    assert [row["reason"] for row in rows] == ["incoming", "background", "reply", "queued", "shown", expected]
     assert all(word not in str(rows) for word in ("alpha", "user-1", "output-canary"))
     for table in ("users", "chats", "group_inbox", "group_profiles", "chat_members", "chunks",
                   "memories", "group_notices", "group_bookmarks"):

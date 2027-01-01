@@ -103,8 +103,8 @@ def fit_private_activity(base, activity, messages, removable, tools, reply_token
     return fit_system_activity(base,activity,cap)
 
 
-def refresh_group_activity(messages: list, base: str | None) -> list:
-    """Reproject allowed aliases before each actual call without growing the budget."""
+def refresh_group_activity(messages: list, base: str | None, *, policy=None, grants=()) -> list:
+    """Revalidate previously granted content; an unknown destination sees metadata only."""
     from core.llm.persona import get_journal_context
     from core.action_journal import ACTIVITY_BEGIN,ACTIVITY_HEADER,ACTIVITY_END,escape_activity_markers
     result=list(messages)
@@ -116,7 +116,11 @@ def refresh_group_activity(messages: list, base: str | None) -> list:
     if not isinstance(system,str) or not system.startswith(prefix) or not system.endswith('\n'+ACTIVITY_END):
         return result  # no owned/reserved block, or shadow mode
     try:
-        activity=get_journal_context()
+        if policy is None:
+            activity=get_journal_context()
+        else:
+            activity=get_journal_context(target_chat=policy.key.chat_id,target_topic=policy.key.topic_id,
+                include_dialogue=True,allowed_group=set(grants))
     except Exception:
         activity=''
     result[0]={**result[0],'content':fit_system_activity(base,activity,count(system))}

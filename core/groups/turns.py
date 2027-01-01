@@ -26,12 +26,21 @@ _SECRET = re.compile(
 )
 
 
-async def complete(policy, attempts, messages, tools, usage, *, activity_base=None, **options):
+async def complete(policy, attempts, messages, tools, usage, *, activity_base=None, activity_grants=(), **options):
     """Observe only a permitted main call, never a private or auxiliary request."""
     if not (policy.active and policy.permits("main")):
         return await models.complete(messages, tools, usage, **options)
+    if activity_grants:
+        from contextlib import closing
+        from core import db
+        from core.groups import audience
+        from core.groups.budget import CallDenied
+        with closing(db.get_conn()) as conn:
+            if not all(audience.allowed(conn,audience.Audience(policy),kind,item)
+                       for kind,item in activity_grants):
+                raise CallDenied("cancelled")
     from core.llm.turn_memory import refresh_group_activity
-    messages=refresh_group_activity(messages,activity_base)
+    messages=refresh_group_activity(messages,activity_base,policy=policy,grants=activity_grants)
     item = {}
     token = audit._current_request.set(item)
     started = time.monotonic()

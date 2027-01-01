@@ -65,3 +65,27 @@ async def test_authenticated_admin_and_nonlocal_peer(activity_client, monkeypatc
         result = await remote.get("activity", auth=("synthetic-admin", "synthetic-password"))
         assert result.status_code == 200 and result.headers["cache-control"] == "private, no-store"
         assert isinstance(result.json()["entries"], list)
+
+
+async def test_owner_api_closed_dialogue_summary(activity_client,database):
+    from unittest.mock import AsyncMock
+    from core.memory import session_memory
+    from core.memory.message_archive import record_message
+    from core import action_journal
+    db.ensure_chat_exists("201","Synthetic Private")
+    presence.enter_dialog("201")
+    gen=presence.get_presence()["generation"]
+    cid=record_message("201","Синтетическое завершение.",role="assistant",user_id="99",telegram_message_id=100)
+    action_journal.record_private_delivery("201",100,"dialog",activity_generation=gen)
+    presence.enter_rest()
+    extract=AsyncMock(return_value=session_memory.Extraction(changes=[]))
+    assert await session_memory.process_once(extract)
+    assert extract.await_count==1
+    response=await activity_client.get("activity")
+    assert response.status_code==200
+    assert "Синтетическое завершение." in "\n".join(response.json()["entries"])
+    # The API projects on every request; deleting original invalidates text.
+    with database:
+        database.execute("DELETE FROM chunks WHERE chunk_id=?",(cid,))
+    response=await activity_client.get("activity")
+    assert "Синтетическое завершение." not in "\n".join(response.json()["entries"])

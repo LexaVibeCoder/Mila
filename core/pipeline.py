@@ -424,7 +424,7 @@ class ThinkPipeline:
             if sandbox:
                 return ''
             try:
-                return get_journal_context()
+                return get_journal_context(target_chat=focus_chat or req_chat,include_dialogue=True)
             except Exception as e:
                 print(f"[Pipeline] journal read failed: {e}")
                 return ''
@@ -659,7 +659,10 @@ class ThinkPipeline:
             def refreshed_memory():
                 if not sandbox:
                     from core.memory.session_memory import private_context
-                    working = private_context(active_chat)
+                    try:
+                        working = private_context(active_chat)
+                    except Exception:
+                        working = ""
                     memory.pop("working_memory", None)
                     if working:
                         memory["working_memory"] = working

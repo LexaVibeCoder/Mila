@@ -1,6 +1,7 @@
 """Render the real action warehouse as bounded, first-person state intervals.
 
-No conversations, tool arguments or original message bodies are read. Only an
+No raw conversation is read by this projection. An optional closed-visit
+summary is rendered only with the caller's permitted destination. Only an
 actual focus transition or canonical group visit creates an interval. Delivery
 receipts retain their initiating state generation; older uncertain provenance
 is not fabricated. This is a read-only projection of the existing warehouse.
@@ -245,7 +246,7 @@ def _detail(conn,e,j,cache,visit=None):
     return _when(at)+' | '+text[:1].upper()+text[1:]+'.'
 
 
-def _visit_text(conn,visit,j,cache):
+def _visit_text(conn,visit,j,cache,summary=""):
     events=sorted(visit['events'],key=lambda e:(e.get('initiated') or e['at'],e['id'])); state=visit['state']; matching=[]; detail=[]
     for e in events:
         if state=='dialog' and _identity(e)==_identity(visit) and e['kind'] in ('read','empty_check','send_attempt','send_message','suppressed_send') and e['meta'].get('speech')!='note':
@@ -283,6 +284,12 @@ def _visit_text(conn,visit,j,cache):
                 body+=' Нет доступных подтверждений ответа.'
             else:
                 body+=' '+('Пока не ' if visit['active'] else 'Не ')+('отвечала.' if reads or unknown else 'писала.')
+        if summary:
+            # One content summary, not another parallel technical line. Keep
+            # uncertain/late receipts explicit instead of asserting success.
+            body=summary
+            if uncertain:
+                body+=" Отправка другого сообщения не подтверждена."
         label=_label(conn,visit,j,cache)
     else:
         active=visit['active']
@@ -303,7 +310,8 @@ def _visit_text(conn,visit,j,cache):
     return _range(visit)+(' '+label if label else '')+' | '+body
 
 
-def project(conn, since, midnight, now, cap, j):
+def project(conn, since, midnight, now, cap, j, *, target_chat=None,target_topic=None,
+            include_dialogue=False,owner=False,grants=None,allowed_group=None):
     intervals=_intervals(conn,since,now,cap,j)
     # Use exact causal linkage where available. Prior events with only a
     # timestamp are associated only with an unambiguous proven interval.
@@ -346,7 +354,12 @@ def project(conn, since, midnight, now, cap, j):
         if not visible(v):
             continue
         if v['at']>=midnight or v['end'] is not None and v['end']>=midnight or v['active'] or any(e['at']>=midnight for e in v['events']):
-            table.append((v['at'],_visit_text(conn,v,j,labels),True))
+            summary=""
+            if include_dialogue and 'private_session_summaries' in j._tables(conn):
+                from core.memory.session_memory import dialogue_summary
+                summary=dialogue_summary(conn,v,target_chat=target_chat,target_topic=target_topic,
+                       owner=owner,grants=grants,allowed_group=allowed_group)
+            table.append((v['at'],_visit_text(conn,v,j,labels,summary),True))
     table.sort(key=lambda x:x[0])
     chosen=set([i for i,row in enumerate(table) if row[2]][-max(1,cap//2):])
     for i in reversed(range(len(table))):

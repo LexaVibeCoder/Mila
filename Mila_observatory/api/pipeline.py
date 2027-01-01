@@ -217,7 +217,7 @@ def _current_activity() -> PipelineActivityResponse:
     now = now_local()
     with closing(db.get_conn()) as conn:
         conn.execute("BEGIN")
-        text = get_journal_context(now=now, conn=conn)
+        text = get_journal_context(now=now, conn=conn, include_dialogue=True, owner=True)
     return PipelineActivityResponse(as_of=now.isoformat(timespec="seconds"),
                                     entries=text.splitlines() if text else [])
 

@@ -134,7 +134,7 @@ class Dialog:
             messages.append({"role": "user", "content": load_prompt("groups/review")})
 
         async def request(usage):
-            return await turns.complete(data.visit.policy, data.attempts, messages, tools, usage, limit=1024, activity_base=data.activity_base)
+            return await turns.complete(data.visit.policy, data.attempts, messages, tools, usage, limit=1024, activity_base=data.activity_base,activity_grants=data.grants)
 
         async def choose(answer):
             choice, args = single_action(answer, tools)

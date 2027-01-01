@@ -85,11 +85,12 @@ def publish(conn, policy, episode, summary, *, now=None):
             continue
         # The visit extractor may have already registered this exact own statement.
         # Do not publish a second, competing agenda item at night.
+        proposed=finding.text + (" · " + finding.date if finding.date else "")
         if actor.own and conn.execute("""SELECT 1 FROM group_agenda a JOIN group_items i ON i.id=a.item_id
             JOIN memory_evidence e ON e.item_id=i.id AND e.item_version=i.version
             WHERE a.chat_id=? AND a.topic_id=? AND a.own=1 AND a.item_id LIKE 'working.%'
-            AND e.message_id=? AND e.source_version=? AND e.revoked=0""",
-            (*episode.key.ids,actor.mid,actor.version)).fetchone():
+            AND e.message_id=? AND e.source_version=? AND e.revoked=0 AND i.body=?""",
+            (*episode.key.ids,actor.mid,actor.version,proposed)).fetchone():
             continue
         previous = _previous(conn, episode, finding, sources)
         closing = finding.kind in ("completed", "cancelled")

@@ -240,6 +240,10 @@ def build(conn, visit: Visit, through: int, me, *, tools=(), limit=None, descrip
     from core.action_journal import escape_activity_markers, activity_content
     memory = {}
     base=escape_activity_markers(system)
+    if visit.policy.active and activity is not None:
+        from core.llm.persona import get_journal_context
+        activity=get_journal_context(target_chat=visit.key.chat_id,target_topic=visit.key.topic_id,
+                                     conn=conn,include_dialogue=True,grants=grants)
     activity=activity or ""
     reply_tokens=min(1024,settings.MAIN_LLM_MAX_TOKENS)
     base_budget=context_budget(base,tools,reply_tokens)

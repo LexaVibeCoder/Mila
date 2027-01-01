@@ -81,6 +81,8 @@ def _invalidate_refs(conn, cid):
             "SELECT kind,item_id FROM private_original_refs WHERE chunk_id=?", (cid,)).fetchall():
         if kind == "summary_log":
             conn.execute("UPDATE sleep_dialog_summary_log SET summary_text=NULL,rolled_back=1 WHERE id=?", (item_id,))
+        elif kind == "working_item":
+            conn.execute("UPDATE private_working_items SET status='withdrawn' WHERE id=?", (item_id,))
         elif kind == "journal":
             # Keep the action, not the superseded quote (possibly a multi-bubble note).
             conn.execute("UPDATE action_journal SET text='' WHERE id=?", (item_id,))

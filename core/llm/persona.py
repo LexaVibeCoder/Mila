@@ -336,6 +336,14 @@ def build_main_llm_system_prompt(user_id: str, chat_id: str = None, my_user_id: 
             journal_context = ""
     if memory_out is not None:
         memory_out.update(daily_memory(diary=diary_context_override))
+        if diary_context_override is None:
+            from core.memory.session_memory import private_context
+            try:
+                working = private_context(effective_chat_id)
+            except OperationalError:
+                working = ""
+            if working:
+                memory_out["working_memory"] = working
 
     if chat_id and my_user_id:
         session_time = _get_session_time_info(chat_id, my_user_id)

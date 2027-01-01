@@ -653,9 +653,19 @@ class ThinkPipeline:
                 "is_notification": bool(notif_block or (media or {}).get("event_line")),
             }
             # A yielded progress step or media fallback can permit a scope update.
-            # Refresh the actual system request without growing its admitted size.
+            # Refresh dynamic data immediately before the provider, within the
+            # same admitted budget. Sandbox never reads the live agenda.
             from core.groups.tokens import count
+            def refreshed_memory():
+                if not sandbox:
+                    from core.memory.session_memory import private_context
+                    working = private_context(active_chat)
+                    memory.pop("working_memory", None)
+                    if working:
+                        memory["working_memory"] = working
+                return trim_private_history(messages,memory,removable,history_limit)
             main_system_prompt=fit_system_activity(base_system_prompt,refresh_activity(),count(main_system_prompt))
+            turn_messages=refreshed_memory()
             request_start = time.monotonic()
             options = dict(
                 system_prompt=main_system_prompt,
@@ -695,7 +705,7 @@ class ThinkPipeline:
                     request["media_fallback"] = len(native_targets)
                     main_system_prompt=fit_system_activity(base_system_prompt,refresh_activity(),count(main_system_prompt))
                     options['system_prompt']=main_system_prompt
-                    turn_messages=trim_private_history(messages,memory,removable,history_limit)
+                    turn_messages=refreshed_memory()
                     response = await llm.generate(messages=provider_messages(), **options)
                 if service and retirements:
                     service.finish_turn(retirements)

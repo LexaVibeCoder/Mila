@@ -81,14 +81,22 @@ def publish(conn, policy, episode, summary, *, now=None):
         sources = [episode.sources[tag] for tag in finding.evidence]
         actor = sources[0]
         if (not all((r.eligible or r.own and not (r.forwarded or r.quoted or r.automatic))
-                    and r in episode.rows for r in sources) or finding.kind == "promise" and not finding.date):
+                    and r in episode.rows for r in sources) or finding.kind == "promise" and not finding.date and not actor.own):
+            continue
+        # The visit extractor may have already registered this exact own statement.
+        # Do not publish a second, competing agenda item at night.
+        if actor.own and conn.execute("""SELECT 1 FROM group_agenda a JOIN group_items i ON i.id=a.item_id
+            JOIN memory_evidence e ON e.item_id=i.id AND e.item_version=i.version
+            WHERE a.chat_id=? AND a.topic_id=? AND a.own=1 AND a.item_id LIKE 'working.%'
+            AND e.message_id=? AND e.source_version=? AND e.revoked=0""",
+            (*episode.key.ids,actor.mid,actor.version)).fetchone():
             continue
         previous = _previous(conn, episode, finding, sources)
         closing = finding.kind in ("completed", "cancelled")
         if previous:
             conn.execute("UPDATE group_items SET status=? WHERE id=?",
                          (finding.kind if closing else "superseded", previous))
-        until = facts._expiry(finding.date)
+        until = None if actor.own and finding.kind == "promise" else facts._expiry(finding.date)
         status = finding.kind if closing else ("expired" if until and until <= now else "open")
         kind = "plan" if finding.kind == "promise" else "agreement"
         body = finding.text + (" · " + finding.date if finding.date else "")
@@ -134,7 +142,12 @@ def brief(conn, policy, grants):
     for row in current(conn, policy, limit=3):
         name = "Мила" if row["own"] else shorten(row["public_name"] or "участник", 50)
         prefix = "Решение" if row["kind"] == "agreement" else f"Обещание ({name})"
-        result.append(f"{prefix}: " + shorten(row["body"], 180))
+        suffix = ""
+        if row["own"] and row["due"]:
+            from core.local_time import now_local
+            if row["due"] < now_local().date().isoformat():
+                suffix = " (просрочено)"
+        result.append(f"{prefix}: " + shorten(row["body"], 180) + suffix)
         grants.append((row["kind"], row["item_id"]))
     for row in conn.execute("""
         SELECT i.id,i.body,e.gap FROM group_items i JOIN group_episodes e ON e.id=i.episode_id

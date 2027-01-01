@@ -59,7 +59,18 @@ def with_memory(packet: dict, memory: dict, limit: int) -> dict:
     low, high, best = 1, max(map(len, memory.values())), packet
     while low <= high:
         size = (low + high) // 2
-        recent = {key: _recent(value, size) for key, value in memory.items()}
+        def fit(key,value):
+            if key!="working_memory":
+                return _recent(value,size)
+            # Agenda is ordered by urgency, not chronology. Never split a
+            # record's content or discard urgent entries in favor of old ones.
+            lines=[]
+            for line in value.splitlines():
+                if len("\n".join(lines+[line,"Есть другие открытые дела."]))>size:
+                    break
+                lines.append(line)
+            return "\n".join(lines+["Есть другие открытые дела."]) if lines else ""
+        recent = {key: fit(key,value) for key, value in memory.items()}
         candidate = {**packet, "private_memory": recent}
         if count(encoded(candidate)) <= limit:
             if all(recent.values()):

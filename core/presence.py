@@ -57,6 +57,8 @@ def _ensure_table(conn: sqlite3.Connection) -> None:
     conn.execute("INSERT OR IGNORE INTO presence_state (id, state) VALUES (1, 'rest')")
     from core.action_journal import install
     install(conn)
+    from core.memory.session_memory import install as install_session_memory
+    install_session_memory(conn)
 
 
 def _row_to_dict(row) -> dict:

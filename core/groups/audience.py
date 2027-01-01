@@ -12,7 +12,7 @@ from core.groups.policy import Policy, policy_for
 from core.groups.schema import add_columns
 from core.groups.tokens import encoded
 
-Kind = Literal["message", "fact", "summary", "plan", "portrait", "hint", "agreement"]
+Kind = Literal["message", "fact", "summary", "plan", "portrait", "hint", "agreement", "session_summary"]
 Scope = Literal["topic", "author", "public", "participants", "sensitive"]
 
 

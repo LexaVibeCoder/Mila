@@ -193,6 +193,8 @@ class MilaUserbot:
         self.pipeline.media_context = MediaContext(self.app)
         self._media_task = asyncio.create_task(self.pipeline.media_context.run())
         self.groups.start(recovered)
+        from core.memory.session_memory import run as run_session_memory
+        self._session_memory_task = asyncio.create_task(run_session_memory())
 
         if settings.TD_DATABASE_ENCRYPTION_KEY == "mila-tdlib-key-change-me":
             print(
@@ -525,7 +527,7 @@ class MilaUserbot:
         if getattr(self, "groups", None):
             await self.groups.close()
         for attr in ("_periodic_save_task", "_heartbeat_task", "_alert_task",
-                     "_memory_maintenance_task", "_telegram_presence_task"):
+                     "_memory_maintenance_task", "_telegram_presence_task", "_session_memory_task"):
             task = getattr(self, attr, None)
             if task is not None:
                 task.cancel()

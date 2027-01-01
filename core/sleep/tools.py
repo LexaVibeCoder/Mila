@@ -7,91 +7,41 @@ from typing import List, Dict, Any, Optional
 
 
 def get_diary_analysis_tools() -> List[Dict]:
-    return [
-        {
-            "type": "function",
-            "function": {
-                "name": "add_memory_chunk",
-                "description": "Add a new chunk to Mila's eternal memory. "
-                               "Use this for genuinely important life events that should be remembered forever.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "title": {
-                            "type": "string",
-                            "description": "Short title for this memory chunk (e.g., 'Realization about solitude')"
-                        },
-                        "content_md": {
-                            "type": "string",
-                            "description": "Full content in Markdown format. Describe the event, realization, or experience."
-                        },
-                        "importance": {
-                            "type": "number",
-                            "description": "Importance level from 0.0 (low) to 1.0 (critical life event)",
-                            "minimum": 0.0,
-                            "maximum": 1.0
-                        }
-                    },
-                    "required": ["title", "content_md", "importance"]
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "update_memory_chunk",
-                "description": "Update an existing memory chunk. Use this when a past memory needs to be "
-                               "revised due to new understanding or personality development. "
-                               "This updates the chunk in-place with a new version.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "chunk_id": {
-                            "type": "string",
-                            "description": "The chunk_id of the memory to update"
-                        },
-                        "title": {
-                            "type": "string",
-                            "description": "New title (optional)"
-                        },
-                        "content_md": {
-                            "type": "string",
-                            "description": "New content in Markdown format"
-                        },
-                        "importance": {
-                            "type": "number",
-                            "description": "New importance level (optional)",
-                            "minimum": 0.0,
-                            "maximum": 1.0
-                        }
-                    },
-                    "required": ["chunk_id", "content_md"]
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "delete_memory_chunk",
-                "description": "Deactivate (soft-delete) an outdated or irrelevant memory chunk. "
-                               "Use this when a memory is no longer relevant to Mila's current self.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "chunk_id": {
-                            "type": "string",
-                            "description": "The chunk_id of the memory to deactivate"
-                        },
-                        "reason": {
-                            "type": "string",
-                            "description": "Why this chunk is being deactivated"
-                        }
-                    },
-                    "required": ["chunk_id", "reason"]
-                }
-            }
-        }
+    tools = [
+        {"type": "function", "function": {
+            "name": "add_memory_chunk",
+            "description": "Keep a lasting meaningful autobiographical event or reflection, not a fact about another person.",
+            "parameters": {"type": "object", "properties": {
+                "title": {"type": "string"}, "content_md": {"type": "string"},
+                "importance": {"type": "number", "minimum": 0, "maximum": 1}},
+                "required": ["title", "content_md", "importance"]}}},
+        {"type": "function", "function": {
+            "name": "update_memory_chunk",
+            "description": "Consolidate or correct a matching memory while preserving older observations as historical where meaningful.",
+            "parameters": {"type": "object", "properties": {
+                "chunk_id": {"type": "string"}, "title": {"type": "string"},
+                "content_md": {"type": "string"},
+                "importance": {"type": "number", "minimum": 0, "maximum": 1}},
+                "required": ["chunk_id", "content_md"]}}},
+        {"type": "function", "function": {
+            "name": "delete_memory_chunk",
+            "description": "Deactivate only a demonstrated inaccurate or duplicate memory. A changed feeling is not a reason to erase an earlier experience.",
+            "parameters": {"type": "object", "properties": {
+                "chunk_id": {"type": "string"}, "reason": {"type": "string"}},
+                "required": ["chunk_id", "reason"]}}},
     ]
+    for tool in tools:
+        params = tool["function"]["parameters"]
+        params["properties"]["source_ids"] = {
+            "type": "array", "items": {"type": "integer"},
+            "description": "Exact IDs of new diary evidence that supports this change."}
+        params["required"].append("source_ids")
+        if tool["function"]["name"] != "delete_memory_chunk":
+            params["properties"]["event_start"] = {"type": "string",
+                "description": "Only if supported, exact YYYY-MM-DD from possible_event_dates; omit when uncertain."}
+            params["properties"]["event_end"] = {"type": "string",
+                "description": "End of event date span, only when supported; otherwise omit."}
+    return tools
 
 
 def get_diary_analysis_tool_names() -> List[str]:

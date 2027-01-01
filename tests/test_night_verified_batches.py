@@ -26,11 +26,28 @@ def response(*calls):
     return {"tool_calls":list(calls)}
 
 
+def ground_cards(env, cards, text):
+    """The preceding memory has a verified diary original, not just legacy text."""
+    from contextlib import closing
+    from core.diary import manager as diary
+    entry_id = env.add_diary(text)
+    row = next(r for r in diary.get_memory_diary_sources() if r["id"]==entry_id)
+    revision = eternal.diary_digest(row)
+    with closing(db.get_conn()) as conn, conn:
+        for cid in cards:
+            record = eternal.get_chunk(cid)
+            conn.execute("INSERT INTO eternal_provenance VALUES(?,?,?,?,?)",
+                         (cid,eternal.card_digest(record),json.dumps({str(entry_id):revision}),None,None))
+        conn.execute("INSERT INTO eternal_reviewed VALUES (?,?)",(entry_id,revision))
+    diary.clear_diary()
+
+
 async def test_reject_then_rejected_or_broken_replacement_keeps_entire_eternal_record(sleep_env, monkeypatch):
     env=sleep_env
     cid=eternal.add_chunk("old","old text",.8)
     original=eternal.get_chunk(cid)
-    env.add_diary("evidence")
+    ground_cards(env,[cid],"old text")
+    source=env.add_diary("old text evidence")
     sid=env.begin_sleep()
     calls=[]
     async def request(client,label,**kw):
@@ -42,8 +59,8 @@ async def test_reject_then_rejected_or_broken_replacement_keeps_entire_eternal_r
             if len(calls)==2:
                 return response(env.call("reject_changes",reason="unsupported"))
             raise RuntimeError("no second verdict")
-        return response(env.call("update_memory_chunk",chunk_id=cid,content_md="new text"),
-                        env.call("add_memory_chunk",title="extra",content_md="new addition"))
+        return response(env.call("update_memory_chunk",chunk_id=cid,content_md="new text",source_ids=[source]),
+                        env.call("add_memory_chunk",title="extra",content_md="new addition",source_ids=[source]))
     models(monkeypatch,request)
     assert not (await processes.process_diary_analysis(sid))[0]
     assert len(calls)>=4
@@ -153,13 +170,14 @@ async def test_private_fact_source_cas_and_index_queue(sleep_env,monkeypatch,rac
 async def test_eternal_replacement_is_atomic_and_restores_every_field(sleep_env,monkeypatch):
     env=sleep_env; cid=eternal.add_chunk("alpha","text",.2); original=eternal.get_chunk(cid)
     second=eternal.add_chunk("beta","keep",.8); previous=eternal.get_chunk(second)
-    env.add_diary("entry"); sid=env.begin_sleep()
+    ground_cards(env,[cid,second],"alpha text beta keep")
+    source=env.add_diary("alpha text beta keep updated entry"); sid=env.begin_sleep()
     async def request(client,label,**kw):
         if label.startswith("Проверка"):
             return response(env.call("approve_changes"))
-        return response(env.call("update_memory_chunk",chunk_id=cid,content_md="new",title="new title",importance=.7),
-                        env.call("delete_memory_chunk",chunk_id=second,reason="updated"),
-                        env.call("add_memory_chunk",title="replacement",content_md="body"))
+        return response(env.call("update_memory_chunk",chunk_id=cid,content_md="new",title="new title",importance=.7,source_ids=[source]),
+                        env.call("delete_memory_chunk",chunk_id=second,reason="updated",source_ids=[source]),
+                        env.call("add_memory_chunk",title="replacement",content_md="body",source_ids=[source]))
     models(monkeypatch,request)
     assert (await processes.process_diary_analysis(sid))[0]
     direct=night_batch._apply_eternal
@@ -180,10 +198,10 @@ async def test_eternal_replacement_is_atomic_and_restores_every_field(sleep_env,
 
 
 async def test_late_diary_change_does_not_archive_or_publish(sleep_env,monkeypatch):
-    env=sleep_env; env.add_diary("prior"); sid=env.begin_sleep()
+    env=sleep_env; source=env.add_diary("prior"); sid=env.begin_sleep()
     async def request(client,label,**kw):
         return response(env.call("approve_changes") if label.startswith("Проверка")
-                        else env.call("add_memory_chunk",title="title",content_md="body"))
+                        else env.call("add_memory_chunk",title="title",content_md="body",source_ids=[source]))
     models(monkeypatch,request)
     assert (await processes.process_diary_analysis(sid))[0]
     env.add_diary("late")

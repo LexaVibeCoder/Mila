@@ -760,22 +760,40 @@ async def _verified(session, process, label, writer, reviewer, tools, instructio
 
 async def process_diary_analysis(session_id):
     from core.diary.manager import snapshot_diary_entries
+    from core.memory import eternal
     from core.sleep import night_batch as batch
-    rows = snapshot_diary_entries()
-    stage_operation(session_id, "snapshot", "verified_reflection", payload={"kind":"diary_clock","digest":batch.digest(rows)})
+    from core.local_time import local_iso
+    snapshot = snapshot_diary_entries()
+    stage_operation(session_id, "snapshot", "verified_reflection",
+                    payload={"kind":"diary_clock","digest":batch.digest(snapshot)})
+    rows,chunks = eternal.night_inputs()
     if not rows:
-        return True, "No diary entries"
-    chunks = {c["chunk_id"]: c for c in get_all_active_chunks()}
+        return True, "No new diary evidence"
+    reviewed = {str(row["id"]): eternal.diary_digest(row) for row in rows}
     tools = get_diary_analysis_tools() + [{"type":"function", "function":{"name":"skip_diary",
              "description":"Nothing worth keeping in eternal memory.", "parameters":{"type":"object","properties":{}}}}]
     async def prepare(parsed):
         if parsed == [("skip_diary",{})]:
+            # Non-destructive decision: no verifier needed, but remember that
+            # this exact evidence was already reviewed if the night commits.
+            stage_operation(session_id,"publish","verified_reflection",
+                            payload={"kind":"eternal","changes":[],"reviewed":reviewed})
             return None
-        return {"kind":"eternal","changes":batch.eternal_changes(parsed,chunks)}
+        return {"kind":"eternal","changes":batch.eternal_changes(parsed,chunks,rows),"reviewed":reviewed}
+    evidence = {"diary":[{"id":r["id"], "category":r["category"], "text":r["content_md"],
+                          "recorded_at":r.get("recorded_local_at") or local_iso(r["created_at"]),
+                          "possible_event_dates":eternal.possible_dates(r)} for r in rows],
+                "current_eternal":[{key:c[key] for key in
+                    ("chunk_id","title","content_md","event_start","event_end")} for c in chunks.values()]}
     return await _verified(session_id, "diary_analysis", "Ночной анализ дневника",
         _create_night_llm(), _create_verifier_llm(), tools,
-        "Only propose lasting important realizations from the diary. Prefer skip_diary to speculative changes.",
-        {"diary":rows,"current_eternal":list(chunks.values())}, prepare)
+        "Remember only enduring meaningful experiences or personal insights, not facts about other people. "
+        "Keep the text concise in Mila's first person. Cite new exact diary IDs in source_ids for every change. "
+        "The possible_event_dates are literal candidates only; use one if actually related to the event, never guess. "
+        "Preserve evidence and past feelings as historical; change only for genuine new information and "
+        "deactivate only contradicted or duplicate cards. Prefer skip_diary to speculation or routine entries. "
+        "Existing cards are source-checked but not external facts. Do not repeat an existing memory.",
+        evidence, prepare)
 
 
 def _whole_rows(rows, render, budget):

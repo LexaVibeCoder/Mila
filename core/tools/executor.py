@@ -893,7 +893,7 @@ class ToolExecutor:
 
         from core.diary.manager import add_diary_entry
 
-        result = await asyncio.to_thread(add_diary_entry, entry, params.get("category"))
+        result = await asyncio.to_thread(add_diary_entry, entry, params.get("category"),require_trace=True)
         return {"type": "write_diary", **result}
 
     async def _handle_update_diary(self, params: Dict) -> Dict:
@@ -945,7 +945,7 @@ class ToolExecutor:
             numeric_id = 0
         if not 0 < numeric_id <= 2**63 - 1:
             return {"type": "update_diary", "status": "error", "error": "Invalid diary entry ID."}
-        result = await asyncio.to_thread(update_diary_entry, numeric_id, entry, params.get("category"))
+        result = await asyncio.to_thread(update_diary_entry, numeric_id, entry, params.get("category"),require_trace=True)
         return {"type": "update_diary", **result}
 
     # ------------------------------------------------------------------

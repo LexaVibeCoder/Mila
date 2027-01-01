@@ -190,6 +190,9 @@ async def test_tools_save_rephrasing_and_explicit_edit_before_reorganization(mon
     propose = AsyncMock(side_effect=AssertionError("Tools must save without waiting for the organizer"))
     monkeypatch.setattr(reorganization, "_propose_merges", propose)
     executor = ToolExecutor(None, None, "user-1", "chat-1")
+    from core.memory import source_trace
+    # The normal private pipeline installs a trusted original-source trace.
+    monkeypatch.setattr(source_trace, "active", __import__("contextvars").ContextVar("test_diary_trace",default={}))
 
     async def write(text):
         return await executor.execute_action({"action_type": "write_diary", "params": {"entry": text}})

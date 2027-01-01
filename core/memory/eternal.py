@@ -7,7 +7,7 @@ import hashlib
 import re
 from contextlib import closing
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import List, Dict, Optional, Any
 
 from core.db import get_conn
@@ -29,21 +29,26 @@ def _ensure_table():
                 importance REAL DEFAULT 0.5
             )
         """)
-        conn.execute("""CREATE TABLE IF NOT EXISTS eternal_provenance (
-            chunk_id TEXT PRIMARY KEY, card_digest TEXT NOT NULL, sources TEXT NOT NULL,
-            event_start TEXT, event_end TEXT
-        )""")
-        conn.execute("""CREATE TABLE IF NOT EXISTS eternal_reviewed (
-            diary_id INTEGER NOT NULL, source_digest TEXT NOT NULL,
-            PRIMARY KEY(diary_id, source_digest)
-        )""")
-        conn.execute("""CREATE TABLE IF NOT EXISTS eternal_versions (
-            chunk_id TEXT NOT NULL, version INTEGER NOT NULL, snapshot TEXT NOT NULL,
-            PRIMARY KEY(chunk_id, version)
-        )""")
+        ensure_provenance_schema(conn)
         conn.commit()
     finally:
         conn.close()
+
+
+def ensure_provenance_schema(conn):
+    """Idempotent local migration, also safe in the existing publish transaction."""
+    conn.execute("""CREATE TABLE IF NOT EXISTS eternal_provenance (
+        chunk_id TEXT PRIMARY KEY, card_digest TEXT NOT NULL, sources TEXT NOT NULL,
+        event_start TEXT, event_end TEXT
+    )""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS eternal_reviewed (
+        diary_id INTEGER NOT NULL, source_digest TEXT NOT NULL,
+        PRIMARY KEY(diary_id, source_digest)
+    )""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS eternal_versions (
+        chunk_id TEXT NOT NULL, version INTEGER NOT NULL, snapshot TEXT NOT NULL,
+        PRIMARY KEY(chunk_id, version)
+    )""")
 
 
 def add_chunk(title: str, content_md: str, importance: float = 0.5,
@@ -215,7 +220,7 @@ def _digest(value):
 def diary_digest(row):
     # Archiving, hourly-review bookkeeping and export do not change evidence.
     return _digest({key: row.get(key) for key in
-                    ("id", "content_md", "category", "created_at", "updated_at", "original_sources")})
+                    ("id", "content_md", "category", "created_at", "updated_at", "original_sources", "recorded_local_at")})
 
 
 def card_digest(row):
@@ -223,24 +228,49 @@ def card_digest(row):
                     ("chunk_id", "title", "content_md", "importance", "created_at", "updated_at", "version", "is_active")})
 
 
-def verified_cards(conn, rows):
-    """Return only active, still-supported cards. Missing/legacy metadata is not evidence."""
-    by_id = {str(row["id"]): diary_digest(row) for row in rows}
-    cards = []
-    for row in conn.execute("""SELECT c.*, p.card_digest, p.sources, p.event_start,p.event_end
+_MAX_CARD_SOURCES = 32
+
+
+def _card_query():
+    return """SELECT c.*, p.card_digest, p.sources, p.event_start,p.event_end
             FROM mila_memory_chunks c JOIN eternal_provenance p USING (chunk_id)
-            WHERE c.is_active=1"""):
-        row = dict(row)
-        try:
-            sources = json.loads(row["sources"])
-            if (not isinstance(sources, dict) or not sources or
-                    any(by_id.get(cid) != rev for cid, rev in sources.items()) or
-                    card_digest(row) != row["card_digest"]):
-                continue
-        except (ValueError, TypeError):
-            continue
-        cards.append({**row, "sources": sources})
-    return cards
+            WHERE c.is_active=1"""
+
+
+def _validate_card(conn, row, by_id=None):
+    from core.diary.manager import get_memory_diary_sources
+    try:
+        card = dict(row)
+        sources = json.loads(card["sources"])
+        if (not isinstance(sources, dict) or not 1<=len(sources)<=_MAX_CARD_SOURCES or
+                card_digest(card) != card["card_digest"]):
+            return None
+        if by_id is None:
+            by_id = {str(r["id"]): diary_digest(r)
+                     for r in get_memory_diary_sources(conn=conn, ids=sources)}
+        if any(by_id.get(cid) != rev for cid, rev in sources.items()):
+            return None
+        return {**card, "sources": sources}
+    except (ValueError,TypeError):
+        return None
+
+
+def iter_verified_cards(conn, *, scorer=None, rows=None):
+    """Source-check only candidate rows. SQLite ranks the local archive."""
+    by_id = None if rows is None else {str(row["id"]):diary_digest(row) for row in rows}
+    query = _card_query()
+    if scorer is not None:
+        conn.create_function("card_score", 3, scorer, deterministic=True)
+        expr = "card_score(c.title,c.content_md,coalesce(p.event_start,'')||' '||coalesce(p.event_end,''))"
+        query += " AND "+expr+">0 ORDER BY "+expr+" DESC,c.updated_at DESC,c.chunk_id"
+    for row in conn.execute(query):
+        card = _validate_card(conn,row,by_id)
+        if card is not None:
+            yield card
+
+
+def verified_cards(conn, rows=None):
+    return list(iter_verified_cards(conn, rows=rows))
 
 
 _STOP_WORDS = set("я мы ты он она они это там тут было есть про как что для при где когда был было была моя мне меня remember recall memory diary about the and what when".split())
@@ -264,55 +294,148 @@ def relevance(query, body):
     return score + (8 if query in body else 0)
 
 
+def possible_dates(row):
+    """Offer only code-resolved dates supported by a diary's literal wording.
+
+    Deliberately conservative; do not make the date of diary entry the date
+    of the event. The model still decides which explicit date relates to the
+    event, and its reviewer checks that choice against the text.
+    """
+    day = date.fromisoformat((row.get("recorded_local_at") or local_iso(row["created_at"]))[:10])
+    body = row["content_md"].casefold()
+    dates = set()
+    for word, offset in (("сегодня",0), ("вчера",-1), ("позавчера",-2),
+                         ("today",0),("yesterday",-1)):
+        if re.search(r"\b" + word + r"\b", body):
+            dates.add((day + timedelta(days=offset)).isoformat())
+    for candidate in re.findall(r"(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)", body):
+        try:
+            explicit = date.fromisoformat(candidate)
+            if explicit <= day:
+                dates.add(explicit.isoformat())
+        except ValueError:
+            pass
+    for d, m, y in re.findall(r"(?<!\d)(\d{1,2})\.(\d{1,2})\.(\d{4})(?!\d)", body):
+        try:
+            explicit = date(int(y), int(m), int(d))
+            if explicit <= day:
+                dates.add(explicit.isoformat())
+        except ValueError:
+            pass
+    months = "января февраля марта апреля мая июня июля августа сентября октября ноября декабря".split()
+    for d,m,y in re.findall(r"(?<!\d)(\d{1,2})\s+("+"|".join(months)+r")\s+(\d{4})(?!\d)",body):
+        try:
+            explicit = date(int(y), months.index(m)+1, int(d))
+            if explicit <= day:
+                dates.add(explicit.isoformat())
+        except ValueError:
+            pass
+    return sorted(dates)
+
+
+def night_inputs():
+    """Choose one bounded batch of unseen diary revisions, including archived ones."""
+    from core.diary.manager import iter_memory_diary_sources
+    _ensure_table()
+    with closing(get_conn()) as conn:
+        reviewed = {(row[0], row[1]) for row in conn.execute(
+            "SELECT diary_id,source_digest FROM eternal_reviewed")}
+        selected = []
+        budget = 8000
+        pending = lambda row: (row["id"],diary_digest(row)) not in reviewed
+        for row in iter_memory_diary_sources(conn=conn,accept=pending):
+            if len(row["content_md"]) + 230 > budget:
+                break
+            selected.append(row)
+            budget -= len(row["content_md"]) + 230
+            if len(selected) == 16:
+                break
+        if not selected:
+            return [], {}
+        candidates = {}
+        budget = 6000
+        def score(title,content,dates):
+            return max(relevance(row["content_md"],title+" "+content+" "+dates)
+                       for row in selected)
+        for card in iter_verified_cards(conn,scorer=score):
+            cost = len(card["title"]) + len(card["content_md"]) + 200
+            if cost > budget:
+                continue
+            candidates[card["chunk_id"]] = card
+            budget -= cost
+            if len(candidates) == 8:
+                break
+        return selected, candidates
+
+
+def _revalidate_recall(item, expected_sources, expected_card):
+    """Read fresh snapshots immediately before returning selected text."""
+    from core.diary.manager import get_memory_diary_sources, valid_original_sources
+    with closing(get_conn()) as conn:
+        rows = get_memory_diary_sources(conn=conn, ids=expected_sources)
+        actual = {str(row["id"]): diary_digest(row) for row in rows}
+        if actual != expected_sources:
+            return False
+        if expected_card is not None:
+            row = conn.execute(_card_query()+" AND c.chunk_id=?",(item["id"],)).fetchone()
+            checked = _validate_card(conn,row,actual) if row is not None else None
+            if (checked is None or card_digest(checked)!=expected_card or
+                    checked["sources"] != expected_sources):
+                return False
+        return all(valid_original_sources(row,conn,remember=True) for row in rows)
+
+
 def search_autobiography(query, *, seen=None, limit=3):
     """Private caller only. Bounded results; no provider call or third vector index.
 
     A card must have exact source revisions. Raw diary records (including archived)
     are explicitly marked as notes, not verified claims. Legacy ungrounded
     cards/notes remain stored for owner inspection, not automatically recalled.
+    SQLite ranks rows; only candidates are materialized and source-checked.
     """
-    from core.diary.manager import get_memory_diary_sources, valid_original_sources
+    from core.diary.manager import get_memory_diary_sources,iter_memory_diary_sources
     seen = seen if seen is not None else set()
-    limit = min(3, max(0, limit))
+    limit = min(3,max(0,limit))
     _ensure_table()
+    candidates = []
+    used = set(seen)
+    def select(item, sources, card=None):
+        keys = {f"eternal:{item['kind']}:{item['id']}", *(
+                f"eternal:diary:{cid}" for cid in sources)}
+        if keys & used:
+            return
+        used.update(keys)
+        candidates.append((item,sources,card,keys))
     with closing(get_conn()) as conn:
-        rows = get_memory_diary_sources(conn=conn)
-        cards = verified_cards(conn, rows)
-        by_id = {str(row["id"]): row for row in rows}
-        candidates = []
-        for card in cards:
-            score = relevance(query, card["title"] + " " + card["content_md"] + " " +
-                              (card["event_start"] or "") + " " + (card["event_end"] or ""))
-            source_ids = list(card["sources"])
-            if score:
-                candidates.append((score, 1, {
-                    "kind": "eternal", "id": card["chunk_id"], "title": card["title"][:160],
-                    "content": card["content_md"][:600], "event_start": card["event_start"],
-                    "event_end": card["event_end"], "recorded_at": local_iso(card["created_at"]),
-                    "updated_at": local_iso(card["updated_at"]), "source_ids": source_ids,
-                }))
-        for row in rows:
-            score = relevance(query, row["content_md"] + " " + local_iso(row["created_at"]))
-            if score:
-                candidates.append((score, 0, {
-                    "kind": "diary", "id": str(row["id"]), "title": "Личная запись",
-                    "content": row["content_md"][:600], "event_start": None,
-                    "event_end": None, "recorded_at": local_iso(row["created_at"]),
-                    "updated_at": local_iso(row["updated_at"]), "source_ids": [str(row["id"])],
-                }))
-        results = []
-        # Prefer verified cards, then relevancy/date; never give both diary and
-        # its compressed card in one turn, even on repeated searches.
-        candidates.sort(key=lambda c:(c[1], c[0], c[2]["recorded_at"]), reverse=True)
-        for _, _, item in candidates:
-            if len(results) >= limit:
+        def score(title,content,dates):
+            return relevance(query,title+" "+content+" "+dates)
+        for card in iter_verified_cards(conn,scorer=score):
+            if len(candidates)>=limit:
                 break
-            keys = {f"eternal:{item['kind']}:{item['id']}", *(
-                    f"eternal:diary:{cid}" for cid in item["source_ids"])}
-            if keys & seen:
+            source_ids = list(card["sources"])
+            originals = get_memory_diary_sources(conn=conn,ids=source_ids)
+            if not originals or {str(r["id"]):diary_digest(r) for r in originals} != card["sources"]:
                 continue
-            if not all(valid_original_sources(by_id[cid],conn,remember=True) for cid in item["source_ids"]):
-                continue
+            recorded = sorted(row.get("recorded_local_at") or local_iso(row["created_at"]) for row in originals)
+            select({"kind":"eternal","id":card["chunk_id"],"title":card["title"][:160],
+                    "content":card["content_md"][:600],"event_start":card["event_start"],
+                    "event_end":card["event_end"],"recorded_at":recorded[0],"recorded_until":recorded[-1],
+                    "consolidated_at":local_iso(card["created_at"]),"updated_at":local_iso(card["updated_at"]),
+                    # Full provenance stays local. A bounded list suffices for the model.
+                    "source_ids":source_ids[:8],"source_count":len(source_ids)},
+                   card["sources"],card_digest(card))
+        for row in iter_memory_diary_sources(conn=conn,query=query):
+            if len(candidates)>=limit:
+                break
+            cid=str(row["id"])
+            select({"kind":"diary","id":cid,"title":"Личная запись",
+                    "content":row["content_md"][:600],"event_start":None,"event_end":None,
+                    "recorded_at":row.get("recorded_local_at") or local_iso(row["created_at"]),
+                    "updated_at":local_iso(row["updated_at"]),"source_ids":[cid]},
+                   {cid:diary_digest(row)})
+    results=[]
+    for item,sources,expected_card,keys in candidates:
+        if _revalidate_recall(item,sources,expected_card):
             seen.update(keys)
             results.append(item)
-        return results
+    return results

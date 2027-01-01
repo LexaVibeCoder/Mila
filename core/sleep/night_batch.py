@@ -123,17 +123,61 @@ def _apply_facts(conn, payload):
 
 
 def _apply_eternal(conn, payload):
+    from core.memory import eternal
+    eternal.ensure_provenance_schema(conn)
+    reviewed = payload.get("reviewed")
+    known_sources = {}
+    diary_rows = []
+    if reviewed is not None:
+        from core.diary.manager import get_memory_diary_sources
+        ids = set(reviewed)
+        for change in payload["changes"]:
+            ids.update(change.get("sources",{}))
+        diary_rows = get_memory_diary_sources(conn=conn,ids=ids)
+        known_sources = {str(row["id"]): eternal.diary_digest(row) for row in diary_rows}
+        if not reviewed or any(known_sources.get(cid)!=digest for cid,digest in reviewed.items()):
+            raise ValueError("Diary original changed, revoked or missing")
     for change in payload["changes"]:
         kind, cid = change["kind"], change["chunk_id"]
         now = datetime.now(timezone.utc).isoformat()
+        grounded = "sources" in change
+        if grounded and (not change["sources"] or
+                         any(known_sources.get(key) != value for key,value in change["sources"].items())):
+            raise ValueError("Eternal evidence no longer valid")
         if kind == "add":
+            if grounded:
+                # Exact-content duplicate is already owned by a valid active
+                # card, even if it wasn't among the model's shortlist.
+                content = _normalized_card(change["content_md"])
+                def exact(title,body,dates):
+                    return int(_normalized_card(body)==content)
+                if next(eternal.iter_verified_cards(conn,scorer=exact),None) is not None:
+                    continue
             conn.execute(
                 "INSERT INTO mila_memory_chunks(chunk_id,title,content_md,importance,created_at,updated_at,version,is_active) "
                 "VALUES(?,?,?,?,?,?,1,1)", (cid, change["title"], change["content_md"], change["importance"], now, now))
         else:
             current = conn.execute("SELECT * FROM mila_memory_chunks WHERE chunk_id=? AND is_active=1", (cid,)).fetchone()
-            if current is None or digest(dict(current)) != change["expected"]:
+            expected = eternal.card_digest(dict(current)) if current is not None and grounded else (
+                       digest(dict(current)) if current is not None else None)
+            if current is None or expected != change["expected"]:
                 raise ValueError("Eternal record changed after reflection")
+            previous = conn.execute("SELECT * FROM eternal_provenance WHERE chunk_id=?",(cid,)).fetchone()
+            if grounded:
+                previous_sources = json.loads(previous["sources"]) if previous else {}
+                if (not previous_sources or any(known_sources.get(key)!=value for key,value in previous_sources.items())
+                        or previous["card_digest"] != expected):
+                    raise ValueError("Eternal predecessor lost evidence")
+                if (kind == "update" and change.get("title", current["title"]) == current["title"]
+                    and change["content_md"] == current["content_md"]
+                    and change.get("importance", current["importance"]) == current["importance"]
+                    and change["sources"] == previous_sources
+                    and change.get("event_start") == previous["event_start"]
+                    and change.get("event_end") == previous["event_end"]):
+                    continue
+            conn.execute("INSERT OR IGNORE INTO eternal_versions VALUES(?,?,?)",
+                         (cid, current["version"], json.dumps(
+                           {"card":dict(current),"provenance":dict(previous) if previous else None},ensure_ascii=False)))
             if kind == "update":
                 conn.execute("UPDATE mila_memory_chunks SET title=?,content_md=?,importance=?,version=version+1,updated_at=? "
                              "WHERE chunk_id=?", (change.get("title", current["title"]), change["content_md"],
@@ -142,6 +186,14 @@ def _apply_eternal(conn, payload):
                 conn.execute("UPDATE mila_memory_chunks SET is_active=0,version=version+1,updated_at=? WHERE chunk_id=?", (now, cid))
             else:
                 raise ValueError("Unexpected Eternal change")
+        if grounded:
+            saved = dict(conn.execute("SELECT * FROM mila_memory_chunks WHERE chunk_id=?",(cid,)).fetchone())
+            conn.execute("""INSERT OR REPLACE INTO eternal_provenance VALUES (?,?,?,?,?)""",
+                         (cid,eternal.card_digest(saved),json.dumps(change["sources"],sort_keys=True),
+                          change.get("event_start"),change.get("event_end")))
+    if reviewed is not None:
+        conn.executemany("INSERT OR IGNORE INTO eternal_reviewed VALUES (?,?)",
+                         ((int(cid),revision) for cid,revision in reviewed.items()))
 
 
 def publish(conn, row):
@@ -175,8 +227,19 @@ def text_arg(args, key):
     return value.strip()
 
 
-def eternal_changes(parsed, chunks):
-    changes, targets = [], set()
+def _normalized_card(text):
+    return " ".join(text.casefold().replace("ё","е").split())
+
+
+def eternal_changes(parsed, chunks, diary_rows=None):
+    """Legacy internal staging is retained for rollback compatibility. Real
+    model-written cards must supply diary evidence from the bounded batch."""
+    from core.memory import eternal
+    changes, targets, additions = [], set(), set()
+    grounded = diary_rows is not None
+    accessible = {row["id"]: row for row in diary_rows or []}
+    if grounded and len(parsed)>16:
+        raise ValueError("Too many Eternal changes in one batch")
     for name, args in parsed:
         if name == "add_memory_chunk":
             data = dict(kind="add", chunk_id=str(uuid.uuid4()), title=text_arg(args, "title"),
@@ -186,15 +249,45 @@ def eternal_changes(parsed, chunks):
             if cid not in chunks or cid in targets:
                 raise ValueError("Unknown or repeated Eternal target")
             targets.add(cid)
+            expected = eternal.card_digest(chunks[cid]) if grounded else digest(chunks[cid])
             if name == "update_memory_chunk":
-                data = dict(kind="update", chunk_id=cid, expected=digest(chunks[cid]), content_md=text_arg(args, "content_md"))
+                data = dict(kind="update", chunk_id=cid, expected=expected, content_md=text_arg(args, "content_md"))
                 if "title" in args:
                     data["title"] = text_arg(args, "title")
                 if "importance" in args:
                     data["importance"] = importance(args)
             elif name == "delete_memory_chunk":
-                data = dict(kind="delete", chunk_id=cid, expected=digest(chunks[cid]))
+                data = dict(kind="delete", chunk_id=cid, expected=expected)
+                if grounded:
+                    data["reason"] = text_arg(args, "reason")
             else:
                 raise ValueError("Unexpected Eternal proposal")
+        if grounded:
+            ids = args.get("source_ids")
+            if (not isinstance(ids,list) or not ids or
+                any(type(i) is not int or i not in accessible for i in ids)):
+                raise ValueError("Cite new diary source IDs from this batch")
+            sources = {str(i): eternal.diary_digest(accessible[i]) for i in ids}
+            prior = chunks.get(data["chunk_id"],{})
+            sources.update(prior.get("sources",{}))
+            if len(sources) > 32:
+                raise ValueError("Too many sources; keep separate memories instead")
+            data["sources"] = sources
+            if len(data.get("content_md","")) > 900 or len(data.get("title","")) > 160:
+                raise ValueError("Keep the Eternal memory concise")
+            allowed_dates = {d for i in ids for d in eternal.possible_dates(accessible[i])}
+            allowed_dates.update(d for d in (prior.get("event_start"), prior.get("event_end")) if d)
+            event_start = args.get("event_start",prior.get("event_start"))
+            event_end = args.get("event_end",prior.get("event_end"))
+            if (any(d is not None and (not isinstance(d,str) or d not in allowed_dates)
+                    for d in (event_start,event_end)) or
+                    (event_end is not None and (event_start is None or event_end < event_start))):
+                raise ValueError("Use only source-supported event dates")
+            data.update(event_start=event_start,event_end=event_end)
+            if data["kind"]=="add":
+                key = _normalized_card(data["content_md"])
+                if key in additions:
+                    raise ValueError("Repeated Eternal addition")
+                additions.add(key)
         changes.append(data)
     return changes

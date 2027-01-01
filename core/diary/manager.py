@@ -104,6 +104,9 @@ def _init_diary(db_path: str) -> None:
             conn.execute(f"ALTER TABLE {DIARY_TABLE} ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")
         if "review_pending" not in columns:
             conn.execute(f"ALTER TABLE {DIARY_TABLE} ADD COLUMN review_pending INTEGER NOT NULL DEFAULT 1")
+        if "original_sources" not in columns:
+            # NULL means a legacy note with unknown Telegram provenance.
+            conn.execute(f"ALTER TABLE {DIARY_TABLE} ADD COLUMN original_sources TEXT")
         if "merged_into" not in columns:
             conn.execute(f"ALTER TABLE {DIARY_TABLE} ADD COLUMN merged_into INTEGER")
         conn.execute("""
@@ -145,7 +148,7 @@ def _entries(conn, category=None, local_day=None, include_archived=False) -> lis
         args.extend(_utc_day_bounds(local_day))
     where = " WHERE " + " AND ".join(conditions) if conditions else ""
     rows = conn.execute(
-        f"SELECT id, entry_number, content_md, category, created_at, updated_at "
+        f"SELECT id, entry_number, content_md, category, created_at, updated_at, original_sources "
         f"FROM {DIARY_TABLE}{where} ORDER BY created_at, id", args
     )
     return [dict(row) for row in rows]
@@ -155,6 +158,65 @@ def get_all_diary_entries(category: str = None, local_day: date = None) -> list[
     """Read active entries oldest first, optionally filtered by local day."""
     with closing(_connect()) as conn:
         return _entries(conn, category, local_day)
+
+
+def _current_original_sources() -> dict:
+    """Trusted trace of private originals actually included in this turn."""
+    from core.memory import source_trace
+    return dict(source_trace.active.get() or {})
+
+
+def _merged_original_sources(*sources) -> str | None:
+    if any(value is None for value in sources):
+        # Do not silently promote a legacy/untraceable note after merging or editing.
+        return None
+    traces = {}
+    for value in sources:
+        decoded = json.loads(value)
+        for cid, source in decoded.items():
+            previous = traces.get(cid)
+            if previous is not None and previous != source:
+                # The text may depend on two different revisions of an original.
+                return None
+            traces[cid] = source
+    return json.dumps(traces, ensure_ascii=False, sort_keys=True)
+
+
+def valid_original_sources(row, conn=None, *, include_legacy=False, remember=False):
+    """Check inherited original revisions; never expose stale derived notes to a model."""
+    raw = row.get("original_sources")
+    if raw is None:
+        return include_legacy
+    try:
+        sources = json.loads(raw)
+        if not isinstance(sources, dict):
+            return False
+        if not sources:
+            return True
+        from core import db
+        from core.memory.originals import source_revision
+        from core.memory import source_trace
+        def validate(c):
+            return all(source_revision(c, chat, cid) == revision
+                       for cid, (chat, revision) in sources.items())
+        if conn is None:
+            with closing(db.get_conn()) as c:
+                valid = validate(c)
+        else:
+            valid = validate(conn)
+        if valid and remember:
+            source_trace.remember((cid, chat, revision) for cid, (chat, revision) in sources.items())
+        return valid
+    except (ValueError, TypeError, sqlite3.Error):
+        return False
+
+
+def get_memory_diary_sources(*, conn=None, remember=False) -> list[dict]:
+    """Original current or archived notes, never merged/revoked/unknown derivatives."""
+    with closing(_connect()) as context:
+        rows = _entries(context, include_archived=True)
+    return [row for row in rows
+            if valid_original_sources(row, conn, remember=remember)]
 
 
 def _atomic_write(filepath: str, markdown: str) -> None:
@@ -255,8 +317,9 @@ def add_diary_entry(content_md: str, category: str = "day_entries") -> dict:
             ).fetchone()[0]
             utc = now.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
             cur = conn.execute(
-                f"INSERT INTO {DIARY_TABLE} (entry_number, content_md, category, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?)", (number, text, category, utc, utc)
+                f"INSERT INTO {DIARY_TABLE} (entry_number, content_md, category, created_at, updated_at, original_sources) "
+                "VALUES (?, ?, ?, ?, ?, ?)", (number, text, category, utc, utc,
+                json.dumps(_current_original_sources(), ensure_ascii=False, sort_keys=True))
             )
             result = _result({"id": cur.lastrowid, "entry_number": number, "category": category}, "written")
 
@@ -286,8 +349,9 @@ def update_diary_entry(entry_id: int, content_md: str, category: str | None = No
             if duplicate is not None:
                 return _duplicate_result(duplicate)
             conn.execute(
-                f"UPDATE {DIARY_TABLE} SET content_md=?, category=?, updated_at=datetime('now'), review_pending=1 "
-                "WHERE id=?", (text, target_category, entry_id),
+                f"UPDATE {DIARY_TABLE} SET content_md=?, category=?, updated_at=datetime('now'), review_pending=1, original_sources=? "
+                "WHERE id=?", (text, target_category, _merged_original_sources(entry["original_sources"],
+                json.dumps(_current_original_sources(), ensure_ascii=False)), entry_id),
             )
             result = _result(entry, "updated", category=target_category)
 
@@ -298,25 +362,18 @@ def get_diary_reorganization_batch() -> list[dict]:
     """Take pending entries and recent reviewed context from one day and category."""
     with closing(_connect()) as conn:
         conn.execute("BEGIN")
-        first = conn.execute(
-            f"SELECT created_at, category FROM {DIARY_TABLE} "
-            "WHERE archived=0 AND merged_into IS NULL AND review_pending=1 "
-            "ORDER BY created_at, id LIMIT 1"
-        ).fetchone()
+        rows = [dict(row) for row in conn.execute(
+            f"SELECT id, category, content_md, created_at, updated_at, review_pending, original_sources "
+            f"FROM {DIARY_TABLE} WHERE archived=0 AND merged_into IS NULL ORDER BY created_at,id")]
+        valid = [row for row in rows if valid_original_sources(row)]
+        first = next((row for row in valid if row["review_pending"]), None)
         if first is None:
             return []
-        scope = (first["category"], *_utc_day_bounds(_entry_day(first)))
-        eligible = (
-            f"SELECT id, category, content_md, created_at, updated_at, review_pending FROM {DIARY_TABLE} "
-            "WHERE archived=0 AND merged_into IS NULL AND category=? AND created_at>=? AND created_at<? "
-        )
-        pending = conn.execute(
-            eligible + "AND review_pending=1 ORDER BY created_at, id LIMIT 16", scope,
-        ).fetchall()
-        reviewed = conn.execute(
-            eligible + "AND review_pending=0 ORDER BY created_at DESC, id DESC LIMIT 8", scope,
-        ).fetchall()
-        return [dict(row) for row in pending + reviewed]
+        day = _entry_day(first)
+        eligible = [row for row in valid if row["category"] == first["category"] and _entry_day(row) == day]
+        pending = [row for row in eligible if row["review_pending"]][:16]
+        reviewed = [row for row in reversed(eligible) if not row["review_pending"]][:8]
+        return pending + reviewed
 
 
 def apply_diary_reorganization(batch: list[dict], merges: list[tuple[list[int], str]]) -> bool:
@@ -328,11 +385,12 @@ def apply_diary_reorganization(batch: list[dict], merges: list[tuple[list[int], 
         conn.execute("BEGIN IMMEDIATE")
         placeholders = ",".join("?" for _ in entries)
         rows = conn.execute(
-            f"SELECT id, category, content_md, created_at, updated_at, review_pending FROM {DIARY_TABLE} "
+            f"SELECT id, category, content_md, created_at, updated_at, review_pending, original_sources FROM {DIARY_TABLE} "
             f"WHERE archived=0 AND merged_into IS NULL AND id IN ({placeholders})",
             tuple(entries),
         )
-        if {row["id"]: dict(row) for row in rows} != entries:
+        if ({row["id"]: dict(row) for row in rows} != entries or
+                not all(valid_original_sources(row) for row in entries.values())):
             return False
 
         for ids, text in merges:
@@ -344,11 +402,11 @@ def apply_diary_reorganization(batch: list[dict], merges: list[tuple[list[int], 
                 "VALUES (:id, :source_ids, :category, :content_md, :updated_at)",
                 {**target, "source_ids": json.dumps(sources)},
             )
-            if text != target["content_md"]:
-                conn.execute(
-                    f"UPDATE {DIARY_TABLE} SET content_md=?, updated_at=datetime('now') WHERE id=?",
-                    (text, target_id),
-                )
+            merged_sources = _merged_original_sources(*(entries[i]["original_sources"] for i in ids))
+            conn.execute(
+                f"UPDATE {DIARY_TABLE} SET content_md=?, updated_at=datetime('now'), original_sources=? WHERE id=?",
+                (text, merged_sources, target_id),
+            )
             conn.executemany(
                 f"UPDATE {DIARY_TABLE} SET merged_into=?, review_pending=0 WHERE id=?",
                 ((target_id, source_id) for source_id in sources),
@@ -412,8 +470,8 @@ def restore_diary_entries(rows: list[dict]) -> int:
         return 0
     with closing(_connect()) as conn, conn:
         cur = conn.executemany(
-            f"INSERT INTO {DIARY_TABLE} (id, entry_number, content_md, category, created_at, updated_at) "
-            "VALUES (:id, :entry_number, :content_md, :category, :created_at, :updated_at) "
+            f"INSERT INTO {DIARY_TABLE} (id, entry_number, content_md, category, created_at, updated_at, original_sources) "
+            "VALUES (:id, :entry_number, :content_md, :category, :created_at, :updated_at, :original_sources) "
             "ON CONFLICT(id) DO UPDATE SET archived=0 WHERE archived=1",
             (
                 {
@@ -422,6 +480,7 @@ def restore_diary_entries(rows: list[dict]) -> int:
                     "category": row.get("category") or "day_entries",
                     "created_at": row.get("created_at"),
                     "updated_at": row.get("updated_at"),
+                    "original_sources": row.get("original_sources"),
                 }
                 for row in rows
             ),
@@ -489,7 +548,8 @@ def get_today_diary_context(max_entries: int = 30) -> str:
     """Format today's active entries for the system prompt, with IDs for updates."""
     if max_entries <= 0:
         return ""
-    entries = get_all_diary_entries(local_day=buffer.now_local().date())[-max_entries:]
+    entries = [row for row in get_all_diary_entries(local_day=buffer.now_local().date())
+               if valid_original_sources(row, remember=True)][-max_entries:]
     # Chronological rows keep the latest events and reflections together under pressure.
     return "\n".join(
         f"[ID: {entry['id']}] {entry['category']} {' '.join(entry['content_md'].splitlines())}"
